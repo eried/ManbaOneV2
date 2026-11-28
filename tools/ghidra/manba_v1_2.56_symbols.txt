@@ -1,0 +1,10 @@
+# Names for the Manba One V1 (KM008) 2.56 main firmware (XCOD), for comparison with V2.21.
+# Same memory map as V2.21 (comm 0x14400, aram 0x50000, dram 0x54000). Format: see manba_v2.21_symbols.txt.
+
+0x10000000 func reset_entry
+0x00084044 func rom_memcpy # (dst, src, len), mask ROM
+0x00084078 func rom_crc16 # (buf, len, init) CRC-16/CCITT, mask ROM
+0x1001719c func screen_cmd_dispatch # V1: commands 01 02 04 05 06 08 09 0A FF only (no 0D menu flag)
+0x00010e18 label screen_cmd 0x100 # last complete command from the screen; command byte at +3
+0x10016996 func input_process # matches V2.21 input_process; builds and sends the report, never clears it
+0x1001513c func screen_build_status # matches V2.21 screen_build_status (status frame to the screen)
