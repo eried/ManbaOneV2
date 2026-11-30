@@ -5,8 +5,7 @@
 Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oEKvolv) game controller.
 
 > [!WARNING]
-> **EXPERIMENTAL.** Flashing firmware can leave a controller unusable. Use
-> everything here at your own risk
+> **EXPERIMENTAL.** Modded firmware can mess your controller. Use at your own risk
 
 ## Download
 
