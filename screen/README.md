@@ -66,11 +66,44 @@ Board (FCC [2BF5U-MANBAONE](https://fccid.io/2BF5U-MANBAONE) photos):
 * Pads: TX1, RX1, RST, PC6, PC7, V33, VBAT, GND. No separate flash chip.
 * LB and RB are on the screen board.
 
+## BETOP KP50 = same platform
+
+From BETOP's PC client (v2.6.1, unpacked, never run):
+
+* KP50 first generation (KP50A, "阿修罗X"): bootloader `8087:1024`, same as
+  the Manba. Its update add-on is `manBaGamePadUpdatge.exe`.
+* "BFM" is BETOP's name for its own USB mode (`bfmconfig`, `CHG_BFM`), so the
+  Manba runs BETOP's firmware platform.
+* KP50 second generation (KP50B/C/D/E, same shell, other chips): the client
+  updates the screen through the main chip over USB, HID report 2:
+  `14 01 00 00 00 03` enter screen update, `14 02 00 00 00 03` screen reset.
+  Files `KP50B_screen.bin`, `KP50D1_screen.bin`, `KP50D2_screen.bin`,
+  downloaded at run time, not in the installer.
+* JieLi bootloader IDs in its list: `4c4a:2342`, `4c4a:3442` (`usb_watch.py`
+  flags them).
+* No public screen firmware for the KP50A or the Manba was found.
+
+## Dumping the screen chip
+
+* JieLi ROM USB bootloader + [jl-uboot-tool](https://github.com/kagaimiq/jl-uboot-tool):
+  reads BR23 and BR25 flash from RAM, no chip key needed (`tools/jieli.py`
+  decodes the dump). Entry: a 16-bit key on D+/D- at power-up
+  ([USB key](https://kagaimiq.github.io/jielie/isp/usb/usb-key.html)), or a
+  JieLi "forced upgrade" dongle in usbkey mode.
+* Needs the screen chip's USB pins, not yet found on the board.
+* UART boot exists (PB5) but no tool reads flash over it yet.
+* BR25 has no PC6/PC7; BR23 has both, so the chip may be a BR23 (AC695x).
+* Never run `write`, `erase` or `burnchipkey` (burns fuses for good).
+
 Ideas, best first:
 
-1. The pads with a USB-serial adapter ([JieLi UART notes](https://kagaimiq.github.io/jielie/isp/uart/uart-key.html)).
-2. A patched main firmware sending frames to the screen (`screen_uart_tx`, `0x14b54`).
-3. The BETOP KP50 (same platform) takes wallpapers over Bluetooth from an app.
+1. Free checks: the G01 entry (fully off, hold Capture, plug in, look for
+   "Charging"); RX of a 3.3 V USB-serial adapter on TX1/RX1 at 115200 to see
+   `55 AA` / `A5 5A` frames.
+2. Check the Manba main firmware for the KP50's `14 01` / `14 02` screen
+   commands. If present, the screen could be updated over USB like the KP50.
+3. A used KP50A to practise on: likely the same screen board.
+4. Find USBDP/USBDM on the screen board, then jl-uboot-tool (read only).
 
 Do not use the G01 "LCD Firmware Flashing Tool" on a Manba: it erases the
 whole flash by default and has no backup.
