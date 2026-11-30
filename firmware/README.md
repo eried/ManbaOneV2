@@ -179,6 +179,14 @@ The resources that would change something visible to a console or PC are the
 names, the USB and Bluetooth descriptors and the address settings. Behaviour
 patches come next, after the viewer.
 
+### Functional map
+
+[MAP.md](MAP.md) maps the V2.21 program: boot, main loop, input pins, how the
+USB mode is chosen at plug-in, Bluetooth, turbo, macros, rumble, power,
+settings storage, the full screen-link protocol, the 10 RGB LEDs (WS2812 type,
+driven by the main chip), names and IDs that can be changed, and tunable
+values with their addresses.
+
 ### Main chip and screen chip
 
 The screen board has its own processor (a JieLi AC696x, per the

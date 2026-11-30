@@ -1,0 +1,357 @@
+# Manba One V2 main firmware (V2.21 XCOD): functional map
+
+Offline analysis of the decoded program (`python tools\firmware_tool.py unpack
+updater\ManbaOne_V2.21.exe <folder>` gives `xcod.bin`, SHA-256 prefix
+`65e12da5541eec58`). Made from a capstone linear disassembly over the Ghidra
+code map in `tools/data/codemap_65e12da5541eec58.txt`, with `lui`/`addi`/`auipc`
+constants and `auipc+jalr` calls resolved; not from decompiled C. Nothing here
+has been changed on a controller unless it says so.
+
+Labels used below:
+* **[C]** confirmed by reading the instructions;
+* **[I]** inferred: the naming or purpose is a guess, or it rests on SDK conventions.
+
+## 0. Address arithmetic
+
+| Run-time range | Block | xcod file offset |
+|---|---|---|
+| `0x14400-0x18000` | `comm` (RAM copy) | `addr - 0x14200` |
+| `0x50000-0x53e00` | `aram` (RAM copy) | `addr - 0x4c200` |
+| `0x54000-0x56400` | `dram` (RAM copy) | `addr - 0x4c400` |
+| `0x10000000-0x10052000` | flash (XIP) | `addr - 0x10000000` |
+| `0x80000-` | mask ROM (`rom_memcpy` 0x84044, `rom_memset` 0x84040, crc 0x84078) | not in image |
+
+Every edit has to go through `firmware_tool.py patch` (re-scramble plus CRCs). Patches should be
+located by pattern, as in `tools/patches.py`.
+
+## 1. Subsystems
+
+### 1.1 Boot / init
+* `reset_entry` 0x10000000 → `main_startup` 0x1001b936 (copies comm/aram/dram).
+* `bsp_init` **0x1001231c** [C] (one caller). In order:
+  * PB1/PB2 set as outputs, driven low; these are later the screen UART pins.
+  * PF1 set as an output.
+  * 0x1001b7b8 loads the system config struct at RAM `0x10c64`. The BT address sits at
+    `0x10ca3..a8` [I].
+  * IO setup.
+  * **`usb_update_check` 0x1004cf14** (below).
+  * clock, BT and timer setup (0x1001d916, 0x1001e610, 0x1001d010).
+  * PWM init 0x10013094.
+  * settings load 0x100146c4.
+  * …
+  * `screen_uart_init` 0x10012754.
+  * It formats the BT address as `XX:XX:XX:XX:XX:XX` into RAM `0x17d88`. That is why the string
+    `98:B6:E9:D4:FC:8D` at xcod 0x3b88 is only an initial value, overwritten at boot.
+* PF1 output at 0x10012550-0x100126ce [C]:
+  * PF1 = 1 if (PA0 is low, or update mode is on) **and** PB5 is high;
+  * otherwise PF1 = 0 and `power_flags 0x1134c |= 0x80`.
+  * What PF1 drives is unknown [I]: possibly a power latch or a peripheral/screen enable.
+    Worth probing for the bridge work.
+* System tick [C]: TMR0 (SFR 0x50, period register 0x5c = 999) → ISR **0x15e38**. It increments
+  `tick_ms` at `0x11800`, calls ROM 0x8410c every 5 ticks, and calls `tick_1ms_tasks` 0x1487c
+  while `0x11824` bit 0 is set. A 1 ms tick is inferred from the SDK's `PR = 1000-1`
+  convention [I].
+* ADC [C]: the SADC IRQ (0x13) handler **0x147e6** sums 15 samples of 6 channels (channel list in
+  RAM 0x17e08) into 0x1160c, then stores `sum<<2` into **`adc_raw[6]` 0x115e8**.
+
+### 1.2 Main loop (cooperative, no RTOS task table found)
+`app_loop` **0x54b24** (dram) [C], every pass, in order:
+1. Stick ADC smoothing, 0x54b40-0x54bc6: `adc_raw` → `adc_filt` 0x1162c (4 axes). A step
+   larger than 0x40 moves 1/5 of the way, with a clamp at 0xff7e and different rules near the
+   ends. Tunable.
+2. If `tick_ms - last >= 1` (0x15fc0):
+   * `input_process` 0x10016f4e;
+   * `turbo` 0x1001604a (skipped while a macro plays);
+   * 0x100158c6;
+   * `macro_play` 0x10015b6e;
+   * 0x10014460;
+   * hat remap.
+   
+   Then, if `link_state 0x1101b == 4` (USB configured) [I]:
+   * if `0x11298` is set: re-enumerate (0x1000df78);
+   * else XInput mode (0x5B): `usb_xinput_report` 0x1000ccac;
+   * else: `usb_hid_report` 0x1000ce64.
+   
+   In BT mode it calls `bt_report` 0x54784 instead.
+3. `battery_task` 0x54636, `input_serial_read` 0x10016c76, `screen_take_frame` +
+   `screen_cmd_dispatch`, 0x10014558, calibration tasks 0x10018322/0x1001887e,
+   **`rumble_update` 0x10014072**, 0x50c4e, 0x10017ac2, 0x1001505c, 0x10016430, 0x100150c8 (power-off
+   handling), `idle_timer` 0x5075c, **`led_task` 0x10013cc8**, 0x1001451c.
+4. Watchdog kick (`sw 0xa → 0x68`) and yield (tail call to 0x1000fd00).
+
+### 1.3 Input hardware (from `input_process` and helpers) [C for pins, I for names]
+
+| Input | How it is read | Report bit (internal report `0x112c4`) |
+|---|---|---|
+| A, B, X, Y | 74HC165-style shift register: PA1 = clock, PE3 = load, PE1 = data (0x10016c76) → `0x11629` bits 4-7, active low | r[0] bits 0, 1, 3, 4 |
+| M1-M4 back buttons | same shift register, `0x11629` bits 0-3 → `m_buttons 0x112f5` / `0x12319` (0x10016b6e) | r[0xa] bits, screen byte |
+| LB / RB | PA2 / PA4, read with pull-down, **active high** (0x10016c1a / 0x10016c48 switch the pulls) | r[0] bit 6 / bit 7 |
+| Back(-) / Start(+) | PA1 / PE3 read again as pulled-up inputs after the shift-register clocking | r[1] bit 2 / bit 3 |
+| L3 (LS) | PB0, active low | r[1] bit 5 |
+| R3 (RS) | PA3, active low | r[1] bit 6 |
+| D-pad | PF0 and PF5, each read with pull-up then pull-down (tri-state, 2 directions per pin) → `0x11013` | r[2] low nibble (hat via table 0x1004e54c) |
+| Home | `0x1129f` bit 1 (source not traced) | r[2] bit 4, r[0xa] bit 7 |
+| Capture (?) | PE4, active low | r[2] bit 5 |
+| Trigger stops (?) | PF2 / PF3, active low → `0x113ab` bits 0/1. When set, a nonzero analog trigger is forced to 0xFF (digital trigger) | |
+| Charge status | PF4 (charger IC status) | `0x11335` |
+| Power / Home key (?) | PA0. Held for 0x7cf (2000) ticks without USB → hard power-off (0x148e4) | |
+
+* Analog: triggers via 0x100155c4(ch 4 / ch 5) → r[8]/r[9]; above **0x10** they also set the
+  digital LT/RT bits r[1] bits 0/1 (0x1001716a). Sticks via 0x10015776(ch 0x83, 2, 0, 1) →
+  r[4..7].
+* Stick pipeline: `adc_filt` → calibration (`stick_calibration` 0x17dc0: min/centre/max per
+  axis) → `stick_map` **0x1004d142**, called once per stick with packed parameters → `axes16`
+  0x11058 (u16, 0x8000 = centre) → r[4..7] = high byte.
+* `stick_map` parameters come from the cmd 06 record (`0x11285..0x11292`, 7 bytes per stick):
+  * deadzone bytes, +1 or +5;
+  * a scale word: 0x1d05, 0x8005 or 0x100;
+  * a 4-knot curve word: **0x5555AAAA** = linear (knots 0x55/0xAA), or **0x506EA0C8** = preset
+    curve. The preset is chosen when bit 3 of record byte 6 is clear (0x10017220 → 0x10017760).
+* Centre snap [C]: if both deadzone bytes are 0 and the axis is within ±3 of 0x8000, it is snapped
+  (`c.li a1,3` at 0x10017326 and 0x10017420).
+
+### 1.4 USB stack and mode selection [C]
+* `usb_get_descriptor` **0x1000d2b8** (setup packet at `0x12558`). Inputs:
+  `usb_update_mode 0x11641` and `usb_mode 0x11026` (0x59 Switch Pro, 0x5A HID/DInput, 0x5B
+  XInput).
+* String table (pointers at RAM 0x154b4 = xcod 0x12b4): 0 lang, 1 "Manba One", 2 "Gamepad",
+  3 "Controller", 4 "1187A89", 5 "Nintendo Co., Ltd.", 6 "Pro Controller", 7 "000000000001",
+  8 "Update", 9 "USB2.0 Device", 10 "20200820".
+  * Update mode uses idx+7.
+  * Switch uses idx+4.
+  * XInput uses 1→1, 2→3, 3→4.
+  * In HID mode, **string 2 is read from settings** (cfg 0x203 = length, 0x204.. = chars; the
+    default is copied from "Gamepad" when settings are initialised, 0x100110f2).
+
+**How the mode is chosen at plug-in:**
+1. **LS held → update disk** [C]. `usb_update_check` 0x1004cf14 makes PB0 a pulled-up input. If
+   it reads low 10 times in a row (`c.li s0,0xb` at 0x1004cf54), it sets `usb_update_mode=1` →
+   MSC descriptors 8087:1024 (dev 0xeda0, cfg 0xed80). The screen command handlers also check
+   this flag and ignore input while it is set.
+2. **Default `usb_mode = 0x59`** (set at 0x1001475a and 0x10017d94).
+3. **On GET_DESCRIPTOR(Device)** in Switch mode:
+   * **`wLength > 0x3f`** (a PC asks for 64 bytes): if **PA3 (RS) is high** (not pressed) and
+     the latch `0x10f32` is 0, it calls 0x1000d29c, which sets `link_state=6` and, if
+     `0x11007==0`, sets **`usb_mode=0x5B`**. It returns 0 (no data), so the host retries and gets
+     the **XInput** descriptor 045E:028E.
+   * **RS held**: it sets the latch `0x10f32` and `0x11018=1`, and the **Switch Pro** descriptor
+     057E:2009 is sent.
+   * **`wLength ≤ 0x3f`**: the Switch descriptor is sent directly. This is presumably what a
+     Switch console asks for, so a Switch gets Pro Controller automatically [I].
+   * The threshold is `addi a5,zero,0x3f` at **0x1000d372**.
+4. In XInput mode, when `0x11337==3` and the saved mode `0x115fa ∈ {5,7}`, it calls 0x1000cc00
+   and sets `link_state=6` instead (a special mode, probably a Switch 2 / receiver mode) [I].
+5. **cmd 09** from the screen switches 0x5B ↔ 0x5A at run time. It only applies when connected
+   (`link_state==4`) and never to or from 0x59. Setting `0x11298=1` then forces
+   re-enumeration.
+6. **LB held → nothing enumerates: no firmware code explains it.** LB is PA2, only read as an
+   active-high button in the input loop; no boot-time read of PA2 exists. The likely cause is
+   a mask-ROM boot strap on PA2 that keeps the chip in a ROM/test mode [I]. Treat it as a
+   possible way into the ROM loader, to investigate later (carefully).
+
+**Reports:**
+* **XInput** 0x1000ccac → 20-byte buffer `0x11308`: `00 14`, buttons (d-pad via table
+  0x1004e574), LT, RT, LX, LY (inverted), RX, RY (inverted).
+* **HID/Switch** 0x1000ce64.
+* Report descriptors: Switch 203 bytes at 0xe19c; HID 124 bytes at 0xe318 (15 buttons +
+  AC Back + hat + 4 axes + accel/brake + LED-page output usages 0x43-0x46).
+
+### 1.5 Bluetooth [C for pointers, I for roles]
+* Bluetrum BT stack (BTSTACK_EVENT strings 0x50af0, HCI, SSP crypto 0x1003a404-0x1003b0d2).
+* `bt_name_get` (around 0x10011470-0x10011510):
+  * mode 3 → "Xbox Wireless Controller" (flash 0x4d8f4, pointer returned directly);
+  * Switch → "Pro Controller" (0x4d8e4, direct) unless `0x115fa ∈ {2,5,7}`, which returns the
+    address string 0x17d88;
+  * other modes → name from settings (cfg 0x249 / 0x26a: length byte + chars).
+* At settings init (0x10011148-0x100111a0), "Manba One BFM" and "Gamepad_Touch" are copied into
+  cfg records (`23 20 len name`, 16 bytes) at cfg 0x224 / ….
+* SDP/HID records: 0x4d934-0x4e2ab (PnP 045E:02FD, 057E:2009, 1949:0402; "ZhiXu Tech.",
+  "Microsoft Corporation", "Nintendo", "BTP-KP50A BFM").
+* "Nintendo Switch" (0x515cc) is compared by the BT code, probably to detect the host name [I].
+
+### 1.6 Turbo [C]
+* `turbo` 0x1001604a.
+* `turbo_mask[3]` 0x111ec-0x111ee and `turbo_mask2[3]` 0x11040-0x11042 cover the three report
+  button bytes; mask2 also clears the triggers.
+* Period setting `turbo_speed 0x111e6` (cmd 04 p0, default 8). Counter `0x1126e` increments in
+  `tick_1ms_tasks` (0x148c0) and wraps at `speed*10` (`c.li a2,0xa` at 0x148c6 and
+  `c.li a5,0xa` at 0x10016248).
+* Buttons are released while `counter > speed*5` (`c.li a4,5` at 0x100161b8): 50 % duty,
+  period = 10×speed ticks. The default 80 ticks is about 12.5 Hz if the tick is 1 ms [I].
+
+### 1.7 Macros [C structure, I timing]
+* `macro_tables` 0x56870: **4 tables × 0xd5 bytes, one per back button M1-M4** (loop over 4 with
+  stride 0xd5 in `macro_play` 0x10015b6e).
+* Table byte 0 == 7 means "macro"; other values are presumably "mapped button" via table
+  0x1004e4d8. Step decoding is in 0x1004bf40.
+* Steps come from the screen (G01: up to 40 steps of buttons(2) + direction + u16 duration, so
+  5 bytes × 40 = 200 + header). cmd 08 accepts up to `len 0xd6` → 0xd5 bytes.
+* `macro_playing` bitmask 0x10fdd (also reported to the screen in buttons byte 3, bit 4).
+* Duration unit not confirmed; probably ms ticks [I].
+
+### 1.8 Rumble [C]
+* Motors on **PB6/PB7** as PWM outputs (init 0x10013094: PWMCON `0x940`=0, `0x948`=0, period
+  `0x94c`=**0x200**).
+* Duty registers `0x958` (motor 0) and `0x95c` (motor 1) = level×2.
+* `rumble_scale` **0x1001398c**: `out = host_level × 0xd7 × strength / 0xfe01 + 0x28`. So the
+  minimum non-zero duty is 40/255 (kick-start) and full scale is 255. Constants at 0x10013998 /
+  0x100139c8 (`0xd7`) and 0x100139ae (`0x28`).
+* Strengths `0x1132e..0x11331` come from cmd 02 (percent × 255 / 100) and are saved at cfg 0x440.
+  The factory reset default is 0x3f, 0x3f, 0, 0 (about 25 %).
+* cmd 02 bytes p4..p5 (u16 BE) are a test-rumble duration → `0x10fd8`.
+
+### 1.9 Battery / charging / power [C mechanics, I names]
+* `battery_task` 0x54636: VBAT ADC average, VBUS = SFR `0x6c` bit 20, charger status pin PF4.
+  A counter of up to 0x78 decides **charge state `0x11335`: 2 = charging, 4 = full**
+  (0xc = other). It goes to the screen in status byte 3.
+* Long-press power-off: PA0 held for **0x7cf ticks** with no VBUS (0x14908) → kills
+  peripherals, writes `0xa000110` to SFR 0x68 and spins (hard off).
+* Idle auto-off: `idle_timer` 0x5075c. The counter `0x11068` increments in `screen_link_tick`
+  and is cleared by activity (`0x1164e`), cmd 0A and others. Above **0x1D4C0 (120000)** it sets
+  `power_flags 0x1134c |= 0x80` (shutdown request). That is 120 s at a 1 ms tick or 600 s at
+  5 ms [I]. The same value is stored as a default at cfg 0x43e/0x444 (0x1001321a). Constant at
+  0x5077a/0x5077c (`c.lui a4,0x1d ; addi a4,a4,0x4c0`, xcod 0x457a).
+* cmd F0 → `power_off_request 0x12337`, consumed by 0x100150c8.
+
+### 1.10 Settings storage [C]
+* `cfg_read(buf, off, len)` 0x1001b4be and `cfg_write(buf, off, len)` 0x1001b516 work on a RAM
+  cache (`0x11bb0 + map(off)`, map 0x1001b3ac). A write marks `0x11b84 = 2` when the data
+  changed; the "cm" page manager (strings at 0x4e75c-0x4e834: ≤ 8 pages, ≥ 0x2000 bytes) flushes
+  it to flash later.
+* Known offsets:
+
+| cfg off | len | Contents |
+|---|---|---|
+| 0x200-0x2xx | | USB HID product string (0x203 length, 0x204.. chars), flags at 0x200/0x201 |
+| 0x224 … 0x26a | 16 each | BT name records (`23 20 len name`) |
+| 0x400 | 2 | saved mode (low 7 bits 1..7 → `0x11274`) |
+| 0x43e, 0x444 | 4 | 120000 (idle timeout default) [I] |
+| 0x440 | 4 | rumble strengths (cmd 02) |
+| 0x44c | 0x19 | LED settings (cmd 01) at RAM `0x1136c` |
+| 0x465 | 10 | turbo record (cmd 04); default 0x1004e3d0 = `0d 08 00…` |
+| 0x473 | 0x21 | button mapping (cmd 05) at `0x112d4`; default 0x1004e420 = `10 01 02 03 04 05 06 07 08 0d 0e 0f 10 0b 0c 5d 5e` |
+| 0x494 | 0xf | stick response (cmd 06) at `0x11284`; default 0x1004e3e0 = `0e 00 00 55 55 aa aa 00 00 00 55 55 aa aa 00` |
+| 0x4a3 | 0xf | cmd 07 record at `0x1135c` (deadzone %-style; default 0x1004e3f0 = `0e 14 0c 55 55 aa aa 00 14 0c 55 55 aa aa 00`), probably triggers [I] |
+| 0x4b2 | 13 | 12 bytes → 0x17db4 if byte 0 == 0x0c |
+| 0x4bf / 0x4c0 | 9 / 0x1f | "Update-" record / 0x10c00 block |
+| 0x500 | 4 | `0x115f8`: [0] last frame byte 2, [1] LED mode, [2] saved controller mode, [3] mapping flag |
+| 0x552 | 6 | `0x11050` (address?) [I] |
+| 0x558 | 0x10 | |
+| 0x7c8 | 0x22 | stick calibration (`5A` + 0x18 bytes → 0x17dc0) and trigger calibration (`5A` at +0x19, 8 bytes → 0x17e34) |
+
+## 2. Screen link protocol (UART1, PB2 = TX, PB1 = RX) [C]
+* UART: SFR 0x3c0. Baud register 0x3c8 = `0x01c101c1` (divisor 449, probably 115200) [I]. RX DMA
+  ring 0x113e4 (0x200 bytes).
+
+**Main → screen.** Every `screen_link_tick` (0x14958), 21 bytes at `0x112ac`, built by
+0x501f0. It is suppressed while `0x10f24` is set.
+
+| Byte | Value |
+|---|---|
+| 0, 1 | `55 AA` |
+| 2 | `level 0x17e56` (echo of cmd 0C) |
+| 3 | charge state `0x11335` (2 / 4 / 0x0c; forced to 2 or 4 by 0x12322 > 999 / 0x12320) |
+| 4 | `usb_mode` 0x59 / 0x5A / 0x5B |
+| 5 | `link_state 0x1101b` (4 = USB configured, 6 = re-enumerating …) |
+| 6 | `controller_mode 0x1129a` (1..7) |
+| 7 | 1 or 2 (connection type: 2 if `0x111f3==5` or `0x11332` or `0x11337>1`) |
+| 8-11 | sticks in percent (LX, 100-LY, RX, 100-RY) from 0x1102c |
+| 12-17 | `screen_buttons` 0x113a8: r[0], r[1] with M bits, hat, flags (bit 0/1 trigger stops, bit 2 turbo active, bit 4 macro playing, bit 5 low battery, bits 6-7 mode), LT %, RT % |
+| 18 | `0x115f8` |
+| 19 | `(stick_cal_state<<4) \| menu_active`, \| 2 if `0x115fc`, \| 0x80 if `0x12346` |
+| 20 | sum of bytes 0-19 |
+
+**Screen → main.** `A5 5A xx cmd len payload… sum`, buffer `0x10e10`, dispatcher 0x100148cc.
+
+| cmd | len | Effect |
+|---|---|---|
+| 01 | 7 | **LED settings**: p0 → mode `0x115f9` (0 off, 1 static, 2 effect); p1-p6 → `0x1136d..72` (R, G, B, ?, ?, brightness). Saved at cfg 0x44c and 0x500 |
+| 02 | 6 | rumble strengths p0-p3 (%), p4p5 = test duration; cfg 0x440 |
+| 04 | 7 | turbo: p0 speed → 0x111e6, p1-p3 → turbo_mask, p4-p6 → turbo_mask2; cfg 0x465 |
+| 05 | 0x21 | button mapping (16 entries compared with the defaults); cfg 0x473; sets `0x115fb=1` |
+| 06 | 14 | stick response, 2 × 7 bytes → 0x11285; cfg 0x494 |
+| 07 | 14 | second deadzone/curve record (bytes 1/8 ×2, bytes 2/9 → (100-x)×2) → 0x1135d; cfg 0x4a3 |
+| 08 | ≤ 0xd6 | macro for M(p0 = 0..3), rest → macro_tables + p0×0xd5; sets `0x10f3b |= 0x10` |
+| 09 | 1 | USB mode 0x5A / 0x5B (only when connected, not in Switch mode) |
+| 0A | 2 | controller mode p0 ∈ 1..7. p1==AA: mode `0x1129a` and `0x11332=1`. Else, if different from the saved mode: mode change, clears PWMCON bits 0/10 (motors off) |
+| 0B | 2 | stick/trigger calibration: p1==AA starts for p0 = 0..2 or 3 (triggers); else ends and reloads cfg 0x7c8 |
+| 0C | 1 | `level 0x17e56` (≤ 100), echoed in status byte 2 |
+| 0D | 1 | `menu_active` (AA = open) |
+| 0E | 5 | `0x12336`, `0x12335`, `0x10f29` (1..5), `0x12334`, `0x17e50`; then 0x1004d6b4(1,0,0) |
+| F0 | | `power_off_request` |
+| FF | | factory reset: rumble 3f/3f/0/0, turbo cleared (mask2 = 00 58 02), mapping cleared, cmd 06/07 defaults, macros cleared |
+
+All frames end in the common tail 0x10014934, which stores frame byte 2 → `0x115f8` and writes
+cfg 0x500.
+
+## 3. LEDs: yes, 10 RGB LEDs (WS2812-type) [C]
+* Data line **PE2** driven by an SPI peripheral (SFR `0x980` control, `0x988` baud, `0x994` DMA
+  address, `0x990` count); init 0x10018b40, mapped through SFR 0x20.
+* `ws2812_send(buf, nbytes)` **0x50e64** encodes each bit pair as one SPI byte from
+  {0x88, 0x8E, 0xE8, 0xEE} into `0x10f40` and starts DMA (count = n×4). This is the classic
+  WS2812 SPI encoding.
+* LED power/enable: **PE0** (set before sending, cleared for "off").
+* Frame buffer `0x11388`: 30 bytes = **10 LEDs × GRB**. A per-LED brightness % table at
+  `0x17da8` [I: maybe per-LED scaling] → output buffer 0x10fe4.
+* `led_task` 0x10013cc8:
+  * the LED peripheral is initialised after 0x32 passes (0x10013ce0);
+  * charging state (`0x12614==3`) → all off;
+  * a status colour from `0x17e54` (indices 2/5/7);
+  * calibration active (`0x1232a` / `0x111dd`) → all white;
+  * host flag C9 → colour cycle through the table, step every 0x12c, period 0x833;
+  * mode 1 with R=G=B=0 → a fixed 5-colour pattern;
+  * mode 1 with a colour → (R,G,B) × brightness × fade (`0x11649`) / 65025 on all 10 LEDs;
+  * mode 2 → effects 0x10013ae6 (colour breathing [I]) or 0x10013b88 (rainbow [I]).
+* **Colour table 0x1004e400** (xcod 0x4e400, 10 × RGB): off, red, orange (FF 10 00), yellow,
+  green, cyan, blue (00 01 FF), magenta, pink (FF 23 33), white.
+
+## 4. Changeable strings and identities
+
+| Item | xcod offset | Current | Limit / notes |
+|---|---|---|---|
+| USB string "Manba One" (XInput/HID manufacturer) | 0xe120 (desc 0x14 03) | 9 chars | in place; keep length or shorter and fix bLength; table pointer at 0x12b4 |
+| USB "Controller" (XInput product) | 0xe2b8 | 10 | same |
+| USB "1187A89" (XInput serial) | 0xe2a8 | 7 | same |
+| USB "Gamepad" (HID product default) | 0xe110 | 7 | **only copied into settings at init**; the live name is cfg 0x203 |
+| USB "Pro Controller" / "Nintendo Co., Ltd." / "000000000001" | 0xe154 / 0xe174 / 0xe138 | 14 / 18 / 12 | Switch consoles may check these; keep them |
+| Update disk strings "Update" / "USB2.0 Device" / "20200820" | 0xe100 / 0xe0e4 / 0xe0d0 | 6 / 13 / 8 | USB manufacturer / product / serial |
+| SCSI inquiry vendor / product / rev | 0x5190c "Gamepad" / 0x51914 "Updater" / 0x5191c "1.00" | 8-byte fields | what Windows shows as "Gamepad Updater" |
+| VID/PID: Switch / XInput / HID / MSC | 0xe29c / 0xe30c / 0xe3c8 / 0xeda8 (PID +2, bcdDevice +4) | 057E:2009, 045E:028E, 0079:181C, 8087:1024 | changing XInput or Switch IDs breaks the host drivers |
+| BT names (flash) | 0x4d8b6 "bt_Gamepad1-" (12), 0x4d8c4 "Manba One BFM" (13 / slot 16), 0x4d8d4 "Gamepad_Touch" (13 / 16), 0x4d8e4 "Pro Controller" (14 / 16), 0x4d8f4 "Xbox Wireless Controller" (24 / 28), 0x4d910 "Gamepad1" (8 / 12), 0x4d91c "KeyBoard", 0x4d928 "ZX_Receiver" | | "Pro Controller" and "Xbox…" pointers are used directly (an edit takes effect); "Manba One BFM" / "Gamepad_Touch" are copied into cfg at init (an edit only shows after settings reset) [I]. NUL-terminated, 4-byte slots |
+| SDP strings | 0x4d9ad / 0x4e17b "ZhiXu Tech.", 0x4dc91, 0x4dcba, 0x4df71, 0x4df92, 0x4e15d | | inside SDP records with length prefixes: same-length edits only |
+| BT address | FOT header settings / kept bytes; runtime 0x10ca3 | | device-specific and preserved on update; not changeable via the image |
+
+## 5. Tunables (exact locations)
+
+| What | Location (run-time → xcod) | Current | Risk |
+|---|---|---|---|
+| Digital LT/RT threshold | 0x1001716a → 0x1716a `c1 46` (`c.li a3,0x10`) | 16/255 | low |
+| Stick centre-snap window | 0x10017326 / 0x10017420 (`c.li a1/a2,3`) | ±3 | low |
+| Linear curve word | 0x10017232/36 and 0x1001735e/62 (`lui 0x5555b; addi -0x556`) | 0x5555AAAA | low-medium |
+| Preset curve word | 0x10017760/68 (`lui 0x506ea; addi 0xc8`) | 0x506EA0C8 | low-medium |
+| Stick ADC smoothing | 0x54b52.. (xcod 0x8752..): 0x80, 0x40, ÷5, -5, ÷2, ±0x7f | | medium (affects latency/jitter) |
+| Turbo duty | 0x100161b8 → 0x161b8 `15 47` (`c.li a4,5`) | 50 % | low |
+| Turbo period multiplier | 0x148c6 → 0x6c6 and 0x10016248 → 0x16248 (`c.li …,0xa`) | ×10 | low (change both) |
+| Rumble gain / floor | 0x10013998, 0x100139c8 (`0xd7`); 0x100139ae (`0x28`) | 215 / 40 | low; keep the sum ≤ 255 |
+| Rumble PWM period | 0x100130ec (`li a4,0x200`) | 512 | medium |
+| Idle auto-off | 0x5077a/7c → xcod 0x457a | 120000 ticks | low; also cfg default at 0x1001321a |
+| Long-press power-off | 0x14908 → 0x708 (`li a4,0x7cf`) | 1999 ticks | low |
+| Charge-full debounce | 0x546ec → 0x82ec (`li a3,0x78`) | 120 | low |
+| Update-mode debounce | 0x1004cf54 (`c.li s0,0xb`) | 10 samples | **high** (the recovery path) |
+| PC/Switch auto-detect threshold | 0x1000d372 (`li a5,0x3f`) | 63 | medium-high (enumeration) |
+| USB bInterval | XInput IN 0xe2f9 = 1, OUT 0xe300 = 4; Switch IN 0xe289 = 8, OUT 0xe290 = 8; HID IN 0xe3b5 = 5, OUT 0xe3bc = 10 | | HID 5 → 1 or 2 is the low-risk polling gain; leave XInput/Switch alone |
+| LED colours | 0x4e400 (30 bytes) | | very low |
+| LED count | 10 (loop constants `c.li …,0xa` and length 0x1e in led_task) | | low |
+| Macro size | 0xd5 per button (cmd 08 check `0xd6` at 0x10014c08) | | high: the screen side also limits it to 40 steps |
+
+## 6. Main → screen bulk data / screen power (for a main-chip bridge to the screen)
+* The only TX path to the screen is `screen_uart_tx(buf, len)` **0x14b54** (DMA on UART1,
+  SFR 0x3d4 address / 0x3d0 count). Its only caller is `screen_link_tick` (0x149d8, fixed 21
+  bytes). The function itself accepts any buffer and length, so a patch could send arbitrary
+  frames [C].
+* RX buffer 0x200 bytes. Frames are A5 5A only, and commands with a length up to about 0xd6 are
+  accepted (cmd 08).
+* No GPIO dedicated to the screen chip's reset or boot was identified. The candidates are
+  **PF1** (output set at boot from PB5/PA0) and the shared PB1/PB2 UART pins (driven low as
+  GPIO before the UART is enabled). `0x10f24` suspends both the status TX and the command RX
+  [C], meaning unknown, possibly a "screen link off" state.

@@ -216,6 +216,50 @@ of which no copy exists, and the only file it could write is the G01's.
 Dumping needs a reader for JieLi's USB loader protocol or an SPI flash
 programmer on the screen board's flash chip.
 
+## The Manba screen board (from public photos)
+
+The FCC filing of the Manba One V1 (FCC ID
+[2BF5U-MANBAONE](https://fccid.io/2BF5U-MANBAONE), model KM008) has internal
+photos of a board marked **Controller-Screen-V2** (date code 2410):
+
+* The **USB-C port is on the screen board.** Only main-chip devices ever
+  enumerated on a V2 (see the table above), so its data lines most likely go
+  through the ribbon connector J1 to the main chip.
+* U1, a QFN with its own crystal (Y1), sits next to the LCD connector J2. Its
+  marking is not readable in the photos. No separate 8-pin SPI flash is
+  visible, so the flash is probably inside U1 and a SOIC clip has nothing to
+  hold on to.
+* Labelled test pads: **TX1, RX1, RST, PC6, PC7, V33, VBAT, GND**, plus
+  VIN5V. That looks like a factory programming header for U1 (UART, reset,
+  power and two GPIOs). [LopeKinz issue #3](https://github.com/LopeKinz/Manba-One-V2-Firmware-tools/issues/3)
+  reports the same pads on a V2 board (`KM008_Screen_V2.1`).
+* **LB and RB are on the screen board.** In the main firmware they are pins
+  PA2 (LB) and PA4 (RB) of the main chip (see [firmware/MAP.md](../firmware/MAP.md)).
+
+On the G01, Anbernic's procedure for its screen firmware is: power switch
+**off**, hold the CAP button, plug in the USB cable and **release** the
+button when "Charging" appears; the screen chip then shows up on the PC. The
+Manba tests above held each button for 10 s without releasing on "Charging",
+and RB was not tried, so this procedure has not been repeated exactly on the
+Manba yet.
+
+Ways to reach the Manba screen chip, best first:
+
+1. The G01 procedure with LB, RB or Capture (no tools, read-only watching
+   with `tools\usb_watch.py --watch`).
+2. A main-chip bridge: the main firmware sends to the screen through one
+   generic routine (`screen_uart_tx`, `0x14b54`), so a patched main firmware
+   could send any frame. It only helps if the screen firmware has a command
+   that reads its flash, which cannot be checked without that firmware.
+3. The test pads (TX1/RX1/RST) with a USB-serial adapter. JieLi's UART
+   download protocol is only partly public ([kagaimiq's notes](https://kagaimiq.github.io/jielie/isp/uart/uart-key.html)).
+   The USB route ([jl-uboot-tool](https://github.com/kagaimiq/jl-uboot-tool),
+   which lists AC696N/BR25 as working and can `read`/`dump`) needs the chip's
+   own USB pins.
+4. The BETOP KP50: the main firmware still carries its Bluetooth name
+   (`BTP-KP50A BFM`), and the KP50 accepts custom wallpapers from an app. Its
+   updates may show how pictures reach a screen chip on this platform.
+
 ## Status
 
 * Tested offline only. Nothing has been flashed.

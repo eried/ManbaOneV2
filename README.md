@@ -30,6 +30,11 @@ To test a controller, `python tools\pad_logger.py` records every input with
 timestamps and compares a macro's recording with its replay (see
 [Measuring it](updater/README.md#measuring-it-record-and-replay-timing)).
 
+[firmware/MAP.md](firmware/MAP.md) maps what the main firmware does and where
+(input, USB modes, LEDs, screen link, tunable values). `python
+tools\usb_watch.py` walks through the buttons and shows which USB device the
+controller presents for each one.
+
 To read either firmware as C, see [tools/ghidra/README.md](tools/ghidra/README.md).
 Nothing here flashes a controller by itself.
 
