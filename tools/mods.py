@@ -63,6 +63,14 @@ def divu(rd, rs1, rs2):
     return _r(1, 5, rd, rs1, rs2)
 
 
+def remu(rd, rs1, rs2):
+    return _r(1, 7, rd, rs1, rs2)
+
+
+def lw(rd, imm, rs1):
+    return _i(0x03, 2, rd, rs1, imm)
+
+
 def sb(rs2, imm, rs1):
     assert -2048 <= imm <= 2047
     return _u32((((imm >> 5) & 0x7F) << 25) | (REG[rs2] << 20) | (REG[rs1] << 15)
@@ -177,6 +185,9 @@ SITES = {
                                 "00000902310001010080"),
     "name_hid_product": Site("0e035500700064006100740065000000", _usb_string("Gamepad").hex(), ""),
     "name_bt_android": Site("", b"Manba One BFM".hex(), b"\0\0\0Gamepad_Touch".hex()),
+    # 0x10010a10: alignment padding between two functions (nothing points into it); LED frames
+    "frames": Site("01458280014582808280000000000000", "00" * 480,
+                   "0000000000000000000000000000000061112ac006c2ef10e06b0245"),
     # 0x10013f44: three 'colour is black' branches, then the 134-byte multicolour block
     "leds": Site("03c716009385c536",
                  "59eb03c6260041ea83c63600c9e6"
@@ -217,6 +228,8 @@ class Mod:
 
 
 TURBO = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 30]
+STOCK_PATTERN = ("#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
+                 "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff")
 IDLE = [0, 3, 5, 10, 15, 20, 30, 45, 60, 120]
 
 
@@ -273,9 +286,10 @@ MODS = [
         "working.", "choice", "off", choices=["off", "multicolour only", "every colour"],
         labels=["stock colours", "instead of the multicolour setting", "instead of every colour"],
         advanced=True),
-    Mod("led_colors", "LEDs", "Colours", "", "leds",
-        ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
-         "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff"], advanced=True),
+    Mod("led_frames", "LEDs", "Colours", "", "frames", [list(STOCK_PATTERN)], advanced=True),
+    Mod("led_frame_ms", "LEDs", "Frame time",
+        "How long each frame shows when there is more than one.", "int", 200, 20, 2000,
+        unit=" ms", advanced=True),
 ]
 BY_KEY = {m.key: m for m in MODS}
 GROUPS = ["Buttons", "Rumble", "Power", "Connection", "Names", "Advanced", "LEDs"]
@@ -285,6 +299,9 @@ LED_BLOCK_LEN = 134
 LED_BRANCHES = 14            # the three c.bnez in front of it
 LED_RETURN = 0x10013EB4      # per-LED scaling and send
 LED_CODE_LEN = 76            # code bytes in front of the 30 colour bytes
+FRAMES_ADDR = 0x10010A10     # animation frames (in the padding site "frames")
+MAX_FRAMES = 16
+TICK_MS_ADDR = 0x11800       # incremented by the 1 ms timer interrupt (0x15e38)
 
 
 def _led_code(colors):
@@ -324,6 +341,61 @@ def _led_code(colors):
     return blob + b"\x00" * (LED_BLOCK_LEN - len(blob))
 
 
+def _anim_code(nframes, frame_ms):
+    """frame = tick_ms / frame_ms % nframes; copy it from FRAMES_ADDR, scaled like the stock path."""
+    hi = (FRAMES_ADDR + 0x800) >> 12
+    lo = FRAMES_ADDR - (hi << 12)
+    head = b"".join([
+        lui("a1", 0x11),
+        lbu("a7", 0x372, "a1"),          # brightness
+        lbu("a6", 0x649, "a1"),          # fade
+        lui("a5", (TICK_MS_ADDR + 0x800) >> 12),
+        lw("a4", TICK_MS_ADDR - (((TICK_MS_ADDR + 0x800) >> 12) << 12), "a5"),
+        addi("a5", "zero", frame_ms),
+        divu("a4", "a4", "a5"),
+        addi("a5", "zero", nframes),
+        remu("a4", "a4", "a5"),
+        addi("a5", "zero", 30),
+        mul("a4", "a4", "a5"),
+        lui("a3", hi),
+        addi("a3", "a3", lo),
+        add("a3", "a3", "a4"),           # a3 = this frame
+        addi("a4", "zero", 0),
+        lui("t0", 0x10),
+        addi("t0", "t0", -0x1FF),        # 255 * 255
+        addi("t1", "zero", 30),
+    ])
+    loop = b"".join([
+        add("a5", "a3", "a4"),
+        lbu("a0", 0, "a5"),
+        mul("a0", "a0", "a7"),
+        mul("a0", "a0", "a6"),
+        divu("a0", "a0", "t0"),
+        add("a5", "s0", "a4"),           # s0 = LED frame buffer (0x11388)
+        sb("a0", 0, "a5"),
+        addi("a4", "a4", 1),
+    ])
+    branch_at = len(head) + len(loop)
+    blob = head + loop + bne("a4", "t1", len(head) - branch_at)
+    blob += jal("zero", LED_RETURN - (LED_ENTRY + len(blob)))
+    assert len(blob) <= LED_BLOCK_LEN
+    return blob + b"\x00" * (LED_BLOCK_LEN - len(blob))
+
+
+ANIM_NFRAMES_AT, ANIM_MS_AT = 28, 20     # offsets of the two immediates in _anim_code
+
+
+def _grb(frame):
+    out = b""
+    for c in frame:
+        out += bytes((int(c[3:5], 16), int(c[1:3], 16), int(c[5:7], 16)))
+    return out
+
+
+def _rgb_list(grb):
+    return [f"#{grb[i + 1]:02x}{grb[i]:02x}{grb[i + 2]:02x}" for i in range(0, len(grb), 3)]
+
+
 def _check_name(value, limit, label):
     if not isinstance(value, str) or not value.strip():
         raise ModError(f"{label}: empty name")
@@ -346,11 +418,13 @@ def _check(mod, value):
             raise ModError(f"{mod.title}: {value!r} is outside {mod.lo}-{mod.hi}")
     elif mod.kind == "text":
         _check_name(value, mod.hi, mod.title)
-    elif mod.kind == "leds":
-        if not (isinstance(value, list) and len(value) == 10 and all(
-                isinstance(c, str) and len(c) == 7 and c[0] == "#"
-                and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]) for c in value)):
-            raise ModError("LED pattern: need 10 colours like #ff8000")
+    elif mod.kind == "frames":
+        def colour(c):
+            return (isinstance(c, str) and len(c) == 7 and c[0] == "#"
+                    and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]))
+        if not (isinstance(value, list) and 1 <= len(value) <= MAX_FRAMES and all(
+                isinstance(f, list) and len(f) == 10 and all(colour(c) for c in f) for f in value)):
+            raise ModError(f"LED pattern: need 1 to {MAX_FRAMES} frames of 10 colours like #ff8000")
     return value
 
 
@@ -433,7 +507,13 @@ def apply(xcod, settings):
             f"Android Bluetooth name: '{s['name_bt_android']}'")
 
     if s["led_mode"] != "off":
-        put("leds", LED_BRANCHES, _led_code(s["led_colors"]), "custom LED pattern")
+        frames = s["led_frames"]
+        if len(frames) == 1:
+            put("leds", LED_BRANCHES, _led_code(frames[0]), "custom LED pattern")
+        else:
+            put("leds", LED_BRANCHES, _anim_code(len(frames), s["led_frame_ms"]),
+                f"LED animation: {len(frames)} frames x {s['led_frame_ms']} ms")
+            put("frames", 0, b"".join(_grb(f) for f in frames), "LED animation frames")
         if s["led_mode"] == "every colour":
             # c.bnez a4 / c.bnez a2 / c.bnez a3: 'colour is not black' now falls through
             for rel in (0, 6, 12):
@@ -465,14 +545,20 @@ def read(xcod):
         s[key] = r[key][2:].decode("utf-16-le").rstrip()
     s["name_bt_android"] = r["name_bt_android"].decode("ascii", "replace").rstrip()
     block = r["leds"][LED_BRANCHES:]
+    s["led_frame_ms"] = BY_KEY["led_frame_ms"].default
+    n, ms = imm_i(block[ANIM_NFRAMES_AT:]), imm_i(block[ANIM_MS_AT:])
     if block.hex() == SITES["leds"].stock[LED_BRANCHES * 2:]:
-        s["led_mode"], s["led_colors"] = "off", list(BY_KEY["led_colors"].default)
+        s["led_mode"], s["led_frames"] = "off", [list(STOCK_PATTERN)]
     elif block[:LED_CODE_LEN] == _led_code(["#000000"] * 10)[:LED_CODE_LEN]:
-        grb = block[LED_CODE_LEN:LED_CODE_LEN + 30]
-        s["led_colors"] = [f"#{grb[i + 1]:02x}{grb[i]:02x}{grb[i + 2]:02x}" for i in range(0, 30, 3)]
-        s["led_mode"] = "every colour" if r["leds"][:2] == C_NOP else "multicolour only"
+        s["led_frames"] = [_rgb_list(block[LED_CODE_LEN:LED_CODE_LEN + 30])]
+    elif 2 <= n <= MAX_FRAMES and 1 <= ms and block == _anim_code(n, ms):
+        table = r["frames"]
+        s["led_frames"] = [_rgb_list(table[i * 30:i * 30 + 30]) for i in range(n)]
+        s["led_frame_ms"] = ms
     else:
         raise ModError("the LED code is neither stock nor made by this tool")
+    if block.hex() != SITES["leds"].stock[LED_BRANCHES * 2:]:
+        s["led_mode"] = "every colour" if r["leds"][:2] == C_NOP else "multicolour only"
     return s
 
 
