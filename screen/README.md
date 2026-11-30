@@ -191,13 +191,16 @@ list:
 | How it was plugged in | What appeared |
 | --- | --- |
 | Off, plugged in, 5 s or more on the charging screen | Xbox 360 controller `045E:028E` (XInput) only |
-| The same while holding LS | the same, `045E:028E` only |
-| The same while holding one other button | nothing at all |
-| Main-chip update mode (the updater's procedure) | USB disk "Gamepad Updater" `8087:1024`, serial `20200820` |
+| Holding Home, Capture, -, +, A, B, X, Y, Up, Down or M1 | the same, `045E:028E` |
+| Holding LS | USB disk "Gamepad Updater" `8087:1024`, serial `20200820` (main-chip update mode) |
+| Holding RS | Nintendo Switch Pro Controller `057E:2009` (HID only) |
+| Holding LB | nothing at all |
 
 No BR25 UDISK or other JieLi device showed up, so on the Manba the USB-C
-port seems to reach only the main chip in these states. Not every button
-was tried yet.
+port seems to reach only the main chip. Left, Right, RB, LT, RT and M2-M4
+were not tried yet. To repeat this, `python tools\usb_watch.py` walks
+through the buttons one by one and prints every device that appears or
+disappears (read-only: it only reads Windows' device list).
 
 The G01 package's "LCD Firmware Flashing Tool" (`固件升级程序.exe`, JieLi's
 generic upgrade tool, inspected without running it) confirms the device name.

@@ -37,7 +37,8 @@ controller that already runs V2.21.
 > **First hardware test (2026-11-30, one Manba One V2 on stock V2.21):** the
 > updater installed the patch and the pass-through works. In update mode the
 > controller shows up on the PC as a USB disk "Gamepad Updater" (`8087:1024`);
-> normally it is an Xbox 360 controller (`045E:028E`). Record/replay timing
+> normally it is an Xbox 360 controller (`045E:028E`), and plugged in with RS
+> held, a Switch Pro Controller (`057E:2009`). Record/replay timing
 > (`pad_logger.py compare`) has not been measured yet. The rest of this
 > section comes from reading the firmware. If you try it, please open an
 > issue with what happened, good or bad.
