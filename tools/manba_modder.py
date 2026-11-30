@@ -495,7 +495,7 @@ def run_gui():
         import random
         import time
         bold = ("Segoe UI", 10, "bold")
-        MINE = "My animation"
+        MINE = "Custom animation"
         slots = list(mods.LED_SLOTS)
         names = {"led_on_multi": "Always on + Multicolor", "led_on_color": "Always on + any other color",
                  "led_breathe_multi": "Breathing + Multicolor", "led_breathe_color": "Breathing + any other color"}
@@ -618,7 +618,7 @@ def run_gui():
             slot = editing.get()
             a = anim()
             cur[0] = min(cur[0], len(a["frames"]) - 1)
-            title.configure(text=f"Animation for {names[slot]}")
+            title.configure(text=f"Custom animation for {names[slot]}")
             for b, c in zip(swatches, a["frames"][cur[0]]):
                 b.configure(bg=c, activebackground=c)
             frame_label.configure(text=f"Frame {cur[0] + 1} of {len(a['frames'])}")
@@ -637,7 +637,7 @@ def run_gui():
                                     "change its color.", foreground="#555")
             else:
                 hint.configure(text="This mode plays the stock effect. Any change here switches it to "
-                                    "My animation.", foreground="#b45309")
+                                    "a custom animation.", foreground="#b45309")
             s = dict(mods.stock_settings(), **get_values()) if ready else None
             if s:
                 used, room = mods.led_used(s), mods.led_space()

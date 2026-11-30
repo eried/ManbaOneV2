@@ -393,10 +393,10 @@ MODS = [
     Mod("rainbow_speed", "LEDs", "Flowing rainbow speed",
         "Breathing + Multicolor, when it is not replaced above.", "choice", 1.0,
         choices=RAINBOW_SPEEDS, labels=[_speed_label(v) for v in RAINBOW_SPEEDS], advanced=True),
-    Mod("anim_on_multi", "LEDs", "My animation: Always on + Multicolor", "", "anim", None),
-    Mod("anim_on_color", "LEDs", "My animation: Always on + any other color", "", "anim", None),
-    Mod("anim_breathe_multi", "LEDs", "My animation: Breathing + Multicolor", "", "anim", None),
-    Mod("anim_breathe_color", "LEDs", "My animation: Breathing + any other color", "", "anim", None),
+    Mod("anim_on_multi", "LEDs", "Custom animation: Always on + Multicolor", "", "anim", None),
+    Mod("anim_on_color", "LEDs", "Custom animation: Always on + any other color", "", "anim", None),
+    Mod("anim_breathe_multi", "LEDs", "Custom animation: Breathing + Multicolor", "", "anim", None),
+    Mod("anim_breathe_color", "LEDs", "Custom animation: Breathing + any other color", "", "anim", None),
 ]
 for _m in MODS:
     if _m.kind == "anim":
