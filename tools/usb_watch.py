@@ -37,6 +37,8 @@ DEFAULT_BUTTONS = [
 KNOWN = {
     "045E:028E": "Manba normal mode (Xbox 360 / XInput)",
     "8087:1024": "Manba main-chip update mode (\"Gamepad Updater\" disk)",
+    "4C4A:2342": "*** JIELI BOOTLOADER *** (listed by BETOP's PC client)",
+    "4C4A:3442": "*** JIELI BOOTLOADER *** (listed by BETOP's PC client)",
 }
 # Heuristic only: names JieLi's tools and firmware use, and JieLi's usual USB vendor ID.
 JIELI = re.compile(r"JIELI|BR2\d|UDISK|VID_4C4A|\bJL\b", re.I)
