@@ -101,6 +101,40 @@ def save_settings(path, settings):
     Path(path).write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
 
+def suggested_name(settings, limit=6):
+    """A file name that says what the build changes, e.g. ManbaOne_V2.21_passthru_turbo2.5x_anim12.exe."""
+    import re
+    d = changed(settings)
+    full = dict(mods.stock_settings(), **settings)
+    tags = []
+    if d.get("macro_passthrough"):
+        tags.append("passthru")
+    if "turbo_factor" in d:
+        f = d["turbo_factor"]
+        tags.append(f"turbo{10 / f:.2g}x" if f < 10 else f"turbo-slow{f / 10:.2g}x")
+    if "trigger_point" in d:
+        tags.append(f"trig{d['trigger_point']}")
+    if "rumble_min" in d or "rumble_max" in d:
+        tags.append(f"rumble{full['rumble_min']}-{full['rumble_max']}")
+    if "idle_off_min" in d:
+        tags.append("idle-never" if d["idle_off_min"] == 0 else f"idle{d['idle_off_min']}m")
+    if "force_off_s" in d:
+        tags.append(f"off{d['force_off_s']}s")
+    if d.get("poll_hid_1ms") or d.get("poll_switch_1ms"):
+        tags.append("1ms")
+    if "snap_window" in d:
+        tags.append(f"snap{d['snap_window']}")
+    if any(k.startswith("name_") for k in d):
+        tags.append("names")
+    if full["led_mode"] != "off":
+        n = len(full["led_frames"])
+        tags.append(f"anim{n}" if n > 1 else "leds")
+    if len(tags) > limit:
+        tags = tags[:limit - 1] + [f"plus{len(tags) - limit + 1}"]
+    name = "_".join(["ManbaOne_V2.21"] + (tags or ["custom"]))
+    return re.sub(r"[^A-Za-z0-9._-]", "", name) + ".exe"
+
+
 def changed(settings):
     """Only the values that differ from stock."""
     return {k: v for k, v in settings.items() if v != mods.BY_KEY[k].default}
@@ -564,7 +598,7 @@ def run_gui():
             return
         out = filedialog.asksaveasfilename(
             title="Save the new updater", initialdir=str(OUT_DIR),
-            initialfile="ManbaOne_V2.21_custom.exe", defaultextension=".exe",
+            initialfile=suggested_name(settings), defaultextension=".exe",
             filetypes=[("Updater", "*.exe")])
         if not out:
             return
