@@ -188,6 +188,9 @@ SITES = {
     # 0x10010a10: alignment padding between two functions (nothing points into it); LED frames
     "frames": Site("01458280014582808280000000000000", "00" * 480,
                    "0000000000000000000000000000000061112ac006c2ef10e06b0245"),
+    # 0x10013b8e in the flowing rainbow (Breathing + Multicolor): addi a2,zero,99, the number of
+    # led_task passes each color step lasts
+    "rainbow_hold": Site("adbfc56683d766fc", "13063006", "45678507c207c183"),
     # 0x10010ca0: more alignment padding (nothing points into it); the LED animation player
     "ledcode": Site("e39de7fca5472324f008c1bf000000000000000000000000", "00" * 112, "00" * 16),
     # 0x10013f4c-0x10014070 in led_task: the four lit LED paths of the controller menu
@@ -238,6 +241,15 @@ TURBO = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 30]
 STOCK_PATTERN = ("#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
                  "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff")
 IDLE = [0, 3, 5, 10, 15, 20, 30, 45, 60, 120]
+
+
+RAINBOW_SPEEDS = [4.0, 2.0, 1.5, 1.0, 0.75, 0.5, 0.25]
+
+
+def _speed_label(v):
+    if v == 1.0:
+        return "stock speed"
+    return f"{v:g}x faster" if v > 1 else f"{round(1 / v, 2):g}x slower"
 
 
 def _turbo_label(f):
@@ -296,6 +308,9 @@ MODS = [
         "Stock: a flowing rainbow.", "bool", False, advanced=True),
     Mod("led_breathe_color", "LEDs", "Breathing + any other color",
         "Stock: that color fading in and out.", "bool", False, advanced=True),
+    Mod("rainbow_speed", "LEDs", "Stock flowing rainbow speed",
+        "Breathing + Multicolor, when it is not replaced above.", "choice", 1.0,
+        choices=RAINBOW_SPEEDS, labels=[_speed_label(v) for v in RAINBOW_SPEEDS], advanced=True),
     Mod("led_frames", "LEDs", "Colors", "", "frames", [list(STOCK_PATTERN)], advanced=True),
     Mod("led_frame_ms", "LEDs", "Frame time",
         "How long each frame shows when there is more than one.", "int", 200, 20, 2000,
@@ -566,6 +581,11 @@ def apply(xcod, settings):
         put("name_bt_android", 0, _check_name(s["name_bt_android"], 13, "Bluetooth name").encode(),
             f"Android Bluetooth name: '{s['name_bt_android']}'")
 
+    speed = s["rainbow_speed"]
+    if speed != 1.0:
+        hold = round(100 / speed) - 1
+        put("rainbow_hold", 0, addi("a2", "zero", hold), f"flowing rainbow {_speed_label(speed)}")
+
     slots = [k for k in LED_SLOTS if s[k]]
     if slots:
         frames = s["led_frames"]
@@ -601,6 +621,8 @@ def read(xcod):
     for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
         s[key] = r[key][2:].decode("utf-16-le").rstrip()
     s["name_bt_android"] = r["name_bt_android"].decode("ascii", "replace").rstrip()
+    hold = imm_i(r["rainbow_hold"])
+    s["rainbow_speed"] = min(RAINBOW_SPEEDS, key=lambda v: abs(100 / v - (hold + 1)))
     s["led_frame_ms"] = BY_KEY["led_frame_ms"].default
     s["led_frames"] = [list(STOCK_PATTERN)]
     for key in LED_SLOTS:

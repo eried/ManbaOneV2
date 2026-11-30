@@ -29,6 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
 import mods  # noqa: E402
 
+VERSION = "0.3.0"
+try:                                            # written by the GitHub build: the commit it came from
+    from _build import BUILD  # noqa: E402
+except ImportError:
+    BUILD = ""
 FROZEN = getattr(sys, "frozen", False)          # the release .exe (PyInstaller)
 if FROZEN:
     ROOT = Path(sys.executable).resolve().parent
@@ -134,6 +139,8 @@ def suggested_name(settings, limit=6):
         tags.append(f"snap{d['snap_window']}")
     if any(k.startswith("name_") for k in d):
         tags.append("names")
+    if "rainbow_speed" in d:
+        tags.append(f"rainbow{d['rainbow_speed']:g}x")
     if any(full[k] for k in mods.LED_SLOTS):
         n = len(full["led_frames"])
         tags.append(f"anim{n}" if n > 1 else "leds")
@@ -193,7 +200,7 @@ def run_gui():
         root.iconbitmap(default=str(icon_dir / "manba_modder.ico"))
     except Exception:
         pass
-    root.title("Manba One V2 modder (EXPERIMENTAL) - firmware V2.21")
+    root.title(f"Manba One V2 Tool v{VERSION}" + (f" ({BUILD})" if BUILD else ""))
     root.geometry(f"880x{min(980, root.winfo_screenheight() - 120)}")
     root.minsize(700, 500)
     style = ttk.Style()
@@ -860,6 +867,8 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, default=STOCK_UPDATER, help="stock ManbaOne_V2.21.exe")
     parser.add_argument("--read", type=Path, metavar="FILE", help="print the settings of an updater .exe")
     parser.add_argument("--list", action="store_true", help="list the settings keys and exit")
+    parser.add_argument("--version", action="version",
+                        version=f"Manba One V2 Tool {VERSION}" + (f" ({BUILD})" if BUILD else ""))
     args = parser.parse_args(argv)
     if args.list:
         for m in mods.MODS:
