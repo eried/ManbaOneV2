@@ -60,17 +60,6 @@ DATA_DIR = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent / "
 PHOTO_BAR = ((212, 386), (300, 234))   # the right grip's light bar in data/manba_leds.png, bottom to top
 
 
-def _smooth(points, rounds=3):
-    """Chaikin corner cutting of a closed polygon."""
-    for _ in range(rounds):
-        out = []
-        for i, (x0, y0) in enumerate(points):
-            x1, y1 = points[(i + 1) % len(points)]
-            out += [(0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1), (0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1)]
-        points = out
-    return points
-
-
 def _glow(size, segments, core=4, halo=7, strength=2.5):
     """A soft light mask (RGB) along line segments [(x0, y0, x1, y1)]."""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -84,55 +73,23 @@ def _glow(size, segments, core=4, halo=7, strength=2.5):
     return ImageChops.lighter(sharp, soft).convert("RGB")
 
 
-def _diagram(width):
-    """The whole controller from the front, drawn after the product photos, with both light bars."""
-    from PIL import Image, ImageDraw, ImageFont
-    W, H, k, cx, top = 460, 450, 3, 230, 12
-    im = Image.new("RGB", (W * k, H * k), "#16181d")
-    d = ImageDraw.Draw(im)
+# Where the LEDs sit on data/manba_front.png (0..1 of width, height): 1-5 up the left grip's edge
+# (its bar faces away in this photo), 6-10 down the right grip's bar
+FRONT_SPOTS = [(0.0424, 0.6245), (0.0477, 0.5415), (0.0636, 0.4432), (0.0866, 0.3450), (0.1060, 0.2467),
+               (0.8693, 0.2467), (0.8799, 0.3450), (0.9011, 0.4432), (0.9134, 0.5415), (0.9258, 0.6245)]
 
-    def at(dx, dy):
-        return (cx + dx) * k, (top + dy) * k
-    # right half of the outline (dx from the center, dy from the top), mirrored for the left
-    half = [(0, 4), (112, 0), (140, 22), (172, 52), (186, 100), (194, 160), (199, 240), (195, 322),
-            (180, 396), (152, 422), (122, 406), (102, 358), (82, 318), (42, 304), (0, 302)]
-    outline = _smooth([(-x, y) for x, y in half] + [(x, y) for x, y in reversed(half[1:-1])])
-    d.polygon([at(x, y) for x, y in outline], fill="#30333a", outline="#4a4f59", width=k)
-    d.rounded_rectangle([at(-96, 2), at(96, 128)], 8 * k, fill="#0c0d10")
 
-    def circle(dx, dy, r, fill):
-        (x, y) = at(dx, dy)
-        d.ellipse([x - r * k, y - r * k, x + r * k, y + r * k], fill=fill)
-    for dx, dy in ((-138, 112), (62, 198)):                 # sticks
-        circle(dx, dy, 38, "#22252b")
-        circle(dx, dy, 27, "#4a4f59")
-    for w, h in ((17, 54), (54, 17)):                        # d-pad
-        d.rounded_rectangle([at(-74 - w / 2, 204 - h / 2), at(-74 + w / 2, 204 + h / 2)], 3 * k, fill="#4a4f59")
-    for dx, dy in ((0, -29), (0, 29), (-29, 0), (29, 0)):    # A B X Y
-        circle(146 + dx, 112 + dy, 15, "#4a4f59")
-    for dx in (-72, -24, 24, 72):                            # BACK, capture, HOME, START
-        d.rounded_rectangle([at(dx - 19, 276), at(dx + 19, 288)], 5 * k, fill="#3c4048")
-    try:
-        font = ImageFont.truetype("segoeui.ttf", 11 * k)
-    except OSError:
-        font = ImageFont.load_default()
-    # light bars on the outer sides of the grips: LED 1 at the bottom of the left one, 5 at its
-    # top; 6 at the top of the right one, 10 at its bottom
-    left = [(-190, 268), (-188, 226), (-185, 184), (-181, 142), (-176, 100)]
-    spots = [None] * 10
-    for i, (dx, dy) in enumerate(left):
-        spots[i] = (dx, dy)
-        spots[9 - i] = (-dx, dy)
-    for a, b in ((0, 4), (5, 9)):
-        d.line([at(*p) for p in spots[a:b + 1]], fill="#0b0c0e", width=10 * k, joint="curve")
-    for i, (dx, dy) in enumerate(spots):
-        d.text(at(dx + 18 if i < 5 else dx - 18, dy), str(i + 1), fill="#8a909c", font=font, anchor="mm")
-    size = (width, round(H * width / W))
-    base = im.resize(size, Image.LANCZOS)
-    f = width / W
-    glows = [_glow(size, [((cx + dx) * f, (top + dy) * f) * 2], core=7, halo=6, strength=2.2)
-             for dx, dy in spots]
-    return base, glows
+def _front(width):
+    """Manba's front product photo, light bar greyed out: both grips, all 10 LEDs."""
+    from PIL import Image
+    im = Image.open(DATA_DIR / "manba_front.png").convert("RGB")
+    w, h = im.size
+    size = (width, round(h * width / w))
+    glows = []
+    for x, y in FRONT_SPOTS:
+        x, y = x * size[0], y * size[1]
+        glows.append(_glow(size, [(x, y - 7, x + 1, y + 7)], core=5, halo=6, strength=2.4))
+    return im.resize(size, Image.LANCZOS), glows
 
 
 def _photo(width):
@@ -153,7 +110,7 @@ def _photo(width):
 
 def led_views(width):
     """{view name: (picture, [glow mask or None] x 10)}."""
-    return {"Diagram": _diagram(width), "Photo": _photo(width)}
+    return {"Front": _front(width), "Close-up": _photo(width)}
 
 
 def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, held=False):
@@ -624,7 +581,7 @@ def run_gui():
         editor = ttk.Frame(parent)
         editor.grid(row=6, column=0, sticky="w")
         views = led_views(320)
-        view = tk.StringVar(value="Diagram")
+        view = tk.StringVar(value="Front")
         left_col = ttk.Frame(editor)
         left_col.grid(row=0, column=0, sticky="nw")
         pv = tk.Label(left_col, bd=0, bg="#16181d")
