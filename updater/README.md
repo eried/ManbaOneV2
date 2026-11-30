@@ -38,20 +38,19 @@
 | Option | Stock | Where (V2.21) |
 | --- | --- | --- |
 | Macro pass-through | off | `0x100176fa` |
-| Turbo speed | 10 | `0x148c6`, `0x10016248`, `0x100161b8` |
-| Trigger press point | 16 of 255 | `0x1001716a` |
-| Rumble weakest / strongest | 40 / 255 | `0x10013998`, `0x100139ae` |
+| Turbo speed | 10 | `0x148c6`, `0x10016248`, `0x100161b8`, `0x10016290` |
+| Trigger press point | 16 of 255 | `0x1001716a`, `0x10015a64`, `0x10015a7a`, `0x10015ae8`, `0x10015afe` |
+| Rumble weakest / strongest | 40 / 255 | `0x10013998`, `0x100139c8`, `0x100139ae` |
 | Turn off when idle | 10 min | `0x5077a`, never: `0x5078e` |
-| Forced power-off hold | 10 s | `0x14908` |
 | 1 ms polling, DInput | 5 ms | `xcod 0xe3b5` |
 | Names (9, 10, 7, 13 chars) | Manba One, Controller, Gamepad, Manba One BFM | USB strings, Bluetooth name |
 | Advanced: Switch 1 ms polling | 8 ms | Switch endpoint |
-| Advanced: stick center snap | 2 | `0x1001731c`, `0x10017416` |
-| LEDs: stock flowing rainbow speed | 1x | `0x10013b8e` |
+| LEDs: flowing rainbow, slower | 1x | `0x10013b8e` |
 | LEDs: your animation (up to 16 frames) for any of Always on / Breathing x Multicolor / color | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; player at `0x10010ca0`; frames at `0x10010a10` |
 
 * DInput and Bluetooth names show after a factory reset.
 * Switch and iOS names are fixed: consoles check them.
+* Hidden until tested: forced power-off time (its tick may be 1 ms, not 5 ms) and stick center snap.
 * Only the pass-through has been flashed so far.
 
 ## Version check

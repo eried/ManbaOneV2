@@ -107,7 +107,7 @@ located by pattern, as in `tools/patches.py`.
   * a scale word: 0x1d05, 0x8005 or 0x100;
   * a 4-knot curve word: **0x5555AAAA** = linear (knots 0x55/0xAA), or **0x506EA0C8** = preset
     curve. The preset is chosen when bit 3 of record byte 6 is clear (0x10017220 → 0x10017760).
-* Center snap [C]: if both deadzone bytes are 0 and the axis is within ±3 of 0x8000, it is snapped
+* Center snap [C]: if both deadzone bytes are 0 and the axis is within 0x8000-2..0x8000 (a window 3 wide), it is snapped
   (`c.li a1,3` at 0x10017326 and 0x10017420).
 
 ### 1.4 USB stack and mode selection [C]
@@ -325,17 +325,17 @@ cfg 0x500.
 
 | What | Location (run-time → xcod) | Current | Risk |
 |---|---|---|---|
-| Digital LT/RT threshold | 0x1001716a → 0x1716a `c1 46` (`c.li a3,0x10`) | 16/255 | low |
-| Stick center-snap window | 0x10017326 / 0x10017420 (`c.li a1/a2,3`) | ±3 | low |
+| Digital LT/RT threshold | 0x1001716a → 0x1716a `c1 46` (`c.li a3,0x10`), and the remap pass 0x10015a64/7a/e8/fe (`c.li a4,0x10`), which rebuilds the bits after it | 16/255 | low (change all five) |
+| Stick center-snap window | 0x10017326 / 0x10017420 (`c.li a1/a2,3`) | 3 wide | low |
 | Linear curve word | 0x10017232/36 and 0x1001735e/62 (`lui 0x5555b; addi -0x556`) | 0x5555AAAA | low-medium |
 | Preset curve word | 0x10017760/68 (`lui 0x506ea; addi 0xc8`) | 0x506EA0C8 | low-medium |
 | Stick ADC smoothing | 0x54b52.. (xcod 0x8752..): 0x80, 0x40, ÷5, -5, ÷2, ±0x7f | | medium (affects latency/jitter) |
 | Turbo duty | 0x100161b8 → 0x161b8 `15 47` (`c.li a4,5`) | 50 % | low |
-| Turbo period multiplier | 0x148c6 → 0x6c6 and 0x10016248 → 0x16248 (`c.li …,0xa`) | ×10 | low (change both) |
+| Turbo period multiplier | 0x148c6 → 0x6c6, 0x10016248 → 0x16248 and 0x10016290 (latched turbo) (`c.li …,0xa`) | ×10 | low (change all three) |
 | Rumble gain / floor | 0x10013998, 0x100139c8 (`0xd7`); 0x100139ae (`0x28`) | 215 / 40 | low; keep the sum ≤ 255 |
 | Rumble PWM period | 0x100130ec (`li a4,0x200`) | 512 | medium |
 | Idle auto-off | 0x5077a/7c → xcod 0x457a | 120000 ticks | low; also cfg default at 0x1001321a |
-| Long-press power-off | 0x14908 → 0x708 (`li a4,0x7cf`) | 1999 ticks | low |
+| Long-press power-off | 0x14908 → 0x708 (`li a4,0x7cf`) | 1999 ticks of the TMR0 interrupt (PR=999: 1 ms? then 2 s, not 10 s; untimed) | low |
 | Charge-full debounce | 0x546ec → 0x82ec (`li a3,0x78`) | 120 | low |
 | Update-mode debounce | 0x1004cf54 (`c.li s0,0xb`) | 10 samples | **high** (the recovery path) |
 | PC/Switch auto-detect threshold | 0x1000d372 (`li a5,0x3f`) | 63 | medium-high (enumeration) |

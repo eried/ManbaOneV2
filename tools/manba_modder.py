@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -290,7 +290,10 @@ def run_gui():
         group_frames[group] = make_tab(group)
         group_items[group] = []
 
+    hidden = {m.key: m.default for m in mods.MODS if m.hidden}   # loaded values of options not shown
     for mod in mods.MODS:
+        if mod.hidden:
+            continue
         parent = group_frames[mod.group]
         item = ttk.Frame(parent)
         item.grid(row=len(group_items[mod.group]), column=0, sticky="ew", pady=(2, 4))
@@ -729,11 +732,14 @@ def run_gui():
         widgets[mod.key] = w
 
     def get_values():
-        return {key: w["get"]() for key, w in widgets.items()}
+        return dict(hidden, **{key: w["get"]() for key, w in widgets.items()})
 
     def set_values(settings):
         for key, value in settings.items():
-            widgets[key]["set"](value)
+            if key in hidden:
+                hidden[key] = value
+            else:
+                widgets[key]["set"](value)
         refresh()
 
     # ------------------------------------------------------------------ actions
