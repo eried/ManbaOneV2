@@ -26,7 +26,10 @@ jobs:
 
       - name: Stamp the build with its commit
         shell: pwsh
-        run: 'BUILD = "' + "${{ github.sha }}".Substring(0, 7) + '"' | Set-Content tools/_build.py
+        run: |
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          "BUILD = `"$sha`"" | Set-Content tools/_build.py
+          Get-Content tools/_build.py
 
       - name: Build the exe
         run: >
