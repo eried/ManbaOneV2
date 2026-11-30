@@ -17,14 +17,14 @@ so it reports a *different* version as already up to date instead:
 <img width="803" height="413" alt="image" src="https://github.com/user-attachments/assets/7760e142-e57b-4088-9711-f1551cd5c72f" />
 
 > [!CAUTION]
-> **`ManbaOne_V2.21_macro_passthrough.exe` IS UNTESTED. It has never been
-> flashed to a controller.** It was built and checked only on a PC. It might
-> not work, and like any firmware update it could leave the controller
-> unusable. Read [Before you flash](#before-you-flash-the-pass-through-updater)
-> first and use it at your own risk.
+> **`ManbaOne_V2.21_macro_passthrough.exe` has been flashed to one controller
+> only** (2026-11-30): it installed and the pass-through works. Like any
+> firmware update it could still leave a controller unusable. Read
+> [Before you flash](#before-you-flash-the-pass-through-updater) first and use
+> it at your own risk.
 
-`ManbaOne_V2.21_macro_passthrough.exe` (**untested**; rebuild it yourself with
-the command below) – V2.21 with one change: buttons and sticks keep reaching
+`ManbaOne_V2.21_macro_passthrough.exe` (tested on one controller; rebuild it
+yourself with the command below) – V2.21 with one change: buttons and sticks keep reaching
 the console/PC while the screen menu is open, so they are also sent while a
 macro is being recorded. Buttons used to navigate the menu are sent too, as on
 the original Manba One (V1), whose firmware never had the menu blanking. It
@@ -33,10 +33,14 @@ controller that already runs V2.21.
 
 ## Before you flash the pass-through updater
 
-> [!WARNING]
-> **Not tested on hardware.** Everything in this section comes from reading
-> the firmware, not from running it. If you try it, please open an issue with
-> what happened, good or bad.
+> [!NOTE]
+> **First hardware test (2026-11-30, one Manba One V2 on stock V2.21):** the
+> updater installed the patch and the pass-through works. In update mode the
+> controller shows up on the PC as a USB disk "Gamepad Updater" (`8087:1024`);
+> normally it is an Xbox 360 controller (`045E:028E`). Record/replay timing
+> (`pad_logger.py compare`) has not been measured yet. The rest of this
+> section comes from reading the firmware. If you try it, please open an
+> issue with what happened, good or bad.
 
 What was checked offline:
 
@@ -52,7 +56,8 @@ What was checked offline:
 * Rebuilding from the stock updater gives the same file, SHA-256
   `9c19f2679f1273b1cb416eed27b50fe7a1ffebec8235f9ef256303351c5e0e21`.
 
-Why it is expected not to break the controller, though this is not proven:
+Why it was expected not to break the controller (it did not, on the one
+controller tried):
 
 * The changed instruction only runs while the screen menu is open. Start-up,
   USB, Bluetooth, the update mode and the boot code are the same as stock.
@@ -70,7 +75,7 @@ What can still go wrong:
   Manba firmware is not available) reacting badly to reports while its menu
   is open.
 
-Side effects to expect if it works:
+Side effects expected from the code (not each checked on hardware yet):
 
 * Buttons you press to move through the menu also reach the console or PC.
 * It passes input through for the whole menu, not only the recording page.

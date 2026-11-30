@@ -1,9 +1,10 @@
 # Firmware research
 
 > [!WARNING]
-> **Offline analysis only.** These findings come from decompiling and
-> checking the firmware files; none of them has been confirmed on a real
-> controller, and the pass-through patch has never been flashed.
+> **Mostly offline analysis.** These findings come from decompiling and
+> checking the firmware files. The only one confirmed on hardware so far: a
+> rebuilt image with the pass-through patch passes the controller's update
+> checks and works (one controller, 2026-11-30).
 
 ## Availability
 
@@ -213,7 +214,7 @@ Its screen command dispatcher (`0x1001719c`) handles commands 01, 02, 04, 05,
 06, 08, 09, 0A and FF only: there is no `0D` menu flag and no report-clearing
 routine, so on the V1 button presses reach the console or PC while the menu is
 open, including while recording a macro. The `macro-passthrough` patch is
-meant to give V2.21 that behaviour back (**untested on hardware**, see
+gives V2.21 that behaviour back (works on one controller, see
 [the updater notes](../updater/README.md#before-you-flash-the-pass-through-updater)). Do not flash the V1 image on a V2: it lacks V2
 features such as stick calibration (command `0B`).
 

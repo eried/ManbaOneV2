@@ -162,8 +162,8 @@ Decompiled from the G01 screen firmware (see `tools/ghidra/README.md`):
   main chip "menu open". A screen-side fix (send `0D 00` when recording starts
   and `0D AA` when it ends) would pass presses through only while recording;
   it needs the Manba's own screen firmware. The main-chip patch
-  (`macro-passthrough`) can be built today but passes presses through for the
-  whole menu, and it is **untested on hardware**.
+  (`macro-passthrough`) passes presses through for the whole menu; it works
+  on one controller (2026-11-30).
 
 The original Manba One (V1, main firmware 2.56, same main board) never had
 command `0D`, so it never blanked anything: that is the behaviour the patch
@@ -184,6 +184,20 @@ plug USB into a PC, wait on the charging screen for at least 5 seconds (also
 while holding each button in turn), and watch Device Manager for a new disk
 or a JieLi/BR25 device. Read-only use of that mode is enough to dump the
 screen firmware.
+
+First try on a Manba One V2 (V2.21, 2026-11-30), watching Windows' device
+list:
+
+| How it was plugged in | What appeared |
+| --- | --- |
+| Off, plugged in, 5 s or more on the charging screen | Xbox 360 controller `045E:028E` (XInput) only |
+| The same while holding LS | the same, `045E:028E` only |
+| The same while holding one other button | nothing at all |
+| Main-chip update mode (the updater's procedure) | USB disk "Gamepad Updater" `8087:1024`, serial `20200820` |
+
+No BR25 UDISK or other JieLi device showed up, so on the Manba the USB-C
+port seems to reach only the main chip in these states. Not every button
+was tried yet.
 
 The G01 package's "LCD Firmware Flashing Tool" (`固件升级程序.exe`, JieLi's
 generic upgrade tool, inspected without running it) confirms the device name.

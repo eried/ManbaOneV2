@@ -3,16 +3,14 @@
 Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oEKvolv) game controller.
 
 > [!WARNING]
-> **UNTESTED. Nothing in this repository has been tried on a real controller yet.**
->
-> Everything here, including the macro pass-through updater
-> (`updater/ManbaOne_V2.21_macro_passthrough.exe`), was worked out only by
-> decompiling and checking the firmware files on a PC. Nobody has flashed the
-> patch yet. Flashing firmware can leave a controller unusable, and this
-> firmware has not been run even once. **Use it at your own risk**, and only if
-> you can accept losing the controller. Read the
+> **Tested on one controller only.** The macro pass-through updater
+> (`updater/ManbaOne_V2.21_macro_passthrough.exe`) was flashed to one Manba One
+> V2 on 2026-11-30: it installed and the pass-through works. Its record/replay
+> timing has not been measured. Everything else here, including the screen
+> tools, is still offline analysis only. Flashing firmware can leave a
+> controller unusable. **Use it at your own risk**, and read the
 > [risks and how to go back](updater/README.md#before-you-flash-the-pass-through-updater)
-> first. This section will be updated after the first hardware test.
+> first.
 
 The latest firmware found on the manufacturer's download page is V2.21. See
 [firmware research](firmware/README.md) for the image layout, hashes, sources,
@@ -48,7 +46,7 @@ them.
 - [x] Decode the main firmware (Bluetrum scrambling, all checksums verified)
 - [x] Rebuild a modified main firmware that passes the controller's update checks
 - [x] Resource viewer: every byte of the updater and firmware inventoried (`resources`)
-- [ ] Send keypresses when recording macro (patch built and verified offline; **UNTESTED on hardware**)
+- [x] Send keypresses when recording macro (`macro-passthrough`; works on one controller, timing not measured yet)
 - [x] Decode and replace screen images (format and tools proven on the sister Anbernic RG G01 screen firmware; see [screen/README.md](screen/README.md))
 - [ ] Change permanent image while using (needs a dump of the Manba screen chip)
 - [ ] Change boot image (same)
