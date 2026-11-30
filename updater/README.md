@@ -47,7 +47,7 @@
 | Names (9, 10, 7, 13 chars) | Manba One, Controller, Gamepad, Manba One BFM | USB strings, Bluetooth name |
 | Advanced: Switch 1 ms polling | 8 ms | Switch endpoint |
 | Advanced: stick center snap | 2 | `0x1001731c`, `0x10017416` |
-| Advanced: LED pattern or animation (up to 16 frames) | off | `0x10013f44`, frames in padding at `0x10010a10` |
+| LEDs: your animation (up to 16 frames) for any of Always on / Breathing x Multicolor / color | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; player at `0x10010ca0`; frames at `0x10010a10` |
 
 * DInput and Bluetooth names show after a factory reset.
 * Switch and iOS names are fixed: consoles check them.

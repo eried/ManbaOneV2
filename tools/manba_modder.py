@@ -93,6 +93,10 @@ def load_settings(path):
     old = {"every colour": "every color", "multicolour only": "multicolor only"}
     if data.get("led_mode") in old:            # files from before US spelling
         data["led_mode"] = old[data["led_mode"]]
+    if "led_mode" in data:                     # files from before the four menu combinations
+        mode = data.pop("led_mode")
+        data["led_on_multi"] = mode in ("multicolor only", "every color")
+        data["led_on_color"] = mode == "every color"
     unknown = set(data) - set(mods.BY_KEY)
     if unknown:
         raise ValueError(f"unknown settings in {path.name}: {', '.join(sorted(unknown))}")
@@ -130,7 +134,7 @@ def suggested_name(settings, limit=6):
         tags.append(f"snap{d['snap_window']}")
     if any(k.startswith("name_") for k in d):
         tags.append("names")
-    if full["led_mode"] != "off":
+    if any(full[k] for k in mods.LED_SLOTS):
         n = len(full["led_frames"])
         tags.append(f"anim{n}" if n > 1 else "leds")
     if len(tags) > limit:
@@ -267,6 +271,11 @@ def run_gui():
         item = ttk.Frame(parent)
         item.grid(row=len(group_items[mod.group]), column=0, sticky="ew", pady=(2, 4))
         group_items[mod.group].append(mod.key)
+        if mod.key == "led_on_multi":
+            ttk.Label(item, text="Play my LEDs when the controller menu is set to:",
+                      font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+        if mod.key == "led_frames":
+            ttk.Label(item, text="My LEDs", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(10, 6))
         row = ttk.Frame(item)
         row.pack(fill="x")
         w = {"item": item}
@@ -327,8 +336,9 @@ def run_gui():
 
             def use_pattern():
                 # editing colors only matters with a pattern mode on
-                if widgets["led_mode"]["get"]() == "off":
-                    widgets["led_mode"]["set"]("every color")
+                if not any(widgets[k]["get"]() for k in mods.LED_SLOTS):
+                    for k in ("led_on_multi", "led_on_color"):
+                        widgets[k]["set"](True)
                 refresh()
 
             def show():
@@ -676,7 +686,7 @@ def run_gui():
             w.update(get=lambda: [list(f) for f in frames], set=set_frames)
             show()
 
-        if mod.kind != "frames":
+        if mod.kind != "frames" and mod.key not in mods.LED_SLOTS:
             stock = ttk.Label(row, text=f"stock: {mod.label(mod.default)}", foreground="#888",
                               cursor="hand2")
             stock.pack(side="left", padx=10)

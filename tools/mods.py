@@ -188,14 +188,21 @@ SITES = {
     # 0x10010a10: alignment padding between two functions (nothing points into it); LED frames
     "frames": Site("01458280014582808280000000000000", "00" * 480,
                    "0000000000000000000000000000000061112ac006c2ef10e06b0245"),
-    # 0x10013f44: three 'color is black' branches, then the 134-byte multicolor block
-    "leds": Site("03c716009385c536",
-                 "59eb03c6260041ea83c63600c9e6"
-                 "4147fd57a301e400b7e60410154723840438a300f400230104002302f400a302040023"
-                 "03f400a303f40023040400a304f40023050400a30504002306f400a30604002307f400"
-                 "938484383a860d489386c62aa945b377c70205071377f70f8d04b307f640b3870703b6"
-                 "9703c557152386a40003c5471583c76715a386a4002387f400e319b7fc",
-                 "d1bdc56683c86500"),
+    # 0x10010ca0: more alignment padding (nothing points into it); the LED animation player
+    "ledcode": Site("e39de7fca5472324f008c1bf000000000000000000000000", "00" * 112, "00" * 16),
+    # 0x10013f4c-0x10014070 in led_task: the four lit LED paths of the controller menu
+    #   +0x00 three 'color is black' c.bnez, +0x0e Always on + Multicolor (still rainbow),
+    #   +0x96 Always on + a color, +0x11a jal Breathing + Multicolor (flowing rainbow),
+    #   +0x120 jal Breathing + a color (fading)
+    "ledtask": Site("03c716009385c536",
+                    "59eb03c6260041ea83c63600c9e64147fd57a301e400b7e60410154723840438a300f400230104002302f400a302"
+                    "04002303f400a303f40023040400a304f40023050400a30504002306f400a30604002307f400938484383a860d48"
+                    "9386c62aa945b377c70205071377f70f8d04b307f640b3870703b69703c557152386a40003c5471583c76715a386"
+                    "a4002387f400e319b7fcd1bdc56683c8650003c8966403c6250083c63500330717034165130515e0a28533061603"
+                    "b38616033306060333070703b38606033346a6023347a7021376f60fb3c6a6021377f70f294593f6f60f85072380"
+                    "c500a380e5002381d50093f7f70f8d05e396a7febdb58947e315f7e6c5679387c73603c7170011eb03c7270019e7"
+                    "83c7370081e7eff03fb2a9b5eff0bfa7",
+                    "91b5c56703c73764"),
 }
 
 # ----------------------------------------------------------------------------- the options
@@ -281,14 +288,14 @@ MODS = [
     Mod("name_bt_android", "Names", "Bluetooth name (Android mode)",
         "Shows after a factory reset. The Switch and iOS names are fixed: consoles check them.",
         "text", "Manba One BFM", hi=13),
-    Mod("led_mode", "LEDs", "Use my LEDs",
-        "Shows when the controller menu has LED set to Always on. 'For every color' replaces whatever "
-        "color you pick there. 'Only for Multicolor' replaces just the menu's multicolor choice (the "
-        "one the firmware shows as a 5-color pattern), so the other colors stay stock. Breathing and "
-        "Close keep working. Dimmed by the menu brightness.",
-        "choice", "off", choices=["off", "multicolor only", "every color"],
-        labels=["no", "only for Multicolor", "for every color"],
-        advanced=True),
+    Mod("led_on_multi", "LEDs", "Always on + Multicolor",
+        "Stock: a still rainbow.", "bool", False, advanced=True),
+    Mod("led_on_color", "LEDs", "Always on + any other color",
+        "Stock: that color.", "bool", False, advanced=True),
+    Mod("led_breathe_multi", "LEDs", "Breathing + Multicolor",
+        "Stock: a flowing rainbow.", "bool", False, advanced=True),
+    Mod("led_breathe_color", "LEDs", "Breathing + any other color",
+        "Stock: that color fading in and out.", "bool", False, advanced=True),
     Mod("led_frames", "LEDs", "Colors", "", "frames", [list(STOCK_PATTERN)], advanced=True),
     Mod("led_frame_ms", "LEDs", "Frame time",
         "How long each frame shows when there is more than one.", "int", 200, 20, 2000,
@@ -305,6 +312,11 @@ LED_CODE_LEN = 76            # code bytes in front of the 30 color bytes
 FRAMES_ADDR = 0x10010A10     # animation frames (in the padding site "frames")
 MAX_FRAMES = 16
 TICK_MS_ADDR = 0x11800       # incremented by the 1 ms timer interrupt (0x15e38)
+CODE_ADDR = 0x10010CA0       # the animation player (site "ledcode")
+LEDTASK_AT = 0x10013F4C      # start of site "ledtask"
+LED_SLOTS = {"led_on_multi": 0x0E, "led_on_color": 0x96,            # offsets in "ledtask" of the
+             "led_breathe_multi": 0x11A, "led_breathe_color": 0x120}  # first instruction of each path
+OLD_LEDS_LEN = 148           # builds before 2026-11-30 patched only ledtask[0:148]
 
 
 def _led_code(colors):
@@ -386,6 +398,51 @@ def _anim_code(nframes, frame_ms):
 
 
 ANIM_NFRAMES_AT, ANIM_MS_AT = 28, 20     # offsets of the two immediates in _anim_code
+
+
+def _player_code(nframes, frame_ms):
+    """LEDs = frame[tick_ms / frame_ms % nframes] x menu brightness / 255, then the stock send.
+
+    Runs at CODE_ADDR; any of the four lit menu paths can jump here. The fade level is not
+    used: Breathing does not reset it, so it could leave the animation dim.
+    """
+    hi = (FRAMES_ADDR + 0x800) >> 12
+    tick_hi = (TICK_MS_ADDR + 0x800) >> 12
+    head = b"".join([
+        lui("a1", 0x11),
+        lbu("a7", 0x372, "a1"),          # menu brightness
+        lui("a5", tick_hi),
+        lw("a4", TICK_MS_ADDR - (tick_hi << 12), "a5"),
+        addi("a5", "zero", frame_ms),    # +16
+        divu("a4", "a4", "a5"),
+        addi("a5", "zero", nframes),     # +24
+        remu("a4", "a4", "a5"),
+        addi("a5", "zero", 30),
+        mul("a4", "a4", "a5"),
+        lui("a3", hi),
+        addi("a3", "a3", FRAMES_ADDR - (hi << 12)),
+        add("a3", "a3", "a4"),           # a3 = this frame
+        addi("a4", "zero", 0),
+        addi("t0", "zero", 255),
+        addi("t1", "zero", 30),
+    ])
+    loop = b"".join([
+        add("a5", "a3", "a4"),
+        lbu("a0", 0, "a5"),
+        mul("a0", "a0", "a7"),
+        divu("a0", "a0", "t0"),
+        add("a5", "s0", "a4"),           # s0 = LED frame buffer (0x11388), set by led_task
+        sb("a0", 0, "a5"),
+        addi("a4", "a4", 1),
+    ])
+    branch_at = len(head) + len(loop)
+    blob = head + loop + bne("a4", "t1", len(head) - branch_at)
+    blob += jal("zero", LED_RETURN - (CODE_ADDR + len(blob)))
+    assert len(blob) <= 112
+    return blob + b"\x00" * (112 - len(blob))
+
+
+PLAYER_MS_AT, PLAYER_NFRAMES_AT = 16, 24
 
 
 def _grb(frame):
@@ -509,18 +566,15 @@ def apply(xcod, settings):
         put("name_bt_android", 0, _check_name(s["name_bt_android"], 13, "Bluetooth name").encode(),
             f"Android Bluetooth name: '{s['name_bt_android']}'")
 
-    if s["led_mode"] != "off":
+    slots = [k for k in LED_SLOTS if s[k]]
+    if slots:
         frames = s["led_frames"]
-        if len(frames) == 1:
-            put("leds", LED_BRANCHES, _led_code(frames[0]), "custom LED pattern")
-        else:
-            put("leds", LED_BRANCHES, _anim_code(len(frames), s["led_frame_ms"]),
-                f"LED animation: {len(frames)} frames x {s['led_frame_ms']} ms")
-            put("frames", 0, b"".join(_grb(f) for f in frames), "LED animation frames")
-        if s["led_mode"] == "every color":
-            # c.bnez a4 / c.bnez a2 / c.bnez a3: 'color is not black' now falls through
-            for rel in (0, 6, 12):
-                put("leds", rel, C_NOP, "LED pattern for every color" if rel == 0 else "")
+        put("ledcode", 0, _player_code(len(frames), s["led_frame_ms"]),
+            f"LED animation: {len(frames)} frame(s) x {s['led_frame_ms']} ms")
+        put("frames", 0, b"".join(_grb(f) for f in frames), "LED animation frames")
+        for key in slots:
+            at = LEDTASK_AT + LED_SLOTS[key]
+            put("ledtask", LED_SLOTS[key], jal("zero", CODE_ADDR - at), f"LEDs: {BY_KEY[key].title}")
     return bytes(data), [c for c in changes if c[0]]
 
 
@@ -547,21 +601,42 @@ def read(xcod):
     for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
         s[key] = r[key][2:].decode("utf-16-le").rstrip()
     s["name_bt_android"] = r["name_bt_android"].decode("ascii", "replace").rstrip()
-    block = r["leds"][LED_BRANCHES:]
     s["led_frame_ms"] = BY_KEY["led_frame_ms"].default
-    n, ms = imm_i(block[ANIM_NFRAMES_AT:]), imm_i(block[ANIM_MS_AT:])
-    if block.hex() == SITES["leds"].stock[LED_BRANCHES * 2:]:
-        s["led_mode"], s["led_frames"] = "off", [list(STOCK_PATTERN)]
-    elif block[:LED_CODE_LEN] == _led_code(["#000000"] * 10)[:LED_CODE_LEN]:
-        s["led_frames"] = [_rgb_list(block[LED_CODE_LEN:LED_CODE_LEN + 30])]
-    elif 2 <= n <= MAX_FRAMES and 1 <= ms and block == _anim_code(n, ms):
-        table = r["frames"]
-        s["led_frames"] = [_rgb_list(table[i * 30:i * 30 + 30]) for i in range(n)]
-        s["led_frame_ms"] = ms
-    else:
+    s["led_frames"] = [list(STOCK_PATTERN)]
+    for key in LED_SLOTS:
+        s[key] = False
+    task, stock = r["ledtask"], bytes.fromhex(SITES["ledtask"].stock)
+    if task == stock:
+        return s
+    if task[OLD_LEDS_LEN:] == stock[OLD_LEDS_LEN:] and task[LED_SLOTS["led_on_multi"]:][:4] != \
+            jal("zero", CODE_ADDR - (LEDTASK_AT + LED_SLOTS["led_on_multi"])):
+        # older builds: the code sat in the multicolor block itself
+        block = task[LED_BRANCHES:OLD_LEDS_LEN]
+        n, ms = imm_i(block[ANIM_NFRAMES_AT:]), imm_i(block[ANIM_MS_AT:])
+        if block[:LED_CODE_LEN] == _led_code(["#000000"] * 10)[:LED_CODE_LEN]:
+            s["led_frames"] = [_rgb_list(block[LED_CODE_LEN:LED_CODE_LEN + 30])]
+        elif 2 <= n <= MAX_FRAMES and 1 <= ms and block == _anim_code(n, ms):
+            s["led_frames"] = [_rgb_list(r["frames"][i * 30:i * 30 + 30]) for i in range(n)]
+            s["led_frame_ms"] = ms
+        else:
+            raise ModError("the LED code is neither stock nor made by this tool")
+        s["led_on_multi"] = True
+        s["led_on_color"] = task[:2] == C_NOP
+        return s
+    code = r["ledcode"]
+    n, ms = imm_i(code[PLAYER_NFRAMES_AT:]), imm_i(code[PLAYER_MS_AT:])
+    if not (1 <= n <= MAX_FRAMES and ms >= 1 and code == _player_code(n, ms)):
         raise ModError("the LED code is neither stock nor made by this tool")
-    if block.hex() != SITES["leds"].stock[LED_BRANCHES * 2:]:
-        s["led_mode"] = "every color" if r["leds"][:2] == C_NOP else "multicolor only"
+    s["led_frames"] = [_rgb_list(r["frames"][i * 30:i * 30 + 30]) for i in range(n)]
+    s["led_frame_ms"] = ms
+    expected = bytearray(stock)
+    for key, rel in LED_SLOTS.items():
+        jump = jal("zero", CODE_ADDR - (LEDTASK_AT + rel))
+        if task[rel:rel + 4] == jump:
+            s[key] = True
+            expected[rel:rel + 4] = jump
+    if bytes(expected) != task:
+        raise ModError("the LED paths are neither stock nor made by this tool")
     return s
 
 

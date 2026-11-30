@@ -1,8 +1,7 @@
 name: Build modder
 
 # Builds ManbaOne_V2.21_Modder_EXPERIMENTAL.exe from this repository on GitHub,
-# checks it, and (once SignPath is set up) sends it to SignPath for signing.
-# On a v* tag the result is attached to that release.
+# and checks it. On a v* tag the exe is attached to that release (unsigned).
 
 on:
   workflow_dispatch:
@@ -43,43 +42,14 @@ jobs:
           if ($sha -ne "9c19f2679f1273b1cb416eed27b50fe7a1ffebec8235f9ef256303351c5e0e21") { throw "unexpected $sha" }
           "ok $sha"
 
-      - name: Upload unsigned exe
-        id: upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: modder-unsigned
-          path: dist/ManbaOne_V2.21_Modder_EXPERIMENTAL.exe
-
-      # Runs only after SignPath is set up: repository variable SIGNPATH_ORGANIZATION_ID
-      # and secret SIGNPATH_API_TOKEN (Settings > Secrets and variables > Actions).
-      - name: Sign with SignPath
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ManbaOneV2' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed
-
-      - name: Pick the file to publish
-        id: pick
-        shell: pwsh
-        run: |
-          $f = if (Test-Path signed\ManbaOne_V2.21_Modder_EXPERIMENTAL.exe) { "signed\ManbaOne_V2.21_Modder_EXPERIMENTAL.exe" } else { "dist\ManbaOne_V2.21_Modder_EXPERIMENTAL.exe" }
-          "file=$f" >> $env:GITHUB_OUTPUT
-          (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $f -Leaf)
-
       - name: Upload final exe
         uses: actions/upload-artifact@v4
         with:
           name: modder
-          path: ${{ steps.pick.outputs.file }}
+          path: dist/ManbaOne_V2.21_Modder_EXPERIMENTAL.exe
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload ${{ github.ref_name }} "${{ steps.pick.outputs.file }}" --clobber
+        run: gh release upload ${{ github.ref_name }} dist/ManbaOne_V2.21_Modder_EXPERIMENTAL.exe --clobber
