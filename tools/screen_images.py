@@ -6,14 +6,14 @@ screen). Images are stored back to back; each one is:
 * u16 LE width;
 * u16 LE ``kind << 14 | height``;
 * kind 3 (RLE): ``height`` u16 LE row lengths in 16-bit words, then the rows.
-  In a row, the word ``00 00`` starts a run (colour as big-endian RGB565, then
+  In a row, the word ``00 00`` starts a run (color as big-endian RGB565, then
   a u16 LE count); any other word is one big-endian RGB565 pixel. Black
   (``0x0000``) can therefore only appear in runs;
 * kind 1 (raw): ``width * height`` big-endian RGB565 pixels.
 
 The firmware code refers to images by fixed addresses, so a replacement must
 stay in place: :func:`encode` fits the image into the original byte budget
-(reducing colour depth if needed) and pads the rest.
+(reducing color depth if needed) and pads the rest.
 """
 
 import struct
@@ -39,8 +39,8 @@ def _decode_row(data, pos, end, width):
         if value == 0:
             if pos + 6 > end:
                 return None
-            colour = data[pos + 2] << 8 | data[pos + 3]
-            out.extend([colour] * (data[pos + 4] | data[pos + 5] << 8))
+            color = data[pos + 2] << 8 | data[pos + 3]
+            out.extend([color] * (data[pos + 4] | data[pos + 5] << 8))
             pos += 6
         else:
             out.append(value)
@@ -148,15 +148,15 @@ def _encode_rle(pixels, width, height):
         out = bytearray()
         x = 0
         while x < width:
-            colour = row[x]
+            color = row[x]
             run = 1
-            while x + run < width and row[x + run] == colour and run < 0xFFFF:
+            while x + run < width and row[x + run] == color and run < 0xFFFF:
                 run += 1
-            if colour == 0 or run >= 3:
-                out += b"\0\0" + struct.pack(">H", colour) + struct.pack("<H", run)
+            if color == 0 or run >= 3:
+                out += b"\0\0" + struct.pack(">H", color) + struct.pack("<H", run)
                 x += run
             else:
-                out += struct.pack(">H", colour)
+                out += struct.pack(">H", color)
                 x += 1
         rows.append(bytes(out))
     body = b"".join(rows)
@@ -181,7 +181,7 @@ def rgb565_to_rgb(value):
 def encode(pixels, width, height, kind, budget, fallbacks=()):
     """Encode RGB565 ``pixels`` in at most ``budget`` bytes; returns (bytes, reduction used).
 
-    Raw images always fit when the size matches. For RLE, colours are reduced
+    Raw images always fit when the size matches. For RLE, colors are reduced
     step by step (fewer bits per channel, then the ``fallbacks``: a list of
     (label, pixels) such as palette-quantised versions) until the image fits.
     """
@@ -195,7 +195,7 @@ def encode(pixels, width, height, kind, budget, fallbacks=()):
         mask_r = (0x1F >> drop) << drop
         mask_g = (0x3F >> drop) << drop
         reduced = [((p >> 11 & mask_r) << 11) | ((p >> 5 & 0x3F & mask_g) << 5) | (p & mask_r) for p in pixels]
-        candidates.append((None if drop == 0 else f"{drop} colour bit(s) dropped", reduced))
+        candidates.append((None if drop == 0 else f"{drop} color bit(s) dropped", reduced))
     candidates.extend(fallbacks)
     smallest = None
     for label, candidate in candidates:
@@ -203,5 +203,5 @@ def encode(pixels, width, height, kind, budget, fallbacks=()):
         if len(blob) <= budget:
             return blob + bytes(budget - len(blob)), label
         smallest = len(blob) if smallest is None else min(smallest, len(blob))
-    raise ValueError(f"image needs at least {smallest} bytes even with reduced colours; only {budget} "
-                     "available (use a simpler picture: flat colours and large areas compress best)")
+    raise ValueError(f"image needs at least {smallest} bytes even with reduced colors; only {budget} "
+                     "available (use a simpler picture: flat colors and large areas compress best)")

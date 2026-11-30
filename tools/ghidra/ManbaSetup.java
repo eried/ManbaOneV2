@@ -53,7 +53,7 @@ public class ManbaSetup extends GhidraScript {
         copy("dram", 0x54000L, 0x10007c00L, 0x2400, true);
 
         // flash_init: reset code; flash_copies: load images of the three blocks above
-        // (data here, so they are not analysed twice); flash: code and constants.
+        // (data here, so they are not analyzed twice); flash: code and constants.
         mem.split(flash, toAddr(0x10000200L));
         MemoryBlock copies = mem.getBlock(toAddr(0x10000200L));
         mem.split(copies, toAddr(0x1000a000L));
@@ -111,7 +111,7 @@ public class ManbaSetup extends GhidraScript {
                 if (parts.length > 3) {
                     // Optional size: make it a byte array so the decompiler shows name[i].
                     int size = Integer.decode(parts[3]);
-                    // comm also holds initialised data, so only refuse real instructions.
+                    // comm also holds initialized data, so only refuse real instructions.
                     if (currentProgram.getListing().getInstructions(
                             new ghidra.program.model.address.AddressSet(addr, addr.add(size - 1)), true).hasNext()) {
                         throw new IllegalArgumentException("refusing to retype code at " + addr);

@@ -151,8 +151,8 @@ class JoystickPad:
         buttons = [f"B{n + 1}" for n in range(32) if info.buttons >> n & 1]
         if info.pov != 0xFFFF and info.pov <= 36000:
             angle = info.pov / 100
-            for name, centre in (("Up", 0), ("Right", 90), ("Down", 180), ("Left", 270)):
-                if min(abs(angle - centre), 360 - abs(angle - centre)) < 67.5:
+            for name, center in (("Up", 0), ("Right", 90), ("Down", 180), ("Left", 270)):
+                if min(abs(angle - center), 360 - abs(angle - center)) < 67.5:
                     buttons.append(name)
         state = {"b": buttons}
         for target, source, sign in self.mapping:
@@ -486,7 +486,7 @@ def fit(points):
     return slope, my - slope * mx
 
 
-def analyse(take_a, take_b):
+def analyze(take_a, take_b):
     a, b = take_a.steps, take_b.steps
     rows = match_steps(a, b)
     oa, ob = take_a.origin, take_b.origin
@@ -656,7 +656,7 @@ td.in,th.in{{text-align:left}} tr.miss td{{color:var(--muted);font-style:italic}
 
 def cmd_compare(args):
     take_a, take_b = Take(args.a, args), Take(args.b, args)
-    summary, table, notes = analyse(take_a, take_b)
+    summary, table, notes = analyze(take_a, take_b)
     print_report(summary, table, notes)
     if args.html:
         page = html_report(take_a, take_b, summary, table, notes, args.trigger)

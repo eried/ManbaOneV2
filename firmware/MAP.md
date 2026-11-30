@@ -99,15 +99,15 @@ located by pattern, as in `tools/patches.py`.
 * Analog: triggers via 0x100155c4(ch 4 / ch 5) → r[8]/r[9]; above **0x10** they also set the
   digital LT/RT bits r[1] bits 0/1 (0x1001716a). Sticks via 0x10015776(ch 0x83, 2, 0, 1) →
   r[4..7].
-* Stick pipeline: `adc_filt` → calibration (`stick_calibration` 0x17dc0: min/centre/max per
+* Stick pipeline: `adc_filt` → calibration (`stick_calibration` 0x17dc0: min/center/max per
   axis) → `stick_map` **0x1004d142**, called once per stick with packed parameters → `axes16`
-  0x11058 (u16, 0x8000 = centre) → r[4..7] = high byte.
+  0x11058 (u16, 0x8000 = center) → r[4..7] = high byte.
 * `stick_map` parameters come from the cmd 06 record (`0x11285..0x11292`, 7 bytes per stick):
   * deadzone bytes, +1 or +5;
   * a scale word: 0x1d05, 0x8005 or 0x100;
   * a 4-knot curve word: **0x5555AAAA** = linear (knots 0x55/0xAA), or **0x506EA0C8** = preset
     curve. The preset is chosen when bit 3 of record byte 6 is clear (0x10017220 → 0x10017760).
-* Centre snap [C]: if both deadzone bytes are 0 and the axis is within ±3 of 0x8000, it is snapped
+* Center snap [C]: if both deadzone bytes are 0 and the axis is within ±3 of 0x8000, it is snapped
   (`c.li a1,3` at 0x10017326 and 0x10017420).
 
 ### 1.4 USB stack and mode selection [C]
@@ -121,7 +121,7 @@ located by pattern, as in `tools/patches.py`.
   * Switch uses idx+4.
   * XInput uses 1→1, 2→3, 3→4.
   * In HID mode, **string 2 is read from settings** (cfg 0x203 = length, 0x204.. = chars; the
-    default is copied from "Gamepad" when settings are initialised, 0x100110f2).
+    default is copied from "Gamepad" when settings are initialized, 0x100110f2).
 
 **How the mode is chosen at plug-in:**
 1. **LS held → update disk** [C]. `usb_update_check` 0x1004cf14 makes PB0 a pulled-up input. If
@@ -294,15 +294,15 @@ cfg 0x500.
 * Frame buffer `0x11388`: 30 bytes = **10 LEDs × GRB**. A per-LED brightness % table at
   `0x17da8` [I: maybe per-LED scaling] → output buffer 0x10fe4.
 * `led_task` 0x10013cc8:
-  * the LED peripheral is initialised after 0x32 passes (0x10013ce0);
+  * the LED peripheral is initialized after 0x32 passes (0x10013ce0);
   * charging state (`0x12614==3`) → all off;
-  * a status colour from `0x17e54` (indices 2/5/7);
+  * a status color from `0x17e54` (indices 2/5/7);
   * calibration active (`0x1232a` / `0x111dd`) → all white;
-  * host flag C9 → colour cycle through the table, step every 0x12c, period 0x833;
-  * mode 1 with R=G=B=0 → a fixed 5-colour pattern;
-  * mode 1 with a colour → (R,G,B) × brightness × fade (`0x11649`) / 65025 on all 10 LEDs;
-  * mode 2 → effects 0x10013ae6 (colour breathing [I]) or 0x10013b88 (rainbow [I]).
-* **Colour table 0x1004e400** (xcod 0x4e400, 10 × RGB): off, red, orange (FF 10 00), yellow,
+  * host flag C9 → color cycle through the table, step every 0x12c, period 0x833;
+  * mode 1 with R=G=B=0 → a fixed 5-color pattern;
+  * mode 1 with a color → (R,G,B) × brightness × fade (`0x11649`) / 65025 on all 10 LEDs;
+  * mode 2 → effects 0x10013ae6 (color breathing [I]) or 0x10013b88 (rainbow [I]).
+* **Color table 0x1004e400** (xcod 0x4e400, 10 × RGB): off, red, orange (FF 10 00), yellow,
   green, cyan, blue (00 01 FF), magenta, pink (FF 23 33), white.
 
 ## 4. Changeable strings and identities
@@ -326,7 +326,7 @@ cfg 0x500.
 | What | Location (run-time → xcod) | Current | Risk |
 |---|---|---|---|
 | Digital LT/RT threshold | 0x1001716a → 0x1716a `c1 46` (`c.li a3,0x10`) | 16/255 | low |
-| Stick centre-snap window | 0x10017326 / 0x10017420 (`c.li a1/a2,3`) | ±3 | low |
+| Stick center-snap window | 0x10017326 / 0x10017420 (`c.li a1/a2,3`) | ±3 | low |
 | Linear curve word | 0x10017232/36 and 0x1001735e/62 (`lui 0x5555b; addi -0x556`) | 0x5555AAAA | low-medium |
 | Preset curve word | 0x10017760/68 (`lui 0x506ea; addi 0xc8`) | 0x506EA0C8 | low-medium |
 | Stick ADC smoothing | 0x54b52.. (xcod 0x8752..): 0x80, 0x40, ÷5, -5, ÷2, ±0x7f | | medium (affects latency/jitter) |
@@ -340,7 +340,7 @@ cfg 0x500.
 | Update-mode debounce | 0x1004cf54 (`c.li s0,0xb`) | 10 samples | **high** (the recovery path) |
 | PC/Switch auto-detect threshold | 0x1000d372 (`li a5,0x3f`) | 63 | medium-high (enumeration) |
 | USB bInterval | XInput IN 0xe2f9 = 1, OUT 0xe300 = 4; Switch IN 0xe289 = 8, OUT 0xe290 = 8; HID IN 0xe3b5 = 5, OUT 0xe3bc = 10 | | HID 5 → 1 or 2 is the low-risk polling gain; leave XInput/Switch alone |
-| LED colours | 0x4e400 (30 bytes) | | very low |
+| LED colors | 0x4e400 (30 bytes) | | very low |
 | LED count | 10 (loop constants `c.li …,0xa` and length 0x1e in led_task) | | low |
 | Macro size | 0xd5 per button (cmd 08 check `0xd6` at 0x10014c08) | | high: the screen side also limits it to 40 steps |
 

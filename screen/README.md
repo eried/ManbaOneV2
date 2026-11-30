@@ -4,7 +4,7 @@ The screen board has its own chip (JieLi AC696x/BR25). These live there, not
 in the main firmware, so they can't be changed yet:
 
 * Background, boot logo, QR code
-* Menu words ("Close") and the LED colour list
+* Menu words ("Close") and the LED color list
 * The "hold HOME 3 s" menu timing
 
 Nobody has a copy of the Manba screen firmware. The official updater only
@@ -25,7 +25,7 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
 ```
 
 * Both also take a raw flash dump (for a future Manba dump).
-* A new picture must fit the old one's bytes; colours are reduced if not.
+* A new picture must fit the old one's bytes; colors are reduced if not.
 * Rebuilding without changes gives a byte-identical file.
 * `samples/screen` has test pictures (`tools\make_sample_images.py`).
 
@@ -34,7 +34,7 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
 * Images: width, `kind << 14 | height`, then RGB565 (raw, or RLE rows).
 * A table before the first image gives each image's offset; 1,051 images.
 * Menu text is pictures in five languages, not a font.
-* The background is a solid colour set in `draw_clear`, not a picture.
+* The background is a solid color set in `draw_clear`, not a picture.
 * Containers: UFW (JieLi update file) holding flash images, app area ciphered
   with the chip key, CRC16s.
 * Names for Ghidra: `tools/ghidra/g01_lcd_symbols.txt`.

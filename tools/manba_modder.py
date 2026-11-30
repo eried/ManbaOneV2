@@ -89,6 +89,9 @@ def load_settings(path):
         data = dict(data["settings"], macro_passthrough=data.get("macro_passthrough", False))
     if "led_colors" in data:                   # files from before animations
         data["led_frames"] = [data.pop("led_colors")]
+    old = {"every colour": "every color", "multicolour only": "multicolor only"}
+    if data.get("led_mode") in old:            # files from before US spelling
+        data["led_mode"] = old[data["led_mode"]]
     unknown = set(data) - set(mods.BY_KEY)
     if unknown:
         raise ValueError(f"unknown settings in {path.name}: {', '.join(sorted(unknown))}")
@@ -317,14 +320,14 @@ def run_gui():
             w.update(get=var.get, set=var.set, count=update_count)
         elif mod.kind == "frames":
             import colorsys
-            frames = [list(f) for f in mod.default]      # list of frames, 10 colours each
+            frames = [list(f) for f in mod.default]      # list of frames, 10 colors each
             cur = [0]
             led_buttons = []
 
             def use_pattern():
-                # editing colours only matters with a pattern mode on
+                # editing colors only matters with a pattern mode on
                 if widgets["led_mode"]["get"]() == "off":
-                    widgets["led_mode"]["set"]("every colour")
+                    widgets["led_mode"]["set"]("every color")
                 refresh()
 
             def show():
@@ -342,8 +345,8 @@ def run_gui():
                 frames[:] = [list(f) for f in v]
                 show()
 
-            def edit_frame(colours):
-                frames[cur[0]] = list(colours)
+            def edit_frame(colors):
+                frames[cur[0]] = list(colors)
                 show()
                 use_pattern()
 
@@ -424,24 +427,24 @@ def run_gui():
             ttk.Label(this, text="This frame:", foreground="#555").pack(side="left", padx=(0, 6))
             for text, command in (
                     ("Rainbow", lambda: edit_frame([hue(i / 10) for i in range(10)])),
-                    ("Gradient...", gradient), ("All one colour...", single),
+                    ("Gradient...", gradient), ("All one color...", single),
                     ("Mirror 1-5", lambda: edit_frame(frames[cur[0]][:5] + frames[cur[0]][:5][::-1])),
                     ("Off", lambda: edit_frame(["#000000"] * 10))):
                 ttk.Button(this, text=text, command=command).pack(side="left", padx=(0, 6))
 
             # whole animations
             def chase():
-                c = colorchooser.askcolor("#00a0ff", title="Chase colour")[1]
+                c = colorchooser.askcolor("#00a0ff", title="Chase color")[1]
                 if c:
                     set_animation([[c if j == i else "#000000" for j in range(10)] for i in range(10)])
 
             def blink():
-                c = colorchooser.askcolor("#ffffff", title="Blink colour")[1]
+                c = colorchooser.askcolor("#ffffff", title="Blink color")[1]
                 if c:
                     set_animation([[c] * 10, ["#000000"] * 10])
 
             def order_test():
-                # LED n alone, one second each, each in its own colour: shows the order
+                # LED n alone, one second each, each in its own color: shows the order
                 set_animation([[hue(i / 10) if j == i else "#000000" for j in range(10)]
                                for i in range(10)])
                 if "led_frame_ms" in widgets:
@@ -449,7 +452,7 @@ def run_gui():
                     refresh()
 
             def pulse():
-                c = colorchooser.askcolor("#ff0040", title="Pulse colour")[0]
+                c = colorchooser.askcolor("#ff0040", title="Pulse color")[0]
                 if c:
                     levels = [0.15, 0.4, 0.7, 1.0, 0.7, 0.4]
                     set_animation([[hexc(*(k * v for k in c))] * 10 for v in levels])

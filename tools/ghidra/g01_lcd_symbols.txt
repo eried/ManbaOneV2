@@ -12,16 +12,16 @@
 0x010314cc func menu_task # menu state machine; sends 0D AA on entry and 0D 00 on exit
 0x01012d82 func macro_record # while macro_recording is set: encodes buttons/stick into steps with durations, sends them with cmd 08
 0x0102c360 func draw_image # queues image draw_args.id (same numbering as screen-unpack) at draw_args.x/y for render_task
-0x0102c2c4 func draw_clear # starts a page: background colour = draw_args.id (all callers pass 0 = black), requests a redraw
+0x0102c2c4 func draw_clear # starts a page: background color = draw_args.id (all callers pass 0 = black), requests a redraw
 0x0102c320 func image_size # looks up the size of image draw_args.id in image_table
 0x0102da2a func draw_single_key_mapping_page # ANBERNIC logo (image 272) at (92,10), divider 273 at (10,32), "Single Key Mapping", ...
-0x01030234 func render_task # when a redraw is requested: fills each line with bg_colour, decodes the queued images over it, sends it to the LCD
+0x01030234 func render_task # when a redraw is requested: fills each line with bg_color, decodes the queued images over it, sends it to the LCD
 0x01036556 func app_idle_task # normal UI loop (menu_task); factory test mode draws full-screen images 156-160
 0x01036138 func app_pc_task # USB PC mode loop; the menu keeps running
 0x0103f874 label image_table # u32 per image: offset in 16-bit words from here; 1051 images + end marker
-0x000154d8 label draw_args # u16 image id, +2 x, +0x0a bg colour, +0x10 mode (0), +0x14 y, +0x16 alpha (0xff)
-0x000154e2 label bg_colour # set by draw_clear, used by render_task to fill each line
-0x0001cc70 label line_buffer # one 320-pixel line, filled with bg_colour before images are decoded into it
+0x000154d8 label draw_args # u16 image id, +2 x, +0x0a bg color, +0x10 mode (0), +0x14 y, +0x16 alpha (0xff)
+0x000154e2 label bg_color # set by draw_clear, used by render_task to fill each line
+0x0001cc70 label line_buffer # one 320-pixel line, filled with bg_color before images are decoded into it
 0x00015437 label redraw_flags # bits 0-1 set by draw_clear: render_task redraws
 0x00011be9 label menu_page # current menu page (switch in menu_task)
 0x000114e0 label language # 0..4, selects the image set

@@ -59,7 +59,7 @@ def unpack(data, folder):
 
 
 def _fit(picture, width, height):
-    """Scale ``picture`` to fit width x height (keeping its aspect), centred on black."""
+    """Scale ``picture`` to fit width x height (keeping its aspect), centered on black."""
     from PIL import Image
 
     picture = picture.convert("RGB")
@@ -76,9 +76,9 @@ def _quantised(picture):
     """Palette-reduced versions (no dithering, which would break up RLE runs)."""
     from PIL import Image
 
-    for colours in (64, 32, 16, 8, 4, 2):
-        reduced = picture.quantize(colours, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
-        yield f"reduced to {colours} colours", [screen_images.rgb_to_565(*rgb) for rgb in reduced.getdata()]
+    for colors in (64, 32, 16, 8, 4, 2):
+        reduced = picture.quantize(colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+        yield f"reduced to {colors} colors", [screen_images.rgb_to_565(*rgb) for rgb in reduced.getdata()]
 
 
 def replace(data, replacements):

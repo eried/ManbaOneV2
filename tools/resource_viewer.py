@@ -21,7 +21,7 @@ CATEGORIES = [
     ("code", {"code"}),
     ("unidentified data", {"data"}),
     ("padding", {"fill"}),
-    ("behaviour patch sites", {"patch-site"}),
+    ("behavior patch sites", {"patch-site"}),
 ]
 EMBED = ("fot", "xcod", "xres", "boot")
 

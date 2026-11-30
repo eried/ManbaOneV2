@@ -221,8 +221,8 @@ def _dib_to_png(dib, cursor_hotspot=None):
         image = Image.open(io.BytesIO(head + dib))
     else:
         bits = struct.unpack_from("<H", dib, 14)[0]
-        colours = struct.unpack_from("<I", dib, 32)[0] or (1 << bits if bits <= 8 else 0)
-        offset = 14 + header_size + 4 * colours
+        colors = struct.unpack_from("<I", dib, 32)[0] or (1 << bits if bits <= 8 else 0)
+        offset = 14 + header_size + 4 * colors
         head = b"BM" + struct.pack("<IHHI", 14 + len(dib), 0, 0, offset)
         image = Image.open(io.BytesIO(head + dib))
     image = image.convert("RGBA")
@@ -509,7 +509,7 @@ def scan_xcod(inv, xcod):
     def add(start, size, kind, name, fmt="", **kw):
         return inv.add("xcod", start, size, kind, name, fmt, **kw)
 
-    # Behaviour patch sites (read-only cross reference).
+    # Behavior patch sites (read-only cross reference).
     for patch in patches.PATCHES.values():
         if patch.section != "XCOD":
             continue
