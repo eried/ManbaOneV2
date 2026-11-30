@@ -317,8 +317,12 @@ cfg 0x500.
   [4..7] LX LY RX RY high bytes, 0x80 = center; [8] LT, [9] RT, as the XInput report sends
   them), battery percent `0x17e56`, menu color R G B `0x1136d`, brightness `0x11372`,
   `tick_ms` `0x11800`.
-* The modder's engine (v0.4.1): first part at `0x1002b03c`, per-LED loop at `0x10019468`,
-  stubs at `0x10010c98`, headers at `0x10010a10`. v0.4.0 had a one-part engine at `0x10019468`.
+* The modder's engine (v0.5.1): first part at `0x1002b03c`, per-LED loop at `0x10019468` with
+  the stick and battery reactions after it, stubs at `0x10010c98`, headers at `0x10010a10`, a
+  4-byte button mask (report bytes 0, 1, 2, 10) in front of each frame table. v0.4.0 had a
+  one-part engine at `0x10019468`, v0.4.1 the two-part one without masks.
+* Report byte 10 (`0x112ce`): back buttons M1-M4 in bits 1-4 (set at 0x10017654-0x100176da),
+  Home in bit 7.
 
 ## 4. Changeable strings and identities
 
