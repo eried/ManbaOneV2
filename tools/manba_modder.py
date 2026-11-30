@@ -82,7 +82,8 @@ def run_gui():
 
     root = tk.Tk()
     root.title("Manba One V2 modder (V2.21)")
-    root.geometry("860x760")
+    root.geometry(f"880x{min(980, root.winfo_screenheight() - 120)}")
+    root.minsize(700, 500)
     style = ttk.Style()
     try:
         style.theme_use("vista")
@@ -93,9 +94,9 @@ def run_gui():
     top.pack(fill="x")
     ttk.Label(top, text="Stock updater:").pack(side="left")
     src = tk.StringVar(value=str(STOCK_UPDATER))
-    ttk.Entry(top, textvariable=src, width=70).pack(side="left", padx=4, fill="x", expand=True)
     ttk.Button(top, text="...", width=3, command=lambda: src.set(
-        filedialog.askopenfilename(filetypes=[("Updater", "*.exe")]) or src.get())).pack(side="left")
+        filedialog.askopenfilename(filetypes=[("Updater", "*.exe")]) or src.get())).pack(side="right")
+    ttk.Entry(top, textvariable=src, width=20).pack(side="left", padx=4, fill="x", expand=True)
 
     # scrollable body
     outer = ttk.Frame(root)
@@ -139,7 +140,8 @@ def run_gui():
         parent = groups[name]
         row = ttk.Frame(parent)
         row.pack(fill="x")
-        stock = f"stock: {mod.default}" if mod.kind != "leds" else ""
+        shown = ("on" if mod.default else "off") if mod.kind == "bool" else mod.default
+        stock = f"stock: {shown}{mod.unit}" if mod.kind != "leds" else ""
         if mod.kind == "bool":
             var = tk.BooleanVar(value=mod.default)
             ttk.Checkbutton(row, text=mod.title, variable=var).pack(side="left")
@@ -251,7 +253,7 @@ def run_gui():
 
     bottom = ttk.Frame(root, padding=8)
     bottom.pack(fill="x")
-    log = tk.Text(bottom, height=8, wrap="word")
+    log = tk.Text(bottom, height=5, wrap="word")
 
     def do_build():
         settings = collect()
