@@ -1,0 +1,83 @@
+# Names for the Manba One V2 V2.21 main firmware (XCOD), from static analysis.
+# Format: <address> func|label|comment [name] [size] [# comment]
+# A label with a size becomes a byte array.
+# Names marked "?" in the comment are educated guesses.
+
+# --- startup and system ---
+0x10000000 func reset_entry # sets the stack, jumps to main_startup
+0x1001b936 func main_startup # clears .bss and copies comm/aram/dram code from flash to RAM
+0x000147ae func timer_isr # periodic timer interrupt; calls screen_link_tick
+0x00014958 func screen_link_tick # every tick: builds the status frame and sends it to the screen chip
+0x00084044 func rom_memcpy # (dst, src, len), mask ROM
+0x00084078 func rom_crc16 # (buf, len, init) CRC-16/CCITT, mask ROM
+
+# --- flash access ---
+0x00015b0c func spiflash_read # (buf, addr, len)
+0x00015b46 func spiflash_program # (buf, addr, len)?
+0x00015bc6 func spiflash_erase_4k # (addr)?
+0x1001b4be func cfg_read # (buf, offset, len) settings storage?
+0x1001b516 func cfg_write # (buf, offset, len) settings storage?
+
+# --- link to the screen chip (UART with DMA) ---
+0x10012754 func screen_uart_init # RX DMA into screen_rx_dma, 0x200 bytes
+0x00014a0c func screen_rx_checksum_ok # sum of bytes [0 .. len+4] == byte [len+5]
+0x00014a54 func screen_uart_rx # checks A5 5A header + checksum, copies frame to screen_rx_frame
+0x00014b54 func screen_uart_tx # (buf, len) starts TX DMA
+0x10015004 func screen_take_frame # copies a complete received frame to screen_cmd
+0x100148cc func screen_cmd_dispatch # frame A5 5A xx cmd len payload sum; cmd 01..0E, F0, FF
+0x000501f0 func screen_build_status # 21-byte frame 55 AA ... sent to the screen
+0x000003c0 label SFR_SCREEN_UART_CON
+0x000003d0 label SFR_SCREEN_UART_TXCNT
+0x000003d4 label SFR_SCREEN_UART_TXADR
+0x000003d8 label SFR_SCREEN_UART_RXCNT
+0x000003e4 label SFR_SCREEN_UART_RXADR
+0x000112ac label screen_status_frame 21 # 21 bytes sent to the screen
+0x000113e4 label screen_rx_dma 0x200 # 0x200-byte RX DMA buffer
+0x00011650 label screen_rx_frame 0x100
+0x0001106c label screen_rx_len
+0x00010e10 label screen_cmd 0x100 # last complete command from the screen (256 bytes)
+
+# --- inputs and reports ---
+0x10016f4e func input_process # reads buttons/sticks, builds the report, applies the menu flag
+0x10016e3a func report_clear # all buttons released, sticks centred (used while the menu is open)
+0x100176fa comment # macro-passthrough patch: this call becomes a NOP
+0x10016c76 func input_serial_read # bit-banged read of 8 bits (PA1 clock, PE1 data)?
+0x10014072 func rumble_update # PWM duty for the two motors
+0x10015b6e func macro_play # plays macro_tables entries for the pressed M1-M4 buttons?
+0x000112f5 label m_buttons # M1-M4 pressed bits (cleared by report_clear)
+0x000112c4 label hid_report 0x20 # outgoing report buffer
+0x00011058 label axes16 8 # 4 x u16 stick values (0x8000 = centre)
+0x000113a8 label screen_buttons 6 # 6 bytes of button state sent to the screen
+0x0001102c label screen_sticks 4 # 4 stick bytes sent to the screen
+0x00000608 label SFR_GPIOA
+0x00000648 label SFR_GPIOB
+0x00000688 label SFR_GPIOE
+0x000006c8 label SFR_GPIOF
+0x00000940 label SFR_PWMCON
+0x00000958 label SFR_PWM_DUTY0
+0x0000095c label SFR_PWM_DUTY1
+0x00000040 label SFR_UART0CON # debug UART
+0x00000048 label SFR_UART0DATA
+
+# --- state set by screen commands ---
+0x0001233b label menu_active # cmd 0D: AA = menu open (report_clear while set)
+0x00012337 label power_off_request # cmd F0
+0x0001129a label controller_mode # cmd 0A (1..7)
+0x00011026 label link_mode # cmd 09 (0x59/0x5A/0x5B)?
+0x0001101b label link_state # connection state (4 = connected?)
+0x0001131f label stick_cal_state # cmd 0B
+0x00017dc0 label stick_calibration 0x18 # 0x18 bytes, stored at settings offset 0x7c8
+0x00056870 label macro_tables 0x354 # cmd 08: 4 configs x 0xd5 bytes
+0x0001103b label host_flag_c9 # set by a 0xC9 message from the host side?
+
+# --- firmware update (USB mass-storage "Updater" mode) ---
+0x1001c22e func fot_header_slot # 0 or 0x1000: which flash header slot is current
+0x1001c23a func fot_parse_header # checks magic, header CRC, INFO/DEV/KEY/DATA, device key, "no update" CRCs
+0x1001c4a8 func fot_kept_bytes_read
+0x1001c572 func fot_parse_header_ext
+0x1001c6d0 func fot_kept_bytes_insert # keeps the Bluetooth address in the new flash header
+0x1001c720 func fot_kept_bytes_clear
+0x1001c768 func fot_parse_header_copy
+0x1001c82e func fot_receive # state machine: header, data, header copy, flash header
+0x0001caf8 label fot_state 0x280
+0x00000880 label device_fot_key # must equal FOT INFO+0x10
