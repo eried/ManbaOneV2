@@ -252,10 +252,10 @@ MODS = [
     Mod("poll_hid_1ms", "Connection", "1 ms polling in DInput mode",
         "The PC reads the controller every 1 ms instead of every 5 ms in DInput mode (BACK+START "
         "5 s). XInput mode already uses 1 ms.", "bool", False),
-    Mod("poll_switch_1ms", "Connection", "1 ms polling in Switch Pro mode (cable)",
+    Mod("poll_switch_1ms", "Advanced", "1 ms polling in Switch Pro mode (cable)",
         "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Useful on a "
         "PC; a Switch console may expect 8 ms.", "bool", False, advanced=True),
-    Mod("snap_window", "Connection", "Stick centre snap",
+    Mod("snap_window", "Advanced", "Stick centre snap",
         "Stick readings this close to the centre (out of 65536) count as exactly centred. The dead "
         "zone in the controller menu works on top of this.", "int", 2, 2, 16, advanced=True),
     Mod("name_xinput_maker", "Names", "Manufacturer (XInput)",
@@ -269,16 +269,16 @@ MODS = [
         "Shows after a factory reset. The Switch and iOS names are fixed: consoles check them.",
         "text", "Manba One BFM", hi=13),
     Mod("led_mode", "LEDs", "Custom LED pattern",
-        "Your own colour for each of the 10 LEDs, dimmed by the menu brightness. Breathing and Off "
-        "keep working.", "choice", "off", choices=["off", "multicolour only", "every colour"],
+        "Your own colour for each LED, dimmed by the menu brightness. Breathing and Close keep "
+        "working.", "choice", "off", choices=["off", "multicolour only", "every colour"],
         labels=["stock colours", "instead of the multicolour setting", "instead of every colour"],
         advanced=True),
-    Mod("led_colors", "LEDs", "LED 1-10", "", "leds",
+    Mod("led_colors", "LEDs", "Colours", "", "leds",
         ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
          "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff"], advanced=True),
 ]
 BY_KEY = {m.key: m for m in MODS}
-GROUPS = ["Buttons", "Rumble", "Power", "Connection", "Names", "LEDs"]
+GROUPS = ["Buttons", "Rumble", "Power", "Connection", "Names", "Advanced", "LEDs"]
 
 LED_ENTRY = 0x10013F5A       # start of the stock multicolour block (134 bytes)
 LED_BLOCK_LEN = 134
