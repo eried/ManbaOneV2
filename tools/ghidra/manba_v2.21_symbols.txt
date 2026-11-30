@@ -39,14 +39,14 @@
 
 # --- inputs and reports ---
 0x10016f4e func input_process # reads buttons/sticks, builds the report, applies the menu flag
-0x10016e3a func report_clear # all buttons released, sticks centred (used while the menu is open)
+0x10016e3a func report_clear # all buttons released, sticks centered (used while the menu is open)
 0x100176fa comment # macro-passthrough patch: this call becomes a NOP
 0x10016c76 func input_serial_read # bit-banged read of 8 bits (PA1 clock, PE1 data)?
 0x10014072 func rumble_update # PWM duty for the two motors
 0x10015b6e func macro_play # plays macro_tables entries for the pressed M1-M4 buttons?
 0x000112f5 label m_buttons # M1-M4 pressed bits (cleared by report_clear)
 0x000112c4 label hid_report 0x20 # outgoing report buffer
-0x00011058 label axes16 8 # 4 x u16 stick values (0x8000 = centre)
+0x00011058 label axes16 8 # 4 x u16 stick values (0x8000 = center)
 0x000113a8 label screen_buttons 6 # 6 bytes of button state sent to the screen
 0x0001102c label screen_sticks 4 # 4 stick bytes sent to the screen
 0x00000608 label SFR_GPIOA

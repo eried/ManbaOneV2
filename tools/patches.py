@@ -1,4 +1,4 @@
-"""Named behaviour patches for the descrambled Manba One V2 main firmware (XCOD).
+"""Named behavior patches for the descrambled Manba One V2 main firmware (XCOD).
 
 Each patch is located by a byte pattern that must occur exactly once, so a
 patch is refused on any firmware it was not written for instead of being
@@ -30,7 +30,7 @@ PATCHES = {
             # 0x100176f0 (V2.21):
             #   c.lui a5,0x12 ; lbu a5,0x33b(a5)   menu flag, set by screen command 0x0d 0xaa
             #   c.beqz a5,... ; c.bnez a3,...      a3 = flag at 0x1103b
-            #   jal 0x10016e3a                     clear report: buttons released, sticks centred
+            #   jal 0x10016e3a                     clear report: buttons released, sticks centered
             #   c.lwsp ra,...
             # The call becomes a NOP; nothing else changes.
             context=bytes.fromhex("c967 83c7b733 d5cb cdea eff00ff4 9640"),

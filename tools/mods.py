@@ -176,7 +176,7 @@ SITES = {
     "idle_enable": Site("070683c7c434", "93e707f8", "2386"),
     # addi a4,zero,1999: forced power-off hold (10 s)
     "force_off": Site("c207c1832315f730", "1307f07c", "6375"),
-    # centre snap, left and right stick: addi ...,k ... c.li ...,2k-1
+    # center snap, left and right stick: addi ...,k ... c.li ...,2k-1
     "snap_left": Site("83d68d056176", "13052600aa96c206c1828d45", "63ee"),
     "snap_right": Site("03574900e176", "938526002e97420741830d46", "636e"),
     # USB string descriptors and the Android-mode Bluetooth name
@@ -188,7 +188,7 @@ SITES = {
     # 0x10010a10: alignment padding between two functions (nothing points into it); LED frames
     "frames": Site("01458280014582808280000000000000", "00" * 480,
                    "0000000000000000000000000000000061112ac006c2ef10e06b0245"),
-    # 0x10013f44: three 'colour is black' branches, then the 134-byte multicolour block
+    # 0x10013f44: three 'color is black' branches, then the 134-byte multicolor block
     "leds": Site("03c716009385c536",
                  "59eb03c6260041ea83c63600c9e6"
                  "4147fd57a301e400b7e60410154723840438a300f400230104002302f400a302040023"
@@ -268,8 +268,8 @@ MODS = [
     Mod("poll_switch_1ms", "Advanced", "1 ms polling in Switch Pro mode (cable)",
         "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Useful on a "
         "PC; a Switch console may expect 8 ms.", "bool", False, advanced=True),
-    Mod("snap_window", "Advanced", "Stick centre snap",
-        "Stick readings this close to the centre (out of 65536) count as exactly centred. The dead "
+    Mod("snap_window", "Advanced", "Stick center snap",
+        "Stick readings this close to the center (out of 65536) count as exactly centered. The dead "
         "zone in the controller menu works on top of this.", "int", 2, 2, 16, advanced=True),
     Mod("name_xinput_maker", "Names", "Manufacturer (XInput)",
         "USB manufacturer name. Windows mostly shows its own 'Xbox 360 Controller for Windows'.",
@@ -281,12 +281,15 @@ MODS = [
     Mod("name_bt_android", "Names", "Bluetooth name (Android mode)",
         "Shows after a factory reset. The Switch and iOS names are fixed: consoles check them.",
         "text", "Manba One BFM", hi=13),
-    Mod("led_mode", "LEDs", "Custom LED pattern",
-        "Your own colour for each LED, dimmed by the menu brightness. Breathing and Close keep "
-        "working.", "choice", "off", choices=["off", "multicolour only", "every colour"],
-        labels=["stock colours", "instead of the multicolour setting", "instead of every colour"],
+    Mod("led_mode", "LEDs", "Use my LEDs",
+        "Shows when the controller menu has LED set to Always on. 'For every color' replaces whatever "
+        "color you pick there. 'Only for Multicolor' replaces just the menu's multicolor choice (the "
+        "one the firmware shows as a 5-color pattern), so the other colors stay stock. Breathing and "
+        "Close keep working. Dimmed by the menu brightness.",
+        "choice", "off", choices=["off", "multicolor only", "every color"],
+        labels=["no", "only for Multicolor", "for every color"],
         advanced=True),
-    Mod("led_frames", "LEDs", "Colours", "", "frames", [list(STOCK_PATTERN)], advanced=True),
+    Mod("led_frames", "LEDs", "Colors", "", "frames", [list(STOCK_PATTERN)], advanced=True),
     Mod("led_frame_ms", "LEDs", "Frame time",
         "How long each frame shows when there is more than one.", "int", 200, 20, 2000,
         unit=" ms", advanced=True),
@@ -294,11 +297,11 @@ MODS = [
 BY_KEY = {m.key: m for m in MODS}
 GROUPS = ["Buttons", "Rumble", "Power", "Connection", "Names", "Advanced", "LEDs"]
 
-LED_ENTRY = 0x10013F5A       # start of the stock multicolour block (134 bytes)
+LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
 LED_BLOCK_LEN = 134
 LED_BRANCHES = 14            # the three c.bnez in front of it
 LED_RETURN = 0x10013EB4      # per-LED scaling and send
-LED_CODE_LEN = 76            # code bytes in front of the 30 colour bytes
+LED_CODE_LEN = 76            # code bytes in front of the 30 color bytes
 FRAMES_ADDR = 0x10010A10     # animation frames (in the padding site "frames")
 MAX_FRAMES = 16
 TICK_MS_ADDR = 0x11800       # incremented by the 1 ms timer interrupt (0x15e38)
@@ -309,7 +312,7 @@ def _led_code(colors):
     code = b"".join([
         lui("a1", 0x11),
         lbu("a7", 0x372, "a1"),          # brightness byte of the LED settings (0x1136c + 6)
-        lbu("a6", 0x649, "a1"),          # fade level used by the stock colour path
+        lbu("a6", 0x649, "a1"),          # fade level used by the stock color path
         auipc("a3", 0),                  # a3 = address of this instruction
         addi("a4", "zero", 0),
         lui("t0", 0x10),
@@ -419,12 +422,12 @@ def _check(mod, value):
     elif mod.kind == "text":
         _check_name(value, mod.hi, mod.title)
     elif mod.kind == "frames":
-        def colour(c):
+        def color(c):
             return (isinstance(c, str) and len(c) == 7 and c[0] == "#"
                     and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]))
         if not (isinstance(value, list) and 1 <= len(value) <= MAX_FRAMES and all(
-                isinstance(f, list) and len(f) == 10 and all(colour(c) for c in f) for f in value)):
-            raise ModError(f"LED pattern: need 1 to {MAX_FRAMES} frames of 10 colours like #ff8000")
+                isinstance(f, list) and len(f) == 10 and all(color(c) for c in f) for f in value)):
+            raise ModError(f"LED pattern: need 1 to {MAX_FRAMES} frames of 10 colors like #ff8000")
     return value
 
 
@@ -514,10 +517,10 @@ def apply(xcod, settings):
             put("leds", LED_BRANCHES, _anim_code(len(frames), s["led_frame_ms"]),
                 f"LED animation: {len(frames)} frames x {s['led_frame_ms']} ms")
             put("frames", 0, b"".join(_grb(f) for f in frames), "LED animation frames")
-        if s["led_mode"] == "every colour":
-            # c.bnez a4 / c.bnez a2 / c.bnez a3: 'colour is not black' now falls through
+        if s["led_mode"] == "every color":
+            # c.bnez a4 / c.bnez a2 / c.bnez a3: 'color is not black' now falls through
             for rel in (0, 6, 12):
-                put("leds", rel, C_NOP, "LED pattern for every colour" if rel == 0 else "")
+                put("leds", rel, C_NOP, "LED pattern for every color" if rel == 0 else "")
     return bytes(data), [c for c in changes if c[0]]
 
 
@@ -558,7 +561,7 @@ def read(xcod):
     else:
         raise ModError("the LED code is neither stock nor made by this tool")
     if block.hex() != SITES["leds"].stock[LED_BRANCHES * 2:]:
-        s["led_mode"] = "every colour" if r["leds"][:2] == C_NOP else "multicolour only"
+        s["led_mode"] = "every color" if r["leds"][:2] == C_NOP else "multicolor only"
     return s
 
 

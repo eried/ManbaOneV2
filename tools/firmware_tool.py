@@ -178,7 +178,7 @@ def unpack(data, output):
 
 
 def build_patched(source, names, keep_version_check=False, edit=None):
-    """Apply behaviour patches; returns (output bytes, applied patches, updater branch or None).
+    """Apply behavior patches; returns (output bytes, applied patches, updater branch or None).
 
     For an updater executable the patched FOT replaces the embedded one in
     place and, unless ``keep_version_check``, the version check is reversed
@@ -291,7 +291,7 @@ def main(argv=None):
     unpack_cmd.add_argument("updater", type=Path, help="updater .exe or raw FOT image")
     unpack_cmd.add_argument("output", type=Path, help="new directory to create")
     patch_cmd = commands.add_parser(
-        "patch", help="apply behaviour patches and rebuild a verified FOT image or updater .exe"
+        "patch", help="apply behavior patches and rebuild a verified FOT image or updater .exe"
     )
     patch_cmd.add_argument("updater", type=Path, nargs="?", help="updater .exe (output: .exe) or raw FOT (output: FOT)")
     patch_cmd.add_argument("output", type=Path, nargs="?", help="new file to create")
@@ -393,7 +393,7 @@ def main(argv=None):
             offset, result = patch_updater(source)
             if digest(source) != ORIGINAL_UPDATER_SHA256:
                 print(
-                    "warning: unverified updater version; the matching pattern does not prove safe behaviour. "
+                    "warning: unverified updater version; the matching pattern does not prove safe behavior. "
                     "Inspect the result and ensure a recovery path before use.",
                     file=sys.stderr,
                 )
