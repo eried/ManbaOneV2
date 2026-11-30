@@ -197,59 +197,46 @@ def run_gui():
     style.configure("Changed.TCheckbutton", foreground="#0050c0")
 
     import webbrowser
-    warn = ttk.Frame(root, padding=(8, 6, 8, 0))
+    bar_bg, bar_fg = "#ffd43b", "#3a2c00"
+    warn = tk.Frame(root, bg=bar_bg, padx=12, pady=7)
     warn.pack(fill="x")
-    ttk.Label(warn, text="EXPERIMENTAL: use at your own risk.",
-              foreground="#b00000").pack(side="left")
-    issues = ttk.Label(warn, text="Feedback and bugs", foreground="#0050c0", cursor="hand2",
-                       font=("Segoe UI", 9, "underline"))
-    issues.pack(side="left", padx=(4, 0))
-    issues.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
-
-    top = ttk.Frame(root, padding=8)
-    top.pack(fill="x")
-    ttk.Label(top, text="Stock updater:").pack(side="left")
+    tk.Label(warn, text="EXPERIMENTAL: flashing can leave the controller unusable. Use at your own risk.",
+             bg=bar_bg, fg=bar_fg, font=("Segoe UI", 9, "bold")).pack(side="left")
+    link = tk.Label(warn, text="Feedback and bugs", bg=bar_bg, fg="#003f9e", cursor="hand2",
+                    font=("Segoe UI", 9, "underline"))
+    link.pack(side="right")
+    link.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
     src = tk.StringVar(value=str(STOCK_UPDATER))
-    ttk.Button(top, text="...", width=3, command=lambda: src.set(
-        filedialog.askopenfilename(filetypes=[("Updater", "*.exe")]) or src.get())).pack(side="right")
-    if FROZEN:
-        ttk.Label(top, text="built in (ManbaOne_V2.21.exe); choose another with ...",
-                  foreground="#555").pack(side="left", padx=4)
-    else:
-        ttk.Entry(top, textvariable=src, width=20).pack(side="left", padx=4, fill="x", expand=True)
-    links = ttk.Frame(root, padding=(8, 0, 8, 4))
-    if not FROZEN:
-        links.pack(fill="x")
-    ttk.Label(links, text="Don't have it? Download from", foreground="#555").pack(side="left")
-    for text, url in (("Manba's page", DOWNLOAD_PAGE), ("their Google Drive folder", DOWNLOAD_FOLDER)):
-        link = ttk.Label(links, text=text, foreground="#0050c0", cursor="hand2",
-                         font=("Segoe UI", 9, "underline"))
-        link.pack(side="left", padx=(4, 0))
-        link.bind("<Button-1>", lambda e, url=url: webbrowser.open(url))
-        if text.startswith("Manba"):
-            ttk.Label(links, text="or", foreground="#555").pack(side="left", padx=(4, 0))
-    ttk.Label(links, text="(V2.21 updater).", foreground="#555").pack(side="left", padx=(4, 0))
+    out_dir = tk.StringVar(value=str(OUT_DIR))
 
     # bottom first, so it keeps its space when the window is small
     bottom = ttk.Frame(root, padding=8)
     bottom.pack(side="bottom", fill="x")
 
-    outer = ttk.Frame(root)
-    outer.pack(fill="both", expand=True)
-    canvas = tk.Canvas(outer, highlightthickness=0)
-    bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-    body = ttk.Frame(canvas, padding=(10, 0))
-    body.columnconfigure(0, weight=1)
-    body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-    win = canvas.create_window((0, 0), window=body, anchor="nw")
-    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
-    canvas.configure(yscrollcommand=bar.set)
-    canvas.pack(side="left", fill="both", expand=True)
-    bar.pack(side="right", fill="y")
-    root.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
+    notebook = ttk.Notebook(root)
+    notebook.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+    canvases = []
+
+    def make_tab(name):
+        outer = ttk.Frame(notebook)
+        canvas = tk.Canvas(outer, highlightthickness=0)
+        bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        body = ttk.Frame(canvas, padding=(12, 10))
+        body.columnconfigure(0, weight=1)
+        body.bind("<Configure>", lambda e, c=canvas: c.configure(scrollregion=c.bbox("all")))
+        win = canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.bind("<Configure>", lambda e, c=canvas, w=win: c.itemconfigure(w, width=e.width))
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        notebook.add(outer, text=name)
+        canvases.append(canvas)
+        return body
+
+    root.bind_all("<MouseWheel>", lambda e: canvases[notebook.index("current")].yview_scroll(
+        int(-e.delta / 120), "units"))
 
     wrap = 740
-    show_adv = tk.BooleanVar(value=False)
     widgets = {}          # key -> dict(get=..., set=..., mark=widget, item=frame)
     group_frames = {}
     group_items = {}
@@ -258,48 +245,18 @@ def run_gui():
     def refresh(*_):
         if not ready:
             return
-        values = get_values()
-        diff = changed(values)
+        diff = changed(get_values())
         for key, w in widgets.items():
             w["mark"].configure(style=("Changed." if key in diff else "") + w["mark"].winfo_class())
-        for key, w in widgets.items():
-            mod = mods.BY_KEY[key]
-            if mod.advanced:
-                if show_adv.get():
-                    w["item"].grid()
-                else:
-                    w["item"].grid_remove()
-        for name, frame in group_frames.items():
-            visible = any(show_adv.get() or not mods.BY_KEY[k].advanced for k in group_items[name])
-            frame.grid() if visible else frame.grid_remove()
-        hidden = [k for k in diff if mods.BY_KEY[k].advanced and not show_adv.get()]
-        text = f"{len(diff)} setting(s) differ from stock" if diff else "All settings are stock"
-        if hidden:
-            text += f" ({len(hidden)} in advanced)"
-        summary.configure(text=text)
+        for i, group in enumerate(mods.GROUPS):
+            dot = " *" if any(mods.BY_KEY[k].group == group for k in diff) else ""
+            notebook.tab(i, text=group + dot)
+        summary.configure(text=f"{len(diff)} setting(s) differ from stock" if diff
+                          else "All settings are stock")
 
-    for row, group in enumerate(mods.GROUPS):
-        frame = ttk.LabelFrame(body, text=group, padding=(8, 4))
-        frame.grid(row=row, column=0, sticky="ew", pady=4)
-        frame.columnconfigure(0, weight=1)
-        group_frames[group] = frame
-        group_items[group] = []
-
-    adv_row = len(mods.GROUPS)
-    def toggle_advanced():
-        refresh()
-        if show_adv.get():
-            body.update_idletasks()
-            canvas.configure(scrollregion=canvas.bbox("all"))
-            canvas.yview_moveto(adv_toggle.winfo_y() / max(1, body.winfo_height()))
-    adv_toggle = ttk.Checkbutton(body, text="Show advanced options", variable=show_adv,
-                                 command=toggle_advanced)
-    adv_toggle.grid(row=adv_row, column=0, sticky="w", pady=(6, 10))
-    # advanced-only groups go below the toggle
     for group in mods.GROUPS:
-        if all(m.advanced for m in mods.MODS if m.group == group):
-            adv_row += 1
-            group_frames[group].grid(row=adv_row, column=0, sticky="ew", pady=4)
+        group_frames[group] = make_tab(group)
+        group_items[group] = []
 
     for mod in mods.MODS:
         parent = group_frames[mod.group]
@@ -483,6 +440,14 @@ def run_gui():
                 if c:
                     set_animation([[c] * 10, ["#000000"] * 10])
 
+            def order_test():
+                # LED n alone, one second each, each in its own colour: shows the order
+                set_animation([[hue(i / 10) if j == i else "#000000" for j in range(10)]
+                               for i in range(10)])
+                if "led_frame_ms" in widgets:
+                    widgets["led_frame_ms"]["set"](1000)
+                    refresh()
+
             def pulse():
                 c = colorchooser.askcolor("#ff0040", title="Pulse colour")[0]
                 if c:
@@ -496,7 +461,8 @@ def run_gui():
                     ("Rainbow cycle", lambda: set_animation(
                         [[hue(i / 10 + f / 12) for i in range(10)] for f in range(12)])),
                     ("Chase...", chase), ("Blink...", blink), ("Pulse...", pulse),
-                    ("Still stock pattern", lambda m=mod: set_animation([list(f) for f in m.default]))):
+                    ("Order test", order_test),
+                    ("Stock", lambda m=mod: set_animation([list(f) for f in m.default]))):
                 ttk.Button(anim, text=text, command=command).pack(side="left", padx=(0, 6))
 
             # preview: plays the frames at the frame time
@@ -553,12 +519,10 @@ def run_gui():
     def set_values(settings):
         for key, value in settings.items():
             widgets[key]["set"](value)
-        if any(mods.BY_KEY[k].advanced for k in changed(settings)):
-            show_adv.set(True)
         refresh()
 
     # ------------------------------------------------------------------ actions
-    log = tk.Text(bottom, height=5, wrap="word", font=("Segoe UI", 9))
+    log = tk.Text(bottom, height=4, wrap="word", font=("Segoe UI", 9))
 
     def say(text):
         log.delete("1.0", "end")
@@ -595,55 +559,100 @@ def run_gui():
 
     def do_build():
         settings = get_values()
-        try:
-            exe, report = build(src.get(), changed(settings))
-        except Exception as error:  # show every failure in the window
-            say(f"Not built: {error}\n")
-            return
-        if not report:
+        if not changed(settings):
             say("Nothing to change: everything is stock. Use the original updater for that.\n")
             return
-        out = filedialog.asksaveasfilename(
-            title="Save the new updater", initialdir=str(OUT_DIR),
-            initialfile=suggested_name(settings), defaultextension=".exe",
-            filetypes=[("Updater", "*.exe")])
-        if not out:
-            return
-        try:
-            sha = write_output(out, exe, overwrite=True)   # the dialog already asked
-        except Exception as error:
-            say(f"Not written: {error}\n")
-            return
-        say(f"Wrote {out}\nSHA-256 {sha}\nAll checksums verified; the image was decoded again and "
-            "matches.\nChanges:\n" + "".join(f"  - {r}\n" for r in report)
-            + f"\nTo go back: {RECOVERY}\n")
-        present = update_mode_present()
-        status = {True: "Update mode: controller found.",
-                  False: "Update mode: controller NOT found yet.",
-                  None: "Update mode: could not check."}[present]
-        if messagebox.askyesno(
-                "Start the updater?",
-                f"Wrote {Path(out).name} ({len(report)} change(s)).\n\n"
-                "Start it now? First put the controller in update mode: turn it off, hold LS and plug "
-                f"in the cable.\n\n{status}\n\nThe updater opens; you click through it as usual.",
-                icon="question"):
+        dlg = tk.Toplevel(root)
+        dlg.title("Build updater")
+        dlg.transient(root)
+        dlg.resizable(False, False)
+        f = ttk.Frame(dlg, padding=16)
+        f.pack(fill="both")
+        f.columnconfigure(0, weight=1)
+
+        ttk.Label(f, text="Stock V2.21 updater to patch", font=("Segoe UI", 9, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Entry(f, textvariable=src, width=64).grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        ttk.Button(f, text="...", width=3, command=lambda: src.set(filedialog.askopenfilename(
+            parent=dlg, filetypes=[("Updater", "*.exe")]) or src.get())).grid(row=1, column=1, padx=(4, 0))
+        note = ttk.Frame(f)
+        note.grid(row=2, column=0, columnspan=2, sticky="w", pady=(2, 10))
+        ttk.Label(note, text="Built into this app. Or download it from" if FROZEN else
+                  "In the updater folder. Or download it from", foreground="#666").pack(side="left")
+        for text, url in (("Manba", DOWNLOAD_PAGE), ("Google Drive", DOWNLOAD_FOLDER)):
+            lab = ttk.Label(note, text=text, foreground="#0050c0", cursor="hand2",
+                            font=("Segoe UI", 9, "underline"))
+            lab.pack(side="left", padx=(4, 0))
+            lab.bind("<Button-1>", lambda e, url=url: webbrowser.open(url))
+
+        ttk.Label(f, text="Save to", font=("Segoe UI", 9, "bold")).grid(row=3, column=0, sticky="w")
+        ttk.Entry(f, textvariable=out_dir, width=64).grid(row=4, column=0, sticky="ew", pady=(2, 0))
+        ttk.Button(f, text="...", width=3, command=lambda: out_dir.set(filedialog.askdirectory(
+            parent=dlg, initialdir=out_dir.get()) or out_dir.get())).grid(row=4, column=1, padx=(4, 0))
+        name = tk.StringVar(value=suggested_name(settings))
+        ttk.Label(f, text="File name", font=("Segoe UI", 9, "bold")).grid(
+            row=5, column=0, sticky="w", pady=(10, 0))
+        ttk.Entry(f, textvariable=name, width=64).grid(row=6, column=0, sticky="ew", pady=(2, 10))
+
+        start = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text="Start the updater when done", variable=start).grid(
+            row=7, column=0, sticky="w")
+        mode = ttk.Label(f, foreground="#666")
+        mode.grid(row=8, column=0, columnspan=2, sticky="w", pady=(2, 12))
+
+        def poll():
+            if not dlg.winfo_exists():
+                return
+            present = update_mode_present()
+            mode.configure(text={True: "Controller is in update mode.",
+                                 False: "Update mode: turn the controller off, hold LS and plug it in.",
+                                 None: "Update mode: could not check."}[present],
+                           foreground="#070" if present else "#666")
+            dlg.after(1000, poll)
+        poll()
+
+        def go():
+            filename = name.get().strip()
+            if not filename.lower().endswith(".exe"):
+                filename += ".exe"
+            out = Path(out_dir.get()) / filename
+            if out.exists() and not messagebox.askyesno(
+                    "Replace?", f"{out.name} already exists. Replace it?", parent=dlg):
+                return
             try:
-                start_updater(out)
-                log.insert("end", "Updater started.\n")
-            except Exception as error:
-                log.insert("end", f"Could not start the updater: {error}\n")
+                exe, report = build(src.get(), changed(settings))
+                sha = write_output(out, exe, overwrite=True)
+            except Exception as error:  # show every failure
+                messagebox.showerror("Not built", str(error), parent=dlg)
+                return
+            dlg.destroy()
+            say(f"Wrote {out}\nSHA-256 {sha}. All checksums verified.\nChanges: " + ", ".join(report)
+                + f"\nTo go back: {RECOVERY}\n")
+            if start.get():
+                try:
+                    start_updater(out)
+                    log.insert("end", "Updater started.\n")
+                except Exception as error:
+                    log.insert("end", f"Could not start the updater: {error}\n")
+
+        row = ttk.Frame(f)
+        row.grid(row=9, column=0, columnspan=2, sticky="e")
+        ttk.Button(row, text="Cancel", command=dlg.destroy).pack(side="right")
+        ttk.Button(row, text="Build", command=go).pack(side="right", padx=(0, 6))
+        dlg.bind("<Return>", lambda e: go())
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.grab_set()
 
     buttons = ttk.Frame(bottom)
     buttons.pack(fill="x")
     ttk.Button(buttons, text="Load...", command=do_load).pack(side="left")
     ttk.Button(buttons, text="Save...", command=do_save).pack(side="left", padx=(6, 0))
-    ttk.Button(buttons, text="Reset to stock", command=do_reset).pack(side="left", padx=(6, 0))
+    ttk.Button(buttons, text="Reset", command=do_reset).pack(side="left", padx=(6, 0))
     summary = ttk.Label(buttons, foreground="#555")
     summary.pack(side="left", padx=12)
     ttk.Button(buttons, text="Build updater...", command=do_build).pack(side="right")
     log.pack(fill="x", pady=(6, 0))
-    say("Load reads the settings from a .json file or from any updater .exe built here.\n"
-        "Build writes a new updater and offers to start it.\n")
+    say("Load reads settings from a .json file or from any updater built here.\n")
 
     ready.append(True)
     for key, w in widgets.items():
