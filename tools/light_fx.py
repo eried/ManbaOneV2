@@ -167,6 +167,247 @@ def order_test():
     return [[hue(i / 10) if j == i else OFF for j in range(10)] for i in range(10)], 1000, False
 
 
+def spectrum():
+    return [[hue(f / 12)] * 10 for f in range(12)], 250, True
+
+
+def rainbow_breathe():
+    base = [hue(i / 10) for i in range(10)]
+    return [base, [dim(c, 0.05) for c in base]], 1300, True
+
+
+def twin_comets(a="#ff0040", b="#00c0ff"):
+    tail = [1.0, 0.4, 0.12]
+    out = []
+    for p in range(10):
+        f = []
+        for i in range(10):
+            da, db = (p - i) % 10, (p + 5 - i) % 10
+            f.append(dim(a, tail[da]) if da < 3 else dim(b, tail[db]) if db < 3 else OFF)
+        out.append(f)
+    return out, 100, True
+
+
+def spin(a="#ff00ff", b="#00ffff"):
+    return [[a if (i - p) % 10 < 5 else b for i in range(10)] for p in range(10)], 120, True
+
+
+def scanner(c="#ff0000"):
+    path = list(range(10)) + list(range(8, 0, -1))
+    tail = [1.0, 0.3, 0.08]
+    return [[dim(c, tail[abs(i - p)]) if abs(i - p) < 3 else OFF for i in range(10)] for p in path], 70, True
+
+
+def rain(c="#40a0ff", seed=6):
+    r = random.Random(seed)
+    drops = [r.randrange(8) for _ in range(2)]
+    out = []
+    for f in range(16):
+        levels_l, levels_r = [OFF] * 5, [OFF] * 5
+        for k, start in enumerate((drops[0], drops[1])):
+            h = 4 - ((f + start * 3) % 6)
+            if 0 <= h < 5:
+                (levels_l if k else levels_r)[h] = c
+        out.append(levels_r + levels_l[::-1])
+    return out, 90, True
+
+
+def bubbles(c="#40ffc0"):
+    return [by_height([c if (h - f) % 4 == 0 else dim(c, 0.08) for h in range(5)]) for f in range(4)], 160, True
+
+
+def grip_swap(a="#ff0000", b="#0000ff"):
+    return [[b] * 5 + [a] * 5, [a] * 5 + [b] * 5], 500, True
+
+
+def pulse_wave(c="#8000ff"):
+    return [by_height([dim(c, 0.15 + 0.85 * (0.5 + 0.5 * math.sin((h - f) * math.pi / 3))) for h in range(5)])
+            for f in range(6)], 110, True
+
+
+def color_fade(a="#ff0060", b="#0060ff"):
+    return [[a] * 10, [b] * 10], 1000, True
+
+
+def lava():
+    r = random.Random(11)
+    return [[blend("#ff2000", "#ff8000", r.random()) if r.random() < 0.7 else "#801000" for _ in range(10)]
+            for _ in range(12)], 300, True
+
+
+def forest():
+    return waves(0.22, 0.4), 260, True
+
+
+def sunset():
+    return [by_height([blend("#ff4000", "#6000c0", (h + f) % 8 / 7 if (h + f) % 8 < 8 else 0) for h in range(5)])
+            for f in range(8)], 300, True
+
+
+def lightning(seed=8):
+    r = random.Random(seed)
+    out = []
+    for f in range(20):
+        flash = r.random() < 0.15
+        out.append(["#ffffff" if flash else dim("#2030ff", 0.25 + 0.1 * r.random()) for _ in range(10)])
+    return out, 80, False
+
+
+def candy_cane(a="#ff0000", b="#ffffff"):
+    return [by_height([a if (h + f) % 4 < 2 else b for h in range(5)]) for f in range(4)], 180, True
+
+
+def christmas_lights(seed=12):
+    r = random.Random(seed)
+    palette = ["#ff0000", "#00ff00", "#ffb000", "#0040ff", "#ff00a0"]
+    base = [palette[i % 5] for i in range(10)]
+    return [[dim(c, r.choice([1.0, 1.0, 0.4, 0.15])) for c in base] for _ in range(12)], 250, True
+
+
+def christmas_tree(seed=13):
+    r = random.Random(seed)
+    palette = ["#ff0000", "#ffd000", "#0040ff", "#ff00ff", "#ffffff"]
+    out = []
+    for _ in range(12):
+        out.append([r.choice(palette) if r.random() < 0.3 else "#00a020" for _ in range(10)])
+    return out, 300, True
+
+
+def red_green(a="#ff0000", b="#00ff00"):
+    return [[a if i % 2 else b for i in range(10)], [b if i % 2 else a for i in range(10)]], 700, True
+
+
+def snowfall(seed=14):
+    r = random.Random(seed)
+    out = []
+    flakes = [(r.randrange(2), r.randrange(10)) for _ in range(3)]
+    for f in range(20):
+        levels = {0: ["#000a30"] * 5, 1: ["#000a30"] * 5}
+        for grip, start in flakes:
+            h = 4 - ((f + start) % 7)
+            if 0 <= h < 5:
+                levels[grip][h] = "#ffffff"
+        out.append(levels[0] + levels[1][::-1])
+    return out, 110, True
+
+
+def halloween(seed=15):
+    r = random.Random(seed)
+    return [[r.choice(["#ff6000", "#ff6000", "#7000c0", "#200030"]) for _ in range(10)] for _ in range(12)], 200, True
+
+
+def pumpkin(seed=16):
+    r = random.Random(seed)
+    return [[dim("#ff5a00", r.uniform(0.35, 1.0)) for _ in range(10)] for _ in range(14)], 110, True
+
+
+def ghost():
+    return [[dim("#a0ffc0", v)] * 10 for v in (0.05, 0.3, 0.8, 0.3, 0.05, 0.0, 0.0)], 300, True
+
+
+def valentine():
+    return [[dim(c, v)] * 10 for c, v in (("#ff0040", 1.0), ("#ff60a0", 0.2), ("#ff0040", 0.8),
+                                           ("#ff60a0", 0.05), ("#ff60a0", 0.05))], 160, True
+
+
+def shamrock():
+    return waves(0.28, 0.38), 240, True
+
+
+def fireworks(seed=17):
+    r = random.Random(seed)
+    out = []
+    for burst in range(5):
+        c = hue(r.random())
+        center = r.randrange(10)
+        for step, v in enumerate((1.0, 0.7, 0.4, 0.15)):
+            out.append([dim(c, v) if min((i - center) % 10, (center - i) % 10) <= step else OFF for i in range(10)])
+        out.append([OFF] * 10)
+    return out, 90, True
+
+
+def new_year(seed=18):
+    r = random.Random(seed)
+    return [["#ffffff" if r.random() < 0.15 else dim("#ffb000", r.uniform(0.3, 1.0)) for _ in range(10)]
+            for _ in range(14)], 120, True
+
+
+def easter():
+    pastels = ["#ffb0d0", "#b0e0ff", "#fff0a0", "#c0ffb0", "#e0c0ff"]
+    return [[pastels[(i + f) % 5] for i in range(10)] for f in range(5)], 500, True
+
+
+def tricolor(a="#ff0000", b="#ffffff", c="#0040ff"):
+    cols = [a, b, c]
+    return [[cols[(i + f) % 3] for i in range(10)] for f in range(3)], 400, True
+
+
+# ----------------------------------------------------------------------------- the effect library
+class Effect:
+    """One entry of the gallery: ``make(*colors)`` -> (frames, ms, fade)."""
+
+    def __init__(self, name, category, make, colors=(), about=""):
+        self.name, self.category, self.make, self.colors, self.about = name, category, make, list(colors), about
+
+
+CATEGORIES = ["Rainbow", "Motion", "Pulse", "Nature", "Holidays", "Tests"]
+EFFECTS = [
+    Effect("Rainbow cycle", "Rainbow", rainbow_cycle, about="A rainbow running around both grips."),
+    Effect("Rainbow rise", "Rainbow", rainbow_rise, about="Rainbow bands rising up both grips."),
+    Effect("Spectrum", "Rainbow", spectrum, about="All lights together through every color."),
+    Effect("Rainbow breathe", "Rainbow", rainbow_breathe, about="A still rainbow fading in and out."),
+    Effect("Comet", "Motion", comet, ["#00a0ff"], "A light with a fading tail running around."),
+    Effect("Twin comets", "Motion", twin_comets, ["#ff0040", "#00c0ff"], "Two comets chasing each other."),
+    Effect("Meteor", "Motion", meteor, ["#ffffff"], "Streaks rising up both grips."),
+    Effect("Chase", "Motion", chase, ["#00a0ff"], "One light running around."),
+    Effect("Scanner", "Motion", scanner, ["#ff0000"], "A light sweeping back and forth."),
+    Effect("Bounce", "Motion", bounce, ["#ff2040"], "A light bouncing up and down both grips."),
+    Effect("Spin", "Motion", spin, ["#ff00ff", "#00ffff"], "Two halves turning around."),
+    Effect("Fill up", "Motion", fill_up, ["#40ff60"], "Both grips filling up, then emptying."),
+    Effect("Color wipe", "Motion", wipe, ["#ff0060", "#00c0ff"], "One color sweeping over the other."),
+    Effect("Rain", "Motion", rain, ["#40a0ff"], "Drops falling down the grips."),
+    Effect("Bubbles", "Motion", bubbles, ["#40ffc0"], "Bubbles rising."),
+    Effect("Breathe", "Pulse", breathe, ["#ff0040"], "One color fading in and out."),
+    Effect("Heartbeat", "Pulse", heartbeat, ["#ff0020"], "A double beat, then rest."),
+    Effect("Color fade", "Pulse", color_fade, ["#ff0060", "#0060ff"], "Fading from one color to the other."),
+    Effect("Pulse wave", "Pulse", pulse_wave, ["#8000ff"], "Brightness waves up the grips."),
+    Effect("Grip swap", "Pulse", grip_swap, ["#ff0000", "#0000ff"], "The grips trading colors."),
+    Effect("Alternate", "Pulse", alternate, ["#ff0000", "#0000ff"], "Every other light trading colors."),
+    Effect("Blink", "Pulse", blink, ["#ffffff"], "On and off."),
+    Effect("Strobe", "Pulse", strobe, ["#ffffff"], "Fast flashes."),
+    Effect("Police", "Pulse", police, about="Red and blue flashes, one grip at a time."),
+    Effect("Fire", "Nature", fire, about="Flickering flames."),
+    Effect("Candle", "Nature", candle, about="A warm, gentle flicker."),
+    Effect("Lava", "Nature", lava, about="Slow glowing reds and oranges."),
+    Effect("Aurora", "Nature", aurora, about="Green and purple waves."),
+    Effect("Ocean", "Nature", ocean, about="Blue and cyan waves."),
+    Effect("Forest", "Nature", forest, about="Moving greens."),
+    Effect("Sunset", "Nature", sunset, about="Orange to purple, drifting."),
+    Effect("Lightning", "Nature", lightning, about="A dark blue storm with flashes."),
+    Effect("Twinkle", "Nature", twinkle, ["#ffffff"], "Random stars."),
+    Effect("Sparkle", "Nature", sparkle, ["#0040ff"], "White sparkles over a color."),
+    Effect("Candy cane", "Holidays", candy_cane, ["#ff0000", "#ffffff"], "Red and white stripes climbing."),
+    Effect("Christmas lights", "Holidays", christmas_lights, about="A string of colored bulbs twinkling."),
+    Effect("Christmas tree", "Holidays", christmas_tree, about="Green with blinking ornaments."),
+    Effect("Red and green", "Holidays", red_green, ["#ff0000", "#00ff00"], "Alternating holiday colors."),
+    Effect("Snowfall", "Holidays", snowfall, about="Snowflakes falling through the night."),
+    Effect("Halloween", "Holidays", halloween, about="Orange and purple, spooky flicker."),
+    Effect("Pumpkin", "Holidays", pumpkin, about="A flickering jack-o'-lantern."),
+    Effect("Ghost", "Holidays", ghost, about="A pale glow that fades away."),
+    Effect("Valentine", "Holidays", valentine, about="A pink and red heartbeat."),
+    Effect("St. Patrick's", "Holidays", shamrock, about="Shimmering greens."),
+    Effect("Fireworks", "Holidays", fireworks, about="Colored bursts that fade."),
+    Effect("New Year", "Holidays", new_year, about="Gold with white sparkles."),
+    Effect("Easter", "Holidays", easter, about="Pastels rolling around."),
+    Effect("Flag colors", "Holidays", tricolor, ["#ff0000", "#ffffff", "#0040ff"], "Three colors running around."),
+    Effect("Order test", "Tests", order_test, about="LED 1 to 10, one second each, to see the order."),
+    Effect("Stock colors", "Tests", lambda: ([["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
+                                               "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff"]], 200, False),
+           about="The stock still rainbow, to edit."),
+]
+BY_NAME = {e.name: e for e in EFFECTS}
+
+
 # ----------------------------------------------------------------------------- themes
 def anim(effect, react="none", menu_color=False, ms=None):
     frames, default_ms, fade = effect
@@ -177,25 +418,59 @@ def anim(effect, react="none", menu_color=False, ms=None):
 
 # Each theme sets the four light modes: Always on + Multicolor, Always on + a color (follows the menu
 # color), Breathing + Multicolor, Breathing + a color (follows the menu color).
+W = "#ffffff"
 THEMES = {
-    "Neon": lambda: (anim(rainbow_cycle()), anim(comet("#ffffff"), menu_color=True),
-                     anim(rainbow_rise()), anim(breathe("#ffffff"), menu_color=True)),
-    "Fire and ice": lambda: (anim(fire()), anim(meteor("#ffffff"), menu_color=True),
-                             anim(ocean()), anim(heartbeat("#ffffff"), menu_color=True)),
-    "Aurora": lambda: (anim(aurora()), anim(twinkle("#ffffff"), menu_color=True),
-                       anim((waves(0.75, 0.95), 240, True)), anim(breathe("#ffffff"), menu_color=True, ms=2000)),
-    "Racing": lambda: (anim(height_gradient("#00ff40", "#ff0000"), react="triggers"),
-                       anim(solid("#ffffff"), react="triggers", menu_color=True),
-                       anim(rainbow_cycle(), react="triggers_glow"),
-                       anim(fill_up("#ffffff"), menu_color=True)),
-    "Reactive": lambda: (anim(rainbow_cycle(), react="buttons"),
-                         anim(solid("#ffffff"), react="buttons", menu_color=True),
-                         anim(aurora(), react="sticks"),
-                         anim(solid("#ffffff"), react="sticks", menu_color=True)),
-    "Calm": lambda: (anim(candle()), anim(breathe("#ffffff"), menu_color=True, ms=2000),
-                     anim((waves(0.45, 0.6), 400, True)), anim(sparkle("#ffffff"), menu_color=True, ms=300)),
-    "Battery gauge": lambda: (anim(height_gradient("#ff0000", "#00ff40"), react="battery"),
-                              anim(solid("#ffffff"), react="battery", menu_color=True),
-                              anim(rainbow_rise(), react="battery"),
-                              anim(breathe("#ffffff"), react="battery", menu_color=True)),
+    "Neon": ("Rainbows, and comets in your menu color.",
+             lambda: (anim(rainbow_cycle()), anim(comet(W), menu_color=True),
+                      anim(rainbow_rise()), anim(breathe(W), menu_color=True))),
+    "Fire and ice": ("Flames and ocean, meteors and a heartbeat.",
+                     lambda: (anim(fire()), anim(meteor(W), menu_color=True),
+                              anim(ocean()), anim(heartbeat(W), menu_color=True))),
+    "Aurora": ("Northern lights and stars.",
+               lambda: (anim(aurora()), anim(twinkle(W), menu_color=True),
+                        anim((waves(0.75, 0.95), 240, True)), anim(breathe(W), menu_color=True, ms=2000))),
+    "Racing": ("Triggers fill the grips like a rev meter.",
+               lambda: (anim(height_gradient("#00ff40", "#ff0000"), react="triggers"),
+                        anim(solid(W), react="triggers", menu_color=True),
+                        anim(rainbow_cycle(), react="triggers_glow"),
+                        anim(fill_up(W), menu_color=True))),
+    "Reactive": ("Lights up with your buttons and sticks.",
+                 lambda: (anim(rainbow_cycle(), react="buttons"),
+                          anim(solid(W), react="buttons", menu_color=True),
+                          anim(aurora(), react="sticks"),
+                          anim(solid(W), react="sticks", menu_color=True))),
+    "Calm": ("Slow candle light and soft waves.",
+             lambda: (anim(candle()), anim(breathe(W), menu_color=True, ms=2000),
+                      anim((waves(0.45, 0.6), 400, True)), anim(sparkle(W), menu_color=True, ms=300))),
+    "Battery gauge": ("The grips show the charge level.",
+                      lambda: (anim(height_gradient("#ff0000", "#00ff40"), react="battery"),
+                               anim(solid(W), react="battery", menu_color=True),
+                               anim(rainbow_rise(), react="battery"),
+                               anim(breathe(W), react="battery", menu_color=True))),
+    "Christmas": ("Candy canes, tree lights and snow.",
+                  lambda: (anim(candy_cane()), anim(twinkle(W), menu_color=True),
+                           anim(christmas_tree()), anim(snowfall()))),
+    "Halloween": ("Pumpkins, ghosts and spooky flicker.",
+                  lambda: (anim(halloween()), anim(pumpkin()), anim(ghost()), anim(lightning()))),
+    "Winter": ("Snow, ice and northern lights.",
+               lambda: (anim(snowfall()), anim(sparkle(W), menu_color=True),
+                        anim(ocean()), anim(breathe(W), menu_color=True, ms=1800))),
+    "Valentine's": ("Hearts beating in pink and red.",
+                    lambda: (anim(valentine()), anim(heartbeat(W), menu_color=True),
+                             anim(color_fade("#ff0040", "#ff80c0")), anim(breathe(W), menu_color=True))),
+    "New Year": ("Fireworks and gold sparkles.",
+                 lambda: (anim(fireworks()), anim(twinkle(W), menu_color=True),
+                          anim(new_year()), anim(strobe(W), menu_color=True, ms=120))),
+    "Easter": ("Soft pastels.",
+               lambda: (anim(easter()), anim(breathe(W), menu_color=True, ms=1600),
+                        anim(color_fade("#ffb0d0", "#b0e0ff")), anim(bubbles(W), menu_color=True))),
+    "St. Patrick's": ("Shimmering greens.",
+                      lambda: (anim(shamrock()), anim(sparkle(W), menu_color=True),
+                               anim(forest()), anim(breathe(W), menu_color=True))),
+    "Party": ("Fast colors, strobes and comets.",
+              lambda: (anim(spin("#ff00ff", "#00ffff")), anim(strobe(W), menu_color=True),
+                       anim(twin_comets()), anim(scanner(W), menu_color=True))),
+    "Stealth": ("Dim and quiet: the lights only wake when you play.",
+                lambda: (anim(solid("#202020"), react="buttons"), anim(solid(W), react="buttons", menu_color=True),
+                         anim(solid("#303030"), react="sticks"), anim(breathe(W), menu_color=True, ms=2000))),
 }

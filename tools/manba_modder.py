@@ -32,7 +32,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -555,29 +555,135 @@ def run_gui():
         head = ttk.Frame(parent)
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
-        ttk.Label(head, text="One tab per LED mode and color of the controller menu: keep the stock effect "
-                  "or customize the animation.", foreground="#555", wraplength=wrap,
-                  justify="left").grid(row=0, column=0, sticky="w")
+        ttk.Label(head, text="Pick an effect or a theme, or edit each LED mode and color of the controller "
+                  "menu below.", foreground="#555", wraplength=wrap, justify="left").grid(row=0, column=0, sticky="w")
 
-        theme_row = ttk.Frame(parent)
-        theme_row.grid(row=1, column=0, sticky="w", pady=(10, 0))
-        ttk.Label(theme_row, text="Theme").pack(side="left")
-        theme_box = ttk.Combobox(theme_row, values=list(fx.THEMES), width=18, state="readonly")
-        theme_box.pack(side="left", padx=8)
-        theme_box.set("Pick one")
+        # gallery: live tiles for the themes and effects; pick one, set its colors and speed, apply
+        gal = ttk.LabelFrame(parent, text="Effects and themes", padding=(10, 6))
+        gal.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        cats = ["Themes"] + fx.CATEGORIES
+        cat = tk.StringVar(value="Themes")
+        cat_row = ttk.Frame(gal)
+        cat_row.pack(anchor="w")
+        tiles_box = ttk.Frame(gal)
+        tiles_box.pack(anchor="w", pady=(6, 0))
+        detail = ttk.Frame(gal)
+        detail.pack(fill="x", pady=(8, 0))
+        picked = {"name": None, "colors": [], "speed": tk.DoubleVar(value=1.0)}
+        tiles = []          # (canvas, dots, name)
 
-        def apply_theme():
-            name = theme_box.get()
-            if name not in fx.THEMES:
+        def tile_anim(name):
+            if cat.get() == "Themes":
+                return fx.THEMES[name][1]()[0]
+            e = fx.BY_NAME[name]
+            colors = picked["colors"] if picked["name"] == name else e.colors
+            frames_, ms, fade = e.make(*colors)
+            return {"frames": frames_, "ms": ms, "fade": fade, "menu_color": False, "react": "none"}
+
+        def show_tiles(*_):
+            for w in tiles_box.winfo_children():
+                w.destroy()
+            tiles.clear()
+            names = list(fx.THEMES) if cat.get() == "Themes" else [e.name for e in fx.EFFECTS
+                                                                   if e.category == cat.get()]
+            for n, name in enumerate(names):
+                cell = ttk.Frame(tiles_box)
+                cell.grid(row=n // 9, column=n % 9, padx=(0, 6), pady=(0, 4))
+                c = tk.Canvas(cell, width=78, height=58, bg="#16181d", highlightthickness=2,
+                              highlightbackground="#16181d", cursor="hand2")
+                c.pack()
+                dots = [None] * 10
+                for i in range(10):                  # left grip 6-10 top to bottom, right grip 5-1
+                    x, row = (24, i - 5) if i >= 5 else (54, 4 - i)
+                    y = 9 + row * 10
+                    dots[i] = c.create_oval(x - 4, y - 4, x + 4, y + 4, outline="", fill="#000000")
+                ttk.Label(cell, text=name, font=("Segoe UI", 8), wraplength=82, justify="center").pack()
+                c.bind("<Button-1>", lambda e, name=name: pick_tile(name))
+                tiles.append((c, dots, name, tile_anim(name)))
+            if picked["name"] not in names:
+                pick_tile(names[0])
+            else:
+                mark_picked()
+
+        def mark_picked():
+            for c, _, name, _ in tiles:
+                c.configure(highlightbackground="#0078d4" if name == picked["name"] else "#16181d")
+
+        def pick_tile(name):
+            swatch_btns.clear()
+            picked["name"] = name
+            picked["speed"].set(1.0)
+            for w in detail.winfo_children():
+                w.destroy()
+            theme = cat.get() == "Themes"
+            about = fx.THEMES[name][0] if theme else fx.BY_NAME[name].about
+            picked["colors"] = [] if theme else list(fx.BY_NAME[name].colors)
+            top_ = ttk.Frame(detail)
+            top_.pack(fill="x")
+            ttk.Label(top_, text=name, font=bold).pack(side="left")
+            ttk.Label(top_, text=about, foreground="#555").pack(side="left", padx=(10, 0))
+            row2 = ttk.Frame(detail)
+            row2.pack(fill="x", pady=(6, 0))
+            if picked["colors"]:
+                ttk.Label(row2, text="Colors").pack(side="left")
+                for k, col in enumerate(picked["colors"]):
+                    def change(k=k):
+                        c = colorchooser.askcolor(picked["colors"][k], title=f"{name}: color {k + 1}", parent=root)[1]
+                        if c:
+                            picked["colors"][k] = c
+                            swatch_btns[k].configure(bg=c, activebackground=c)
+                            refresh_tile()
+                    b = tk.Button(row2, width=3, relief="flat", bd=0, bg=col, activebackground=col, cursor="hand2",
+                                  highlightthickness=1, highlightbackground="#999", command=change)
+                    b.pack(side="left", padx=(6, 0))
+                    swatch_btns.append(b)
+            if not theme:
+                ttk.Label(row2, text="Speed").pack(side="left", padx=(16 if picked["colors"] else 0, 6))
+                ttk.Scale(row2, from_=0.25, to=4, length=150, variable=picked["speed"]).pack(side="left")
+                speed_lbl = ttk.Label(row2, width=6)
+                speed_lbl.pack(side="left", padx=4)
+                picked["speed"].trace_add("write", lambda *a: speed_lbl.configure(
+                    text=f"{picked['speed'].get():.2g}x"))
+                speed_lbl.configure(text="1x")
+            ttk.Button(row2, text="Apply to all four modes" if theme else "Apply to this mode",
+                       command=apply_pick).pack(side="right")
+            mark_picked()
+        swatch_btns = []
+
+        def refresh_tile():
+            for k, (c, dots, name, _) in enumerate(tiles):
+                if name == picked["name"]:
+                    tiles[k] = (c, dots, name, tile_anim(name))
+
+        def apply_pick():
+            name = picked["name"]
+            if cat.get() == "Themes":
+                for s_, a_ in zip(slots, fx.THEMES[name][1]()):
+                    anims[mods.ANIM_OF[s_]] = a_
+                    custom[s_].set(True)
+                cur[0] = 0
+                place_editor()
                 return
-            for s_, a_ in zip(slots, fx.THEMES[name]()):
-                anims[mods.ANIM_OF[s_]] = a_
-                custom[s_].set(True)
-            cur[0] = 0
+            frames_, ms, fade = fx.BY_NAME[name].make(*picked["colors"])
+            ms = max(20, min(2000, round(ms / picked["speed"].get())))
+            custom[slot()].set(True)
+            set_animation(frames_, ms=ms, fade=fade)
             place_editor()
-        ttk.Button(theme_row, text="Apply to all four", command=apply_theme).pack(side="left")
-        ttk.Label(theme_row, text="Sets every light mode; edit any of them after.", foreground="#888").pack(
-            side="left", padx=10)
+
+        for name in cats:
+            ttk.Radiobutton(cat_row, text=name, value=name, variable=cat, style="Toolbutton",
+                            command=show_tiles).pack(side="left", padx=(0, 2))
+
+        def animate_tiles():
+            t = int(time.monotonic() * 1000)
+            lt = int(255 * (0.5 + 0.5 * math.sin(t / 700)))
+            ls = int(255 * abs(math.sin(t / 900)))
+            sim = dict(lt=lt, rt=255 - lt, ls=ls, rs=255 - ls, held=(t // 900) % 2 == 0, battery=(t // 60) % 101)
+            for c, dots, name, a in tiles:
+                for d, col in zip(dots, led_colors(a, t, **sim)):
+                    c.itemconfigure(d, fill=col)
+            root.after(80, animate_tiles)
+        root.after(400, animate_tiles)
 
         tabs = ttk.Notebook(parent)
         tabs.grid(row=2, column=0, sticky="ew", pady=(10, 0))
@@ -765,24 +871,6 @@ def run_gui():
             b = a and ask(c2, t2)
             return (a, b) if a and b else None
 
-        def put_effect(effect):
-            frames_, ms, fade = effect
-            set_animation(frames_, ms=ms, fade=fade)
-
-        def with_color(fn, title_, initial):
-            def run():
-                c = ask(initial, title_)
-                if c:
-                    put_effect(fn(c))
-            return run
-
-        def with_two(fn, t1, t2, c1, c2):
-            def run():
-                ab = two(t1, t2, c1, c2)
-                if ab:
-                    put_effect(fn(*ab))
-            return run
-
         # fill this frame
         def gradient():
             ab = two("Gradient: LED 1", "Gradient: LED 10", frames()[cur[0]][0], frames()[cur[0]][-1])
@@ -830,30 +918,6 @@ def run_gui():
             ("Random", lambda: edit_frame([fx.hue(random.random()) for _ in range(10)])),
             ("Brighter", lambda: scale(1.4)), ("Darker", lambda: scale(0.6)),
             ("Off", lambda: edit_frame([fx.OFF] * 10))])
-        buttons(4, "Effects", [
-            ("Rainbow cycle", lambda: put_effect(fx.rainbow_cycle())),
-            ("Rainbow rise", lambda: put_effect(fx.rainbow_rise())),
-            ("Comet...", with_color(fx.comet, "Comet color", "#00a0ff")),
-            ("Meteor...", with_color(fx.meteor, "Meteor color", "#ffffff")),
-            ("Chase...", with_color(fx.chase, "Chase color", "#00a0ff")),
-            ("Bounce...", with_color(fx.bounce, "Bounce color", "#ff2040")),
-            ("Fill up...", with_color(fx.fill_up, "Fill color", "#40ff60")),
-            ("Color wipe...", with_two(fx.wipe, "First color", "Second color", "#ff0060", "#00c0ff")),
-            ("Breathe...", with_color(fx.breathe, "Breathe color", "#ff0040")),
-            ("Heartbeat...", with_color(fx.heartbeat, "Heartbeat color", "#ff0020")),
-            ("Twinkle...", with_color(lambda c: fx.twinkle(c, random.randrange(1000)), "Twinkle color", "#ffffff")),
-            ("Sparkle...", with_color(lambda c: fx.sparkle(c, random.randrange(1000)), "Background color", "#0040ff")),
-            ("Alternate...", with_two(fx.alternate, "First color", "Second color", "#ff0000", "#0000ff")),
-            ("Strobe...", with_color(fx.strobe, "Strobe color", "#ffffff")),
-            ("Blink...", with_color(fx.blink, "Blink color", "#ffffff")),
-            ("Fire", lambda: put_effect(fx.fire(random.randrange(1000)))),
-            ("Candle", lambda: put_effect(fx.candle(random.randrange(1000)))),
-            ("Aurora", lambda: put_effect(fx.aurora())), ("Ocean", lambda: put_effect(fx.ocean())),
-            ("Police", lambda: put_effect(fx.police())),
-            # LED n alone for 1 s, each in its own color: shows the order on the controller
-            ("Order test", lambda: put_effect(fx.order_test())),
-            ("Stock colors", lambda: set_animation([list(mods.STOCK_PATTERN)]))])
-
         # options
         opts = ttk.Frame(editor)
         opts.grid(row=6, column=0, sticky="w", pady=(12, 0))
@@ -1031,6 +1095,7 @@ def run_gui():
             pv.configure(image=pv.image)
             root.after(40, render)
         root.after(300, render)
+        show_tiles()
         place_editor()
         return place_editor
 
