@@ -30,6 +30,12 @@ To test a controller, `python tools\pad_logger.py` records every input with
 timestamps and compares a macro's recording with its replay (see
 [Measuring it](updater/README.md#measuring-it-record-and-replay-timing)).
 
+`python tools\manba_modder.py` opens a window to build an updater with your
+own tweaks: 1 ms polling, rumble, turbo speed, trigger point, auto power-off,
+names, and (advanced) a custom LED pattern. Only the macro pass-through has
+been tested on hardware so far; see
+[the modder notes](updater/README.md#modder-build-an-updater-with-your-own-tweaks).
+
 [firmware/MAP.md](firmware/MAP.md) maps what the main firmware does and where
 (input, USB modes, LEDs, screen link, tunable values). `python
 tools\usb_watch.py` walks through the buttons and shows which USB device the
