@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -146,7 +146,7 @@ def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, held=False, batt
         left, right = lt, rt
     elif react == "sticks":
         left, right = ls, rs
-    elif react == "buttons":
+    elif react in mods.BUTTON_MASK:
         left = right = 255 if held else 48
     elif react == "battery":
         left = right = min(battery, 100) * 255 // 100
@@ -983,8 +983,13 @@ def run_gui():
         react_names = {"none": "Nothing", "triggers": "Triggers: LT and RT fill their grip from the bottom",
                        "triggers_glow": "Triggers: each grip lights up as its trigger is pulled",
                        "sticks": "Sticks: each grip lights up as its stick moves",
-                       "buttons": "Buttons: brighter while one is held",
+                       "buttons": "Any button: brighter while one is held",
                        "battery": "Battery: both grips fill to the charge level"}
+        for key, name in (("a", "A"), ("b", "B"), ("x", "X"), ("y", "Y"), ("lb", "LB"), ("rb", "RB"),
+                          ("back", "Back"), ("start", "Start"), ("ls", "LS click"), ("rs", "RS click"),
+                          ("dpad", "D-pad"), ("home", "Home"), ("capture", "Capture"),
+                          ("paddles", "Back buttons M1-M4")):
+            react_names[f"button_{key}"] = f"{name}: brighter while held"
         react_box = ttk.Combobox(react_row, values=[react_names[k] for k in mods.REACT], width=50,
                                  state="readonly")
         react_box.pack(side="left", padx=8)
