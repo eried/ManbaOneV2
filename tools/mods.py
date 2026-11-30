@@ -5,9 +5,9 @@ bytes it replaces are checked first, so a mod is refused on any firmware it
 was not written for. Values are range-checked; nothing can produce an
 instruction other than the ones listed here.
 
-Timing assumes the firmware's 5 ms tick: 120000 ticks = the manual's 10 min
-auto-off, 1999 ticks = its 10 s forced power-off. Addresses are V2.21 run-time
-addresses; see firmware/MAP.md.
+Auto-off counts 5 ms ticks: 120000 = the manual's 10 min. The forced power-off
+counter runs in the 1 ms timer interrupt, so its tick is not settled yet (option
+hidden). Addresses are V2.21 run-time addresses; see firmware/MAP.md.
 """
 
 from dataclasses import dataclass, field
@@ -156,6 +156,11 @@ def _usb_string(text):
     return bytes((len(text) * 2 + 2, 3)) + text.encode("utf-16-le")
 
 
+def _usb_name(text, limit):
+    """String descriptor of the real length, zero-filled to the slot (the firmware sends bLength bytes)."""
+    return _usb_string(text) + b"\x00" * (2 * (limit - len(text)))
+
+
 SITES = {
     # 0x100176fa: the call that blanks the report while the screen menu is open (patches.py)
     "passthrough": Site("c96783c7b733d5cbcdea", "eff00ff4", "9640"),
@@ -165,12 +170,21 @@ SITES = {
     # motor = start + gain * level * strength: addi a4,zero,gain / addi a1,a1,start
     "rumble_gain": Site("c56783c7f732a1c3", "1307700d", "b385e502"),
     "rumble_start": Site("938717e0b3c5f502", "93858502", "93f5f50f"),
+    # 0x100139c8: the same gain again, for the other motor (rumble_scale with a0 = 0)
+    "rumble_gain0": Site("c5679387c73203c7270001cb", "1307700d", "b385e502"),
     # turbo period = menu speed * factor ticks; press half of it (three c.li)
     "turbo_press": Site("e6fc45678356671e", "1547", "4565"),
     "turbo_period": Site("01c77d57a384e700", "a947", "b386"),
     "turbo_timer": Site("9dc3c56683d6661e", "2946", "4567"),
+    # 0x10016290: c.li a4,10 once more in turbo(), for the latched ("auto") turbo buttons
+    "turbo_auto": Site("1377f7fb05b7", "2947", "3387e602"),
     # c.li a3,16: trigger travel for the digital bit
     "trigger": Site("03478400a304a400", "c146", "63f8"),
+    # 0x10015a64/7a/e8/fe: the button remap pass rebuilds the LT/RT bits with its own c.li a4,16
+    "trigger_remap1": Site("970061c32384070083c68700", "4147", "6378d700"),
+    "trigger_remap2": Site("a380e70083c69700", "4147", "6378d700"),
+    "trigger_remap3": Site("970039cb2384070083c68700", "4147", "6378d700"),
+    "trigger_remap4": Site("a380e70083c69700", "4147", "e37ad7f8"),
     # li a4,120000 (10 min of 5 ms ticks) and the 'auto-off enabled' bit
     "idle_ticks": Site("23a4070683a68706", "75671307074c", "c564"),
     "idle_enable": Site("070683c7c434", "93e707f8", "2386"),
@@ -226,6 +240,7 @@ class Mod:
     labels: list = field(default_factory=list)   # shown instead of ``choices``
     unit: str = ""
     advanced: bool = False    # shown only with "Show advanced options"
+    hidden: bool = False      # not shown: unproven; still read from files and builds
 
     def label(self, value):
         if self.labels and value in self.choices:
@@ -237,13 +252,16 @@ class Mod:
         return f"{value}{self.unit}"
 
 
-TURBO = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 30]
+TURBO = [4, 6, 8, 10, 12, 14, 16, 20, 24, 30]   # 2 never presses at the lowest menu speed
 STOCK_PATTERN = ("#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
                  "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff")
 IDLE = [0, 3, 5, 10, 15, 20, 30, 45, 60, 120]
 
 
-RAINBOW_SPEEDS = [4.0, 2.0, 1.5, 1.0, 0.75, 0.5, 0.25]
+RAINBOW_SPEEDS = [1.0, 0.75, 0.5, 0.25]
+# Faster values only made the rainbow paler (each pass moves a color by 1 step, whatever the hold).
+# v0.3.0 offered them; read() names them instead of failing.
+RAINBOW_OLD = [4.0, 2.0, 1.5]
 
 
 def _speed_label(v):
@@ -280,7 +298,8 @@ MODS = [
         "Time without any input before the controller turns itself off.",
         "choice", 10, choices=IDLE, labels=["never" if m == 0 else f"after {m} min" for m in IDLE]),
     Mod("force_off_s", "Power", "Forced power-off hold",
-        "How long HOME must be held to force the controller off.", "int", 10, 4, 10, unit=" s"),
+        "How long HOME must be held to force the controller off.", "int", 10, 4, 10, unit=" s",
+        hidden=True),
     Mod("poll_hid_1ms", "Connection", "1 ms polling in DInput mode",
         "The PC reads the controller every 1 ms instead of every 5 ms in DInput mode (BACK+START "
         "5 s). XInput mode already uses 1 ms.", "bool", False),
@@ -288,10 +307,12 @@ MODS = [
         "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Useful on a "
         "PC; a Switch console may expect 8 ms.", "bool", False, advanced=True),
     Mod("snap_window", "Advanced", "Stick center snap",
-        "Stick readings this close to the center (out of 65536) count as exactly centered. The dead "
-        "zone in the controller menu works on top of this.", "int", 2, 2, 16, advanced=True),
-    Mod("name_xinput_maker", "Names", "Manufacturer (XInput)",
-        "USB manufacturer name. Windows mostly shows its own 'Xbox 360 Controller for Windows'.",
+        "Window around the stick center (out of 65536) where the stock code adjusts Y. Smaller than "
+        "one step of an 8-bit report; off when the menu dead zone is set.", "int", 2, 2, 16,
+        advanced=True, hidden=True),
+    Mod("name_xinput_maker", "Names", "Manufacturer",
+        "USB manufacturer name, XInput and DInput. Windows mostly shows its own 'Xbox 360 "
+        "Controller for Windows'.",
         "text", "Manba One", hi=9),
     Mod("name_xinput_product", "Names", "Product (XInput)", "USB product name.",
         "text", "Controller", hi=10),
@@ -308,7 +329,7 @@ MODS = [
         "Stock: a flowing rainbow.", "bool", False, advanced=True),
     Mod("led_breathe_color", "LEDs", "Breathing + any other color",
         "Stock: that color fading in and out.", "bool", False, advanced=True),
-    Mod("rainbow_speed", "LEDs", "Stock flowing rainbow speed",
+    Mod("rainbow_speed", "LEDs", "Flowing rainbow speed",
         "Breathing + Multicolor, when it is not replaced above.", "choice", 1.0,
         choices=RAINBOW_SPEEDS, labels=[_speed_label(v) for v in RAINBOW_SPEEDS], advanced=True),
     Mod("led_frames", "LEDs", "Colors", "", "frames", [list(STOCK_PATTERN)], advanced=True),
@@ -478,7 +499,7 @@ def _check_name(value, limit, label):
         raise ModError(f"{label}: '{value}' is {len(value)} characters, the limit is {limit}")
     if not all(32 <= ord(ch) < 127 for ch in value):
         raise ModError(f"{label}: use plain ASCII letters, digits and punctuation only")
-    return value.ljust(limit)
+    return value.rstrip()
 
 
 def _check(mod, value):
@@ -507,6 +528,86 @@ def _idle_units(minutes):
     return -(-(minutes * 60000 // TICK_MS) // 4096)
 
 
+SIMPLE_SITES = [k for k in SITES if k not in ("frames", "ledcode", "ledtask")]
+
+
+def _writes(s, legacy=False):
+    """[(site, offset in site, bytes, label)] for every setting except the LED animation.
+
+    ``legacy`` gives what v0.3.0 and older wrote: no second copies, names padded with spaces.
+    """
+    out = []
+
+    def put(site, rel, new, label):
+        out.append((site, rel, new, label))
+
+    if s["macro_passthrough"]:
+        put("passthrough", 0, addi("zero", "zero", 0), "macro pass-through")
+    if s["poll_hid_1ms"]:
+        put("poll_hid", 0, b"\x01", "DInput polling 5 ms -> 1 ms")
+    if s["poll_switch_1ms"]:
+        put("poll_switch", 0, b"\x01", "Switch Pro polling 8 ms -> 1 ms")
+
+    rmin, rmax = s["rumble_min"], s["rumble_max"]
+    if rmin > rmax:
+        raise ModError("Rumble: the weakest level is above the strongest")
+    if (rmin, rmax) != (40, 255):
+        put("rumble_gain", 0, addi("a4", "zero", rmax - rmin), f"rumble gain {rmax - rmin}")
+        if not legacy:
+            put("rumble_gain0", 0, addi("a4", "zero", rmax - rmin), f"rumble gain {rmax - rmin} (motor 2)")
+        put("rumble_start", 0, addi("a1", "a1", rmin), f"rumble start {rmin}")
+
+    f = s["turbo_factor"]
+    if f != 10:
+        put("turbo_press", 0, c_li("a4", f // 2), f"turbo press time x{f // 2}")
+        put("turbo_period", 0, c_li("a5", f), f"turbo period x{f}")
+        put("turbo_timer", 0, c_li("a2", f), f"turbo period x{f} (timer)")
+        if not legacy:
+            put("turbo_auto", 0, c_li("a4", f), f"turbo period x{f} (auto turbo)")
+
+    if s["trigger_point"] != 16:
+        put("trigger", 0, c_li("a3", s["trigger_point"]), f"trigger press point {s['trigger_point']}")
+        if not legacy:
+            for i in range(1, 5):
+                put(f"trigger_remap{i}", 0, c_li("a4", s["trigger_point"]), f"trigger press point (remap {i})")
+
+    minutes = s["idle_off_min"]
+    if minutes == 0:
+        put("idle_enable", 0, ori("a5", "a5", 0), "auto power-off disabled")
+    elif minutes != 10:
+        units = _idle_units(minutes)
+        put("idle_ticks", 0, lui("a4", units) + C_NOP,
+            f"auto power-off {units * 4096 * TICK_MS / 60000:.1f} min")
+
+    if s["force_off_s"] != 10:
+        put("force_off", 0, addi("a4", "zero", s["force_off_s"] * 1000 // TICK_MS - 1),
+            f"forced power-off {s['force_off_s']} s")
+
+    k = s["snap_window"]
+    if k != 2:
+        put("snap_left", 0, addi("a0", "a2", k), f"left stick snap +-{k}")
+        put("snap_left", 10, c_li("a1", 2 * k - 1), "left stick snap window")
+        put("snap_right", 0, addi("a1", "a3", k), f"right stick snap +-{k}")
+        put("snap_right", 10, c_li("a2", 2 * k - 1), "right stick snap window")
+
+    for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
+        mod = BY_KEY[key]
+        if s[key] != mod.default:
+            name = _check_name(s[key], mod.hi, mod.title)
+            new = _usb_string(name.ljust(mod.hi)) if legacy else _usb_name(name, mod.hi)
+            put(key, 0, new, f"{mod.title}: '{s[key]}'")
+    if s["name_bt_android"] != "Manba One BFM":
+        put("name_bt_android", 0, _check_name(s["name_bt_android"], 13, "Bluetooth name").ljust(13).encode(),
+            f"Android Bluetooth name: '{s['name_bt_android']}'")
+
+    speed = s["rainbow_speed"]
+    if speed != 1.0:
+        hold = round(100 / speed) - 1
+        put("rainbow_hold", 0, addi("a2", "zero", hold), f"flowing rainbow {_speed_label(speed)}")
+
+    return out
+
+
 def apply(xcod, settings):
     """Return (patched xcod, [(label, offset, old, new)]) for ``settings`` {key: value}.
 
@@ -531,60 +632,8 @@ def apply(xcod, settings):
         if old != new:
             changes.append((label, at, old, bytes(new)))
 
-    if s["macro_passthrough"]:
-        put("passthrough", 0, addi("zero", "zero", 0), "macro pass-through")
-    if s["poll_hid_1ms"]:
-        put("poll_hid", 0, b"\x01", "DInput polling 5 ms -> 1 ms")
-    if s["poll_switch_1ms"]:
-        put("poll_switch", 0, b"\x01", "Switch Pro polling 8 ms -> 1 ms")
-
-    rmin, rmax = s["rumble_min"], s["rumble_max"]
-    if rmin > rmax:
-        raise ModError("Rumble: the weakest level is above the strongest")
-    if (rmin, rmax) != (40, 255):
-        put("rumble_gain", 0, addi("a4", "zero", rmax - rmin), f"rumble gain {rmax - rmin}")
-        put("rumble_start", 0, addi("a1", "a1", rmin), f"rumble start {rmin}")
-
-    f = s["turbo_factor"]
-    if f != 10:
-        put("turbo_press", 0, c_li("a4", f // 2), f"turbo press time x{f // 2}")
-        put("turbo_period", 0, c_li("a5", f), f"turbo period x{f}")
-        put("turbo_timer", 0, c_li("a2", f), f"turbo period x{f} (timer)")
-
-    if s["trigger_point"] != 16:
-        put("trigger", 0, c_li("a3", s["trigger_point"]), f"trigger press point {s['trigger_point']}")
-
-    minutes = s["idle_off_min"]
-    if minutes == 0:
-        put("idle_enable", 0, ori("a5", "a5", 0), "auto power-off disabled")
-    elif minutes != 10:
-        units = _idle_units(minutes)
-        put("idle_ticks", 0, lui("a4", units) + C_NOP,
-            f"auto power-off {units * 4096 * TICK_MS / 60000:.1f} min")
-
-    if s["force_off_s"] != 10:
-        put("force_off", 0, addi("a4", "zero", s["force_off_s"] * 1000 // TICK_MS - 1),
-            f"forced power-off {s['force_off_s']} s")
-
-    k = s["snap_window"]
-    if k != 2:
-        put("snap_left", 0, addi("a0", "a2", k), f"left stick snap +-{k}")
-        put("snap_left", 10, c_li("a1", 2 * k - 1), "left stick snap window")
-        put("snap_right", 0, addi("a1", "a3", k), f"right stick snap +-{k}")
-        put("snap_right", 10, c_li("a2", 2 * k - 1), "right stick snap window")
-
-    for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
-        mod = BY_KEY[key]
-        if s[key] != mod.default:
-            put(key, 0, _usb_string(_check_name(s[key], mod.hi, mod.title)), f"{mod.title}: '{s[key]}'")
-    if s["name_bt_android"] != "Manba One BFM":
-        put("name_bt_android", 0, _check_name(s["name_bt_android"], 13, "Bluetooth name").encode(),
-            f"Android Bluetooth name: '{s['name_bt_android']}'")
-
-    speed = s["rainbow_speed"]
-    if speed != 1.0:
-        hold = round(100 / speed) - 1
-        put("rainbow_hold", 0, addi("a2", "zero", hold), f"flowing rainbow {_speed_label(speed)}")
+    for site, rel, new, label in _writes(s):
+        put(site, rel, new, label)
 
     slots = [k for k in LED_SLOTS if s[k]]
     if slots:
@@ -607,6 +656,9 @@ def read(xcod):
          "rumble_min": imm_i(r["rumble_start"])}
     s["rumble_max"] = imm_i(r["rumble_gain"]) + s["rumble_min"]
     s["turbo_factor"] = imm_ci(r["turbo_period"])
+    if s["turbo_factor"] == 2:
+        raise ModError("this updater has turbo 5x faster, an option removed because it never "
+                       "presses at the lowest menu speed; rebuild it with this version")
     s["trigger_point"] = imm_ci(r["trigger"])
     if r["idle_enable"] == ori("a5", "a5", 0):
         s["idle_off_min"] = 0
@@ -619,10 +671,16 @@ def read(xcod):
     s["force_off_s"] = (imm_i(r["force_off"]) + 1) * TICK_MS // 1000
     s["snap_window"] = imm_i(r["snap_left"])
     for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
-        s[key] = r[key][2:].decode("utf-16-le").rstrip()
+        n = r[key][0]
+        s[key] = r[key][2:n].decode("utf-16-le", "replace").rstrip() if 2 <= n <= len(r[key]) else ""
     s["name_bt_android"] = r["name_bt_android"].decode("ascii", "replace").rstrip()
     hold = imm_i(r["rainbow_hold"])
-    s["rainbow_speed"] = min(RAINBOW_SPEEDS, key=lambda v: abs(100 / v - (hold + 1)))
+    speed = min(RAINBOW_SPEEDS + RAINBOW_OLD, key=lambda v: abs(100 / v - (hold + 1)))
+    if speed in RAINBOW_OLD:
+        raise ModError(f"this updater has the flowing rainbow {_speed_label(speed)}, an option "
+                       "removed because it only made the colors paler; rebuild it with this version")
+    s["rainbow_speed"] = speed
+    _verify(r, s)
     s["led_frame_ms"] = BY_KEY["led_frame_ms"].default
     s["led_frames"] = [list(STOCK_PATTERN)]
     for key in LED_SLOTS:
@@ -660,6 +718,22 @@ def read(xcod):
     if bytes(expected) != task:
         raise ModError("the LED paths are neither stock nor made by this tool")
     return s
+
+
+def _verify(r, s):
+    """Raise unless every simple site holds exactly what this tool writes for ``s``."""
+    try:
+        for key in s:
+            _check(BY_KEY[key], s[key])
+        for legacy in (False, True):
+            want = {k: bytearray.fromhex(SITES[k].stock) for k in SIMPLE_SITES}
+            for site, rel, new, _ in _writes(s, legacy):
+                want[site][rel:rel + len(new)] = new
+            if all(bytes(want[k]) == r[k] for k in SIMPLE_SITES):
+                return
+    except (ModError, AssertionError):
+        pass
+    raise ModError("this updater has changes not made by this tool")
 
 
 def stock_settings():
