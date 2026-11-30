@@ -201,7 +201,7 @@ def run_gui():
     warn.pack(fill="x")
     ttk.Label(warn, text="EXPERIMENTAL: use at your own risk.",
               foreground="#b00000").pack(side="left")
-    issues = ttk.Label(warn, text="Tell us how it went", foreground="#0050c0", cursor="hand2",
+    issues = ttk.Label(warn, text="Feedback and bugs", foreground="#0050c0", cursor="hand2",
                        font=("Segoe UI", 9, "underline"))
     issues.pack(side="left", padx=(4, 0))
     issues.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
