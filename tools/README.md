@@ -1,0 +1,50 @@
+# Tools
+
+Python 3, run from the repository root. Nothing here flashes a controller by
+itself.
+
+## Modder
+
+```powershell
+python tools\manba_modder.py                                   # window
+python tools\manba_modder.py --settings my.json --out my.exe   # no window
+python tools\manba_modder.py --read some_updater.exe           # print its settings
+python tools\manba_modder.py --list                            # settings keys
+```
+
+* Starts from the stock `ManbaOne_V2.21.exe` (checked by SHA-256).
+* Loads settings from `.json` or from any updater it built.
+* Options are in `mods.py`: each is a unique byte pattern, checked first.
+
+Release `.exe` (stock updater built in):
+
+```powershell
+python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIMENTAL `
+    --paths tools --hidden-import bluetrum --hidden-import patches --hidden-import usb_watch `
+    --exclude-module PIL --exclude-module numpy `
+    --add-data "updater\ManbaOne_V2.21.exe;." tools\manba_modder.py
+```
+
+## Firmware
+
+```powershell
+python tools\firmware_tool.py --help
+python tools\firmware_tool.py unpack updater\ManbaOne_V2.21.exe out          # decode
+python tools\firmware_tool.py patch updater\ManbaOne_V2.21.exe new.exe --apply macro-passthrough
+python tools\firmware_tool.py resources updater\ManbaOne_V2.21.exe res_out   # HTML viewer
+python tools\firmware_tool.py screen-unpack lcd193.ufw lcd_out               # screen images
+```
+
+`bluetrum.py` (image format), `patches.py` (named patches), `resources.py`,
+`jieli.py` and `screen_images.py` (screen firmware) are the libraries behind it.
+
+## Testing a controller
+
+* `pad_logger.py`: logs every input with timestamps and compares a macro's
+  recording with its replay (`list`, `record`, `bursts`, `compare`).
+* `usb_watch.py`: goes button by button and shows which USB device the
+  controller presents (read only).
+
+## Decompiling
+
+See [ghidra/README.md](ghidra/README.md).
