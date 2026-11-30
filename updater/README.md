@@ -39,12 +39,18 @@
 | --- | --- | --- |
 | Macro pass-through | off | `0x100176fa` |
 | Turbo speed | 10 | `0x148c6`, `0x10016248`, `0x100161b8`, `0x10016290` |
+| Turbo press time | 50% of the cycle | `0x100161b8` |
 | Trigger press point | 16 of 255 | `0x1001716a`, `0x10015a64`, `0x10015a7a`, `0x10015ae8`, `0x10015afe` |
 | Rumble weakest / strongest | 40 / 255 | `0x10013998`, `0x100139c8`, `0x100139ae` |
+| Sticks: full at | 84% of the travel | `0x10017288`, `0x1001738c`, `0x10017392` |
+| Sticks: response | boosted | `0x10017760`, `0x10017768` |
+| D-pad diagonals | allowed | table `0x1004e54c` |
+| Turn off at battery level | 5% | `0x10018024` |
 | Turn off when idle | 10 min | `0x5077a`, never: `0x5078e` |
 | 1 ms polling, DInput | 5 ms | `xcod 0xe3b5` |
 | Names (9, 10, 7, 13 chars) | Manba One, Controller, Gamepad, Manba One BFM | USB strings, Bluetooth name |
 | Advanced: Switch 1 ms polling | 8 ms | Switch endpoint |
+| Advanced: trigger stop press point | 1x | `0x10015642`, `0x100156fe` |
 | LEDs: flowing rainbow, slower | 1x | `0x10013b8e` |
 | Light Show: an animation per LED mode and color (up to 48 frames each, fade, menu color, react to triggers, sticks, buttons or battery) | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; engine at `0x1002b03c` and `0x10019468`; frames in the free gaps (firmware/MAP.md) |
 

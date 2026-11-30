@@ -342,6 +342,12 @@ cfg 0x500.
 |---|---|---|---|
 | Digital LT/RT threshold | 0x1001716a → 0x1716a `c1 46` (`c.li a3,0x10`), and the remap pass 0x10015a64/7a/e8/fe (`c.li a4,0x10`), which rebuilds the bits after it | 16/255 | low (change all five) |
 | Stick center-snap window | 0x10017326 / 0x10017420 (`c.li a1/a2,3`) | 3 wide | low |
+| Stick outer dead zone | 0x10017288 (`c.lui a4,1; addi a4,a4,0x400`), right 0x1001738c + 0x10017392 | 0x1400 of 0x7fff: 100% at ~84% travel | low |
+| Default stick curve | 0x10017760 / 0x10017768 (`lui s7,0x506ea; addi s7,s7,0xc8`), used while cmd 06 flag bit 3 is clear | knots 80->110, 160->200; 0x5555aaaa = linear | low |
+| D-pad cleanup table | 0x1004e54c (16 bytes, index = down, up, right, left bits), used at 0x10017034 and 0x54c44 | resolves opposites only | low |
+| Low-battery power-off | 0x10018024 (`c.li a4,5`): level from the screen (cmd 0C) at or below this, no VBUS, after 0x7d0 passes | 5% | medium |
+| Trigger-stop full press | 0x10015642 LT `addi a5,zero,0x120`, 0x100156fe RT `0x230` (ADC units above rest) | 0x120 / 0x230 | medium |
+| Turbo press/release boundary | 0x100161b8 (`c.li a4,5`): released while counter <= speed x k | 5 of 10 | low |
 | Linear curve word | 0x10017232/36 and 0x1001735e/62 (`lui 0x5555b; addi -0x556`) | 0x5555AAAA | low-medium |
 | Preset curve word | 0x10017760/68 (`lui 0x506ea; addi 0xc8`) | 0x506EA0C8 | low-medium |
 | Stick ADC smoothing | 0x54b52.. (xcod 0x8752..): 0x80, 0x40, ÷5, -5, ÷2, ±0x7f | | medium (affects latency/jitter) |

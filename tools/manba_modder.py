@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -253,6 +253,14 @@ def suggested_name(settings, limit=6):
         tags.append(f"turbo{10 / f:.2g}x" if f < 10 else f"turbo-slow{f / 10:.2g}x")
     if "trigger_point" in d:
         tags.append(f"trig{d['trigger_point']}")
+    if "turbo_duty" in d:
+        tags.append(f"duty{round(100 * d['turbo_duty'])}")
+    if "stick_outer" in d or "stick_curve" in d:
+        tags.append("sticks")
+    if "dpad" in d:
+        tags.append("dpad4")
+    if "battery_off" in d:
+        tags.append(f"batt{d['battery_off']}")
     if "rumble_min" in d or "rumble_max" in d:
         tags.append(f"rumble{full['rumble_min']}-{full['rumble_max']}")
     if "idle_off_min" in d:
