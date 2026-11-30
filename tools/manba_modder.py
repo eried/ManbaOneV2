@@ -175,9 +175,16 @@ def run_gui():
     try:                                   # sharp text on scaled screens (the .exe has no manifest for it)
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # own taskbar entry and icon instead of Python's
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("eried.ManbaOneV2.modder")
     except Exception:
         pass
     root = tk.Tk()
+    icon_dir = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent / "data"
+    try:
+        root.iconbitmap(default=str(icon_dir / "manba_modder.ico"))
+    except Exception:
+        pass
     root.title("Manba One V2 modder (EXPERIMENTAL) - firmware V2.21")
     root.geometry(f"880x{min(980, root.winfo_screenheight() - 120)}")
     root.minsize(700, 500)

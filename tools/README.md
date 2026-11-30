@@ -22,6 +22,7 @@ Release `.exe` (stock updater built in):
 python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIMENTAL `
     --paths tools --hidden-import bluetrum --hidden-import patches --hidden-import usb_watch `
     --exclude-module PIL --exclude-module numpy `
+    --icon tools\data\manba_modder.ico --add-data "tools\data\manba_modder.ico;." `
     --add-data "updater\ManbaOne_V2.21.exe;." tools\manba_modder.py
 ```
 
