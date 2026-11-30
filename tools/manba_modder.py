@@ -85,49 +85,53 @@ def _glow(size, segments, core=4, halo=7, strength=2.5):
 
 
 def _diagram(width):
-    """The whole controller, drawn: both grips with their 5 LEDs each."""
+    """The whole controller from the front, drawn after the product photos, with both light bars."""
     from PIL import Image, ImageDraw, ImageFont
-    W, H, k = 440, 280, 3
+    W, H, k, cx, top = 460, 450, 3, 230, 12
     im = Image.new("RGB", (W * k, H * k), "#16181d")
     d = ImageDraw.Draw(im)
-    oy = 8
-    half = [(220, 42), (110, 42), (62, 52), (36, 80), (22, 130), (18, 180), (34, 212), (70, 218),
-            (100, 196), (130, 166), (170, 156), (220, 156)]
-    outline = _smooth([(x, y + oy) for x, y in half + [(W - x, y) for x, y in reversed(half)]])
-    d.polygon([(x * k, y * k) for x, y in outline], fill="#30333a", outline="#4a4f59", width=k)
 
-    def circle(x, y, r, fill):
-        d.ellipse([(x - r) * k, (y + oy - r) * k, (x + r) * k, (y + oy + r) * k], fill=fill)
-    d.rounded_rectangle([(W / 2 - 46) * k, (54 + oy) * k, (W / 2 + 46) * k, (112 + oy) * k], 6 * k, fill="#0c0d10")
-    circle(118, 86, 19, "#22252b")
-    circle(118, 86, 13, "#4a4f59")
-    circle(W - 168, 136, 19, "#22252b")
-    circle(W - 168, 136, 13, "#4a4f59")
-    for dx, dy in ((0, -11), (0, 11), (-11, 0), (11, 0)):
-        d.rounded_rectangle([(168 + dx - 6) * k, (136 + oy + dy - 6) * k, (168 + dx + 6) * k,
-                             (136 + oy + dy + 6) * k], 2 * k, fill="#4a4f59")
-    for dx, dy in ((0, -13), (0, 13), (-13, 0), (13, 0)):
-        circle(W - 118 + dx, 86 + dy, 6, "#4a4f59")
+    def at(dx, dy):
+        return (cx + dx) * k, (top + dy) * k
+    # right half of the outline (dx from the center, dy from the top), mirrored for the left
+    half = [(0, 4), (112, 0), (140, 22), (172, 52), (186, 100), (194, 160), (199, 240), (195, 322),
+            (180, 396), (152, 422), (122, 406), (102, 358), (82, 318), (42, 304), (0, 302)]
+    outline = _smooth([(-x, y) for x, y in half] + [(x, y) for x, y in reversed(half[1:-1])])
+    d.polygon([at(x, y) for x, y in outline], fill="#30333a", outline="#4a4f59", width=k)
+    d.rounded_rectangle([at(-96, 2), at(96, 128)], 8 * k, fill="#0c0d10")
+
+    def circle(dx, dy, r, fill):
+        (x, y) = at(dx, dy)
+        d.ellipse([x - r * k, y - r * k, x + r * k, y + r * k], fill=fill)
+    for dx, dy in ((-138, 112), (62, 198)):                 # sticks
+        circle(dx, dy, 38, "#22252b")
+        circle(dx, dy, 27, "#4a4f59")
+    for w, h in ((17, 54), (54, 17)):                        # d-pad
+        d.rounded_rectangle([at(-74 - w / 2, 204 - h / 2), at(-74 + w / 2, 204 + h / 2)], 3 * k, fill="#4a4f59")
+    for dx, dy in ((0, -29), (0, 29), (-29, 0), (29, 0)):    # A B X Y
+        circle(146 + dx, 112 + dy, 15, "#4a4f59")
+    for dx in (-72, -24, 24, 72):                            # BACK, capture, HOME, START
+        d.rounded_rectangle([at(dx - 19, 276), at(dx + 19, 288)], 5 * k, fill="#3c4048")
     try:
-        font = ImageFont.truetype("segoeui.ttf", 10 * k)
+        font = ImageFont.truetype("segoeui.ttf", 11 * k)
     except OSError:
         font = ImageFont.load_default()
+    # light bars on the outer sides of the grips: LED 1 at the bottom of the left one, 5 at its
+    # top; 6 at the top of the right one, 10 at its bottom
+    left = [(-190, 268), (-188, 226), (-185, 184), (-181, 142), (-176, 100)]
     spots = [None] * 10
-    left = [(44, 198), (37, 175), (33, 151), (35, 127), (42, 104)]      # bottom to top
-    for i, (x, y) in enumerate(left):
-        spots[i] = (x, y + oy)
-        spots[9 - i] = (W - x, y + oy)
+    for i, (dx, dy) in enumerate(left):
+        spots[i] = (dx, dy)
+        spots[9 - i] = (-dx, dy)
     for a, b in ((0, 4), (5, 9)):
-        d.line([(x * k, y * k) for x, y in spots[a:b + 1]], fill="#0b0c0e", width=8 * k, joint="curve")
-    for i, (x, y) in enumerate(spots):
-        tx = x + 13 if i < 5 else x - 13
-        d.text((tx * k, y * k), str(i + 1), fill="#8a909c", font=font, anchor="mm")
+        d.line([at(*p) for p in spots[a:b + 1]], fill="#0b0c0e", width=10 * k, joint="curve")
+    for i, (dx, dy) in enumerate(spots):
+        d.text(at(dx + 18 if i < 5 else dx - 18, dy), str(i + 1), fill="#8a909c", font=font, anchor="mm")
     size = (width, round(H * width / W))
     base = im.resize(size, Image.LANCZOS)
     f = width / W
-    glows = []
-    for i, (x, y) in enumerate(spots):
-        glows.append(_glow(size, [(x * f, y * f, x * f, y * f)], core=7, halo=6, strength=2.2))
+    glows = [_glow(size, [((cx + dx) * f, (top + dy) * f) * 2], core=7, halo=6, strength=2.2)
+             for dx, dy in spots]
     return base, glows
 
 
