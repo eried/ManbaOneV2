@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -161,6 +162,7 @@ def write_output(out, exe, overwrite=False):
         raise FileExistsError(f"{out.name} is one of the original updaters; pick another name")
     if out.exists() and not overwrite:
         raise FileExistsError(f"{out} already exists; pick a new name")
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(exe)
     return hashlib.sha256(exe).hexdigest()
 
@@ -172,6 +174,20 @@ def update_mode_present():
         return any("VID_8087&PID_1024" in i.upper() for i in usb_watch.present_ids())
     except Exception:
         return None
+
+
+def free_name(path):
+    """path, or "name (2).exe", "name (3).exe"... if that file is already there."""
+    path, n = Path(path), 2
+    out = path
+    while out.exists():
+        out = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        n += 1
+    return out
+
+
+def show_in_folder(path):
+    subprocess.Popen(["explorer", "/select,", str(Path(path))])
 
 
 def start_updater(path):
@@ -761,7 +777,7 @@ def run_gui():
             say("Nothing to change: everything is stock. Use the original updater for that.\n")
             return
         dlg = tk.Toplevel(root)
-        dlg.title("Build updater")
+        dlg.title("Build")
         dlg.transient(root)
         dlg.resizable(False, False)
         f = ttk.Frame(dlg, padding=16)
@@ -775,8 +791,7 @@ def run_gui():
             parent=dlg, filetypes=[("Updater", "*.exe")]) or src.get())).grid(row=1, column=1, padx=(4, 0))
         note = ttk.Frame(f)
         note.grid(row=2, column=0, columnspan=2, sticky="w", pady=(2, 10))
-        ttk.Label(note, text="Built into this app. Or download it from" if FROZEN else
-                  "In the updater folder. Or download it from", foreground="#666").pack(side="left")
+        ttk.Label(note, text="Download it from", foreground="#666").pack(side="left")
         for text, url in (("Manba", DOWNLOAD_PAGE), ("Google Drive", DOWNLOAD_FOLDER)):
             lab = ttk.Label(note, text=text, foreground="#0050c0", cursor="hand2",
                             font=("Segoe UI", 9, "underline"))
@@ -792,9 +807,13 @@ def run_gui():
             row=5, column=0, sticky="w", pady=(10, 0))
         ttk.Entry(f, textvariable=name, width=64).grid(row=6, column=0, sticky="ew", pady=(2, 10))
 
-        start = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f, text="Start the updater when done", variable=start).grid(
-            row=7, column=0, sticky="w")
+        after = tk.StringVar(value="start")
+        then = ttk.Frame(f)
+        then.grid(row=7, column=0, columnspan=2, sticky="w")
+        ttk.Label(then, text="When done", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        for value, text in (("start", "Start the updater"), ("folder", "Open the folder"),
+                            ("nothing", "Do nothing")):
+            ttk.Radiobutton(then, text=text, value=value, variable=after).pack(anchor="w", pady=(2, 0))
         mode = ttk.Label(f, foreground="#666")
         mode.grid(row=8, column=0, columnspan=2, sticky="w", pady=(2, 12))
 
@@ -813,25 +832,24 @@ def run_gui():
             filename = name.get().strip()
             if not filename.lower().endswith(".exe"):
                 filename += ".exe"
-            out = Path(out_dir.get()) / filename
-            if out.exists() and not messagebox.askyesno(
-                    "Replace?", f"{out.name} already exists. Replace it?", parent=dlg):
-                return
+            out = free_name(Path(out_dir.get()) / filename)
             try:
                 exe, report = build(src.get(), changed(settings))
-                sha = write_output(out, exe, overwrite=True)
+                sha = write_output(out, exe)
             except Exception as error:  # show every failure
                 messagebox.showerror("Not built", str(error), parent=dlg)
                 return
             dlg.destroy()
             say(f"Wrote {out}\nSHA-256 {sha}. All checksums verified.\nChanges: " + ", ".join(report)
                 + f"\nTo go back: {RECOVERY}\n")
-            if start.get():
-                try:
+            try:
+                if after.get() == "start":
                     start_updater(out)
                     log.insert("end", "Updater started.\n")
-                except Exception as error:
-                    log.insert("end", f"Could not start the updater: {error}\n")
+                elif after.get() == "folder":
+                    show_in_folder(out)
+            except Exception as error:
+                log.insert("end", f"Could not open it: {error}\n")
 
         row = ttk.Frame(f)
         row.grid(row=9, column=0, columnspan=2, sticky="e")
@@ -839,6 +857,10 @@ def run_gui():
         ttk.Button(row, text="Build", command=go).pack(side="right", padx=(0, 6))
         dlg.bind("<Return>", lambda e: go())
         dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.update_idletasks()                 # center on the main window
+        x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         dlg.grab_set()
 
     buttons = ttk.Frame(bottom)
@@ -848,7 +870,7 @@ def run_gui():
     ttk.Button(buttons, text="Reset", command=do_reset).pack(side="left", padx=(6, 0))
     summary = ttk.Label(buttons, foreground="#555")
     summary.pack(side="left", padx=12)
-    ttk.Button(buttons, text="Build updater...", command=do_build).pack(side="right")
+    ttk.Button(buttons, text="Build...", command=do_build).pack(side="right")
     log.pack(fill="x", pady=(6, 0))
     say("Load reads settings from a .json file or from any updater built here.\n")
 
