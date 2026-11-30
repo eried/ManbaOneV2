@@ -356,23 +356,33 @@ def run_gui():
                 show()
                 use_pattern()
 
+            # 5 LEDs per grip, mirrored: LEDs 1-5 top to bottom on one grip, 10-6 on the other
+            # (from the stock multicolor code; which grip is which is not confirmed)
+            led_buttons[:] = [None] * 10
             strip = ttk.Frame(row)
             strip.pack(side="left", padx=6)
-            for i in range(10):
-                cell = ttk.Frame(strip)
-                cell.pack(side="left", padx=2)
-                button = tk.Button(cell, width=3, height=2, relief="groove")
-                button.pack()
-                ttk.Label(cell, text=str(i + 1), foreground="#888").pack()
+            for side, (title, order) in enumerate((("Left grip", range(0, 5)),
+                                                   ("Right grip", range(9, 4, -1)))):
+                group = ttk.Frame(strip)
+                group.pack(side="left", padx=(0 if side == 0 else 18, 0))
+                ttk.Label(group, text=title + ", top to bottom", foreground="#555").pack(anchor="w")
+                cells = ttk.Frame(group)
+                cells.pack(anchor="w")
+                for i in order:
+                    cell = ttk.Frame(cells)
+                    cell.pack(side="left", padx=2)
+                    button = tk.Button(cell, width=3, height=2, relief="groove")
+                    button.pack()
+                    ttk.Label(cell, text=str(i + 1), foreground="#999").pack()
 
-                def pick(i=i):
-                    chosen = colorchooser.askcolor(frames[cur[0]][i], title=f"LED {i + 1}")[1]
-                    if chosen:
-                        f = list(frames[cur[0]])
-                        f[i] = chosen
-                        edit_frame(f)
-                button.configure(command=pick)
-                led_buttons.append(button)
+                    def pick(i=i):
+                        chosen = colorchooser.askcolor(frames[cur[0]][i], title=f"LED {i + 1}")[1]
+                        if chosen:
+                            f = list(frames[cur[0]])
+                            f[i] = chosen
+                            edit_frame(f)
+                    button.configure(command=pick)
+                    led_buttons[i] = button
 
             # frame navigation
             nav = ttk.Frame(item)
@@ -428,7 +438,7 @@ def run_gui():
             for text, command in (
                     ("Rainbow", lambda: edit_frame([hue(i / 10) for i in range(10)])),
                     ("Gradient...", gradient), ("All one color...", single),
-                    ("Mirror 1-5", lambda: edit_frame(frames[cur[0]][:5] + frames[cur[0]][:5][::-1])),
+                    ("Left to right", lambda: edit_frame(frames[cur[0]][:5] + frames[cur[0]][:5][::-1])),
                     ("Off", lambda: edit_frame(["#000000"] * 10))):
                 ttk.Button(this, text=text, command=command).pack(side="left", padx=(0, 6))
 
@@ -468,17 +478,34 @@ def run_gui():
                     ("Stock", lambda m=mod: set_animation([list(f) for f in m.default]))):
                 ttk.Button(anim, text=text, command=command).pack(side="left", padx=(0, 6))
 
-            # preview: plays the frames at the frame time
+            # preview: plays the frames at the frame time on a drawing of the controller
             prev = ttk.Frame(item)
-            prev.pack(anchor="w", padx=(22, 0), pady=(8, 2))
-            ttk.Label(prev, text="Preview:", foreground="#555").pack(side="left", padx=(0, 6))
-            pv = tk.Canvas(prev, width=10 * 30 + 10, height=36, bg="#1b1b1b", highlightthickness=0)
+            prev.pack(anchor="w", padx=(22, 0), pady=(10, 2))
+            W, H = 440, 230
+            pv = tk.Canvas(prev, width=W, height=H, bg="#16181d", highlightthickness=0)
             pv.pack(side="left")
-            dots = [pv.create_oval(8 + i * 30, 6, 32 + i * 30, 30, outline="#444") for i in range(10)]
-            pv_label = ttk.Label(prev, foreground="#888", width=12)
-            pv_label.pack(side="left", padx=8)
+            body = "#3a3d45"
+            half = [(220, 42), (110, 42), (62, 52), (36, 80), (22, 130), (18, 180), (34, 212), (70, 218),
+                    (100, 196), (130, 166), (170, 156), (220, 156)]
+            outline = half + [(W - x, y) for x, y in reversed(half)]
+            pv.create_polygon([c for pt in outline for c in pt], smooth=True, fill=body, outline="")
+            pv.create_rectangle(W / 2 - 44, 58, W / 2 + 44, 112, fill="#0d0e11", outline="")  # screen
+            pv.create_text(W / 2, 85, text="MANBA", fill="#555", font=("Segoe UI", 8, "bold"))
+            for cx in (110, W - 110):                                                        # sticks
+                pv.create_oval(cx - 16, 92, cx + 16, 124, fill="#555a64", outline="")
+            dots = [None] * 10
+            edge = [(40, 102), (34, 126), (32, 150), (35, 174), (44, 196)]
+            for k, (x, y) in enumerate(edge):  # outer edge of each grip, top to bottom
+                dots[k] = pv.create_oval(x - 8, y - 8, x + 8, y + 8, outline="")
+                dots[9 - k] = pv.create_oval(W - x - 8, y - 8, W - x + 8, y + 8, outline="")
+            side = ttk.Frame(prev)
+            side.pack(side="left", padx=12, anchor="n")
+            pv_label = ttk.Label(side, foreground="#888", width=12)
+            pv_label.pack(anchor="w")
             playing = tk.BooleanVar(value=True)
-            ttk.Checkbutton(prev, text="Play", variable=playing).pack(side="left")
+            ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w", pady=(6, 0))
+            ttk.Label(side, text="Which grip has LEDs 1-5\nis not confirmed yet.",
+                      foreground="#999").pack(anchor="w", pady=(12, 0))
             step = [0]
 
             def tick():
