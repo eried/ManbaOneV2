@@ -34,15 +34,21 @@ STOCK_UPDATER = ROOT / "updater" / "ManbaOne_V2.21.exe"
 STOCK_SHA256 = "8ee648c9d5edbc34632089fef045205fa88e7ad1cae28e077c879b54e1f59f84"
 RECOVERY = "ManbaOne_V2.21_modded_to_update_already_updated.exe"
 PROTECTED = {"ManbaOne_V2.21.exe", "ManbaOne_V2.21_macro_passthrough.exe", RECOVERY}
+DOWNLOAD_PAGE = "https://www.manba.cc/pages/manba-one-connection-of-switch2"
+DOWNLOAD_FOLDER = "https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu"
+GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba's page "
+          f"{DOWNLOAD_PAGE} or their download folder {DOWNLOAD_FOLDER}")
 START = {"macro_passthrough": True}     # the window opens with what is on the controller now
 
 
 def build(source_path, settings):
     """Return (exe bytes, list of change lines). Raises ValueError/ModError on any problem."""
+    if not Path(source_path).is_file():
+        raise FileNotFoundError(f"{source_path} not found. {GET_IT}")
     source = Path(source_path).read_bytes()
     if hashlib.sha256(source).hexdigest() != STOCK_SHA256:
-        raise ValueError(f"{source_path} is not the stock ManbaOne_V2.21.exe (SHA-256 differs); "
-                         "start from the original updater")
+        raise ValueError(f"{source_path} is not the stock ManbaOne_V2.21.exe (SHA-256 differs). "
+                         + GET_IT)
     report = []
 
     def edit(sections):
@@ -141,6 +147,18 @@ def run_gui():
     ttk.Button(top, text="...", width=3, command=lambda: src.set(
         filedialog.askopenfilename(filetypes=[("Updater", "*.exe")]) or src.get())).pack(side="right")
     ttk.Entry(top, textvariable=src, width=20).pack(side="left", padx=4, fill="x", expand=True)
+    links = ttk.Frame(root, padding=(8, 0, 8, 4))
+    links.pack(fill="x")
+    ttk.Label(links, text="Don't have it? Download from", foreground="#555").pack(side="left")
+    import webbrowser
+    for text, url in (("Manba's page", DOWNLOAD_PAGE), ("their Google Drive folder", DOWNLOAD_FOLDER)):
+        link = ttk.Label(links, text=text, foreground="#0050c0", cursor="hand2",
+                         font=("Segoe UI", 9, "underline"))
+        link.pack(side="left", padx=(4, 0))
+        link.bind("<Button-1>", lambda e, url=url: webbrowser.open(url))
+        if text.startswith("Manba"):
+            ttk.Label(links, text="or", foreground="#555").pack(side="left", padx=(4, 0))
+    ttk.Label(links, text="(V2.21 updater).", foreground="#555").pack(side="left", padx=(4, 0))
 
     # bottom first, so it keeps its space when the window is small
     bottom = ttk.Frame(root, padding=8)

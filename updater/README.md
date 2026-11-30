@@ -153,7 +153,10 @@ Pick the settings in the window and **Build updater** writes a new updater
 `ManbaOne_V2.21_modded_to_update_already_updated.exe`.
 
 * It starts only from the stock `ManbaOne_V2.21.exe` (checked by SHA-256) and
-  never overwrites the original updaters.
+  never overwrites the original updaters. That file is in this folder; it is
+  also on [Manba's download page](https://www.manba.cc/pages/manba-one-connection-of-switch2)
+  and in their [Google Drive folder](https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu)
+  (see [firmware/README.md](../firmware/README.md#availability)).
 * **Load** reads a `.json` settings file, or any updater `.exe`. The values
   are read back from its firmware, so a built updater is its own settings
   file. **Save** writes the current settings as `.json`. Changed settings show in blue.
