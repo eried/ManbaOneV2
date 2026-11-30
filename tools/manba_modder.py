@@ -24,6 +24,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -742,15 +743,77 @@ def run_gui():
         log.delete("1.0", "end")
         log.insert("end", text)
 
+    def all_widgets(w):
+        yield w
+        for c in w.winfo_children():
+            yield from all_widgets(c)
+
+    def run_busy(windows, host, work, done):
+        """Run work() in the background with every widget in windows disabled, then done(result, error).
+
+        A moving bar appears in host if it takes more than a moment.
+        """
+        old_grab = root.grab_current()
+        disabled = []
+        for win in windows:
+            win.configure(cursor="watch")
+            win.protocol("WM_DELETE_WINDOW", lambda: None)
+            for w in all_widgets(win):
+                try:
+                    if isinstance(w, ttk.Widget):
+                        if not w.instate(["disabled"]):
+                            w.state(["disabled"])
+                            disabled.append((w, None))
+                    elif "state" in w.keys() and str(w.cget("state")) != "disabled":
+                        disabled.append((w, w.cget("state")))
+                        w.configure(state="disabled")
+                except tk.TclError:
+                    pass
+        holder = ttk.Frame(host)
+        holder.pack(side="right", padx=(0, 8))
+        holder.update_idletasks()
+        holder.grab_set()                      # clicks and keys anywhere in the app go nowhere
+        bar = ttk.Progressbar(holder, mode="indeterminate", length=110)
+        root.after(400, lambda: holder.winfo_exists() and (bar.pack(), bar.start(12)))
+        result = {}
+
+        def worker():
+            try:
+                result["value"] = work()
+            except Exception as error:  # handed to done()
+                result["error"] = error
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+
+        def check():
+            if thread.is_alive():
+                root.after(50, check)
+                return
+            holder.grab_release()
+            holder.destroy()
+            for w, state in disabled:
+                try:
+                    w.state(["!disabled"]) if state is None else w.configure(state=state)
+                except tk.TclError:
+                    pass
+            for win in windows:
+                win.configure(cursor="")
+                win.protocol("WM_DELETE_WINDOW", win.destroy)
+            if old_grab is not None and old_grab.winfo_exists():
+                old_grab.grab_set()
+            done(result.get("value"), result.get("error"))
+        check()
+
     def do_load():
         path = filedialog.askopenfilename(
             title="Load settings", initialdir=str(OUT_DIR),
             filetypes=[("Updater or settings", "*.exe *.json"), ("All files", "*.*")])
-        if not path:
-            return
-        try:
-            settings = load_settings(path)
-        except Exception as error:
+        if path:
+            run_busy([root], buttons, lambda: load_settings(path), lambda settings, error: loaded(path, settings, error))
+
+    def loaded(path, settings, error):
+        if error is not None:
             say(f"Could not load {Path(path).name}: {error}\n")
             return
         set_values(settings)
@@ -833,12 +896,19 @@ def run_gui():
             if not filename.lower().endswith(".exe"):
                 filename += ".exe"
             out = free_name(Path(out_dir.get()) / filename)
-            try:
-                exe, report = build(src.get(), changed(settings))
-                sha = write_output(out, exe)
-            except Exception as error:  # show every failure
+            source = src.get()
+
+            def work():
+                exe, report = build(source, changed(settings))
+                return write_output(out, exe), report
+
+            run_busy([root, dlg], row, work, lambda value, error: built(out, value, error))
+
+        def built(out, value, error):
+            if error is not None:
                 messagebox.showerror("Not built", str(error), parent=dlg)
                 return
+            sha, report = value
             dlg.destroy()
             say(f"Wrote {out}\nSHA-256 {sha}. All checksums verified.\nChanges: " + ", ".join(report)
                 + f"\nTo go back: {RECOVERY}\n")
