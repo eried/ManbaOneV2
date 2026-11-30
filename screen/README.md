@@ -95,15 +95,27 @@ From BETOP's PC client (v2.6.1, unpacked, never run):
 * BR25 has no PC6/PC7; BR23 has both, so the chip may be a BR23 (AC695x).
 * Never run `write`, `erase` or `burnchipkey` (burns fuses for good).
 
-Ideas, best first:
+Checked and ruled out (2026-12-01):
 
-1. Free checks: the G01 entry (fully off, hold Capture, plug in, look for
-   "Charging"); RX of a 3.3 V USB-serial adapter on TX1/RX1 at 115200 to see
-   `55 AA` / `A5 5A` frames.
-2. Check the Manba main firmware for the KP50's `14 01` / `14 02` screen
-   commands. If present, the screen could be updated over USB like the KP50.
-3. A used KP50A to practise on: likely the same screen board.
-4. Find USBDP/USBDM on the screen board, then jl-uboot-tool (read only).
+* G01 entry (fully off, hold Capture, plug in): normal Xbox 360 controller, no
+  JieLi device.
+* A screen update through the main chip, like the KP50: the main firmware has
+  none. Its only TX to the screen is the 21-byte status frame
+  (`screen_link_tick`), the screen's commands to it are settings only (01-FF),
+  and it holds no update, UFW, LCD or JieLi strings or code.
+* Manba publishes only `ManbaOne_V2.21.exe` (Google Drive folder and support
+  page): no screen firmware, no PC app.
+
+What is left needs the hardware, best first:
+
+1. Listen: RX of a 3.3 V USB-serial adapter on TX1, then RX1, at 115200
+   while the controller boots. Shows the `55 AA` / `A5 5A` frames and maybe a
+   boot log. Read only.
+2. Find USBDP/USBDM of the screen chip (chip markings and board photos), then
+   jl-uboot-tool `read` only. This is the way to a dump, and a dump is the way
+   to new pictures and themes (`tools/screen_images.py` already rebuilds G01
+   images).
+3. A used KP50A to practise on first: likely the same screen board.
 
 Do not use the G01 "LCD Firmware Flashing Tool" on a Manba: it erases the
 whole flash by default and has no backup.
