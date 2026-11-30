@@ -54,7 +54,27 @@ DOWNLOAD_FOLDER = "https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfS
 GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba's page "
           f"{DOWNLOAD_PAGE} or their download folder {DOWNLOAD_FOLDER}")
 START = {"macro_passthrough": True}
-PREVIEW_CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "ManbaModder" / "preview.json"     # the window opens with what is on the controller now
+DATA_DIR = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent / "data"
+# Where each of the 10 LEDs sits on data/manba_photo.jpg (0..1 of width, height): 1-5 down the
+# left grip, 6-10 up the right one. A guess until the Order test is seen on a controller.
+LED_SPOTS = [(0.2255, 0.1857), (0.1899, 0.2564), (0.1543, 0.3271), (0.1186, 0.3979), (0.0830, 0.4686),
+             (0.8968, 0.8029), (0.9013, 0.7607), (0.9059, 0.7186), (0.9104, 0.6764), (0.9149, 0.6343)]
+
+
+def preview_photo():
+    """The dimmed controller photo and one soft glow (RGB mask) per LED."""
+    from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
+    im = Image.open(DATA_DIR / "manba_photo.jpg").convert("RGB")
+    base = ImageEnhance.Brightness(ImageOps.grayscale(im)).enhance(0.45).convert("RGB")
+    w, h = base.size
+    glows = []
+    for nx, ny in LED_SPOTS:
+        core = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(core).ellipse([nx * w - 4, ny * h - 4, nx * w + 4, ny * h + 4], fill=255)
+        center = core.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.85))
+        halo = core.filter(ImageFilter.GaussianBlur(16)).point(lambda v: min(255, int(v * 7)))
+        glows.append(ImageChops.lighter(center, halo).convert("RGB"))
+    return base, glows
 
 
 def build(source_path, settings):
@@ -212,9 +232,8 @@ def run_gui():
     except Exception:
         pass
     root = tk.Tk()
-    icon_dir = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent / "data"
     try:
-        root.iconbitmap(default=str(icon_dir / "manba_modder.ico"))
+        root.iconbitmap(default=str(DATA_DIR / "manba_modder.ico"))
     except Exception:
         pass
     root.title(f"Manba One V2 Tool v{VERSION}" + (f" ({BUILD})" if BUILD else ""))
@@ -516,195 +535,34 @@ def run_gui():
                     ("Stock", lambda m=mod: set_animation([list(f) for f in m.default]))):
                 ttk.Button(anim, text=text, command=command).pack(side="left", padx=(0, 6))
 
-            # preview: plays the frames on a drawing of the controller, or on your own photo
+            # preview: plays the frames on a photo of the controller
             prev = ttk.Frame(item)
             prev.pack(anchor="w", padx=(22, 0), pady=(10, 2))
-            W, H = 440, 330
-            pv = tk.Canvas(prev, width=W, height=H, bg="#16181d", highlightthickness=0)
+            base, glows = preview_photo()
+            pv = tk.Label(prev, bg="#16181d", bd=0)
             pv.pack(side="left", anchor="n")
-            cfg_path = PREVIEW_CONFIG
-            dots = [[] for _ in range(10)]      # drawing mode: canvas items per LED
-            photo = {}                          # photo mode: base image, glow masks, canvas image
-            placing = {"on": False, "points": None, "i": 0, "strip": 1}
 
-            def load_cfg():
-                try:
-                    return json.loads(cfg_path.read_text(encoding="utf-8"))
-                except Exception:
-                    return {}
-
-            def save_cfg(cfg):
-                cfg_path.parent.mkdir(parents=True, exist_ok=True)
-                cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-
-            def dot(x, y, r=8):
-                return pv.create_oval(x - r, y - r, x + r, y + r, outline="", fill="#000000")
-
-            def draw_drawing():
-                pv.configure(width=W, height=H)
-                oy = 50
-                half = [(220, 42), (110, 42), (62, 52), (36, 80), (22, 130), (18, 180), (34, 212),
-                        (70, 218), (100, 196), (130, 166), (170, 156), (220, 156)]
-                outline = [(x, y + oy) for x, y in half + [(W - x, y) for x, y in reversed(half)]]
-                pv.create_polygon([c for pt in outline for c in pt], smooth=True, fill="#3a3d45", outline="")
-                pv.create_rectangle(W / 2 - 44, 58 + oy, W / 2 + 44, 112 + oy, fill="#0d0e11", outline="")
-                pv.create_text(W / 2, 85 + oy, text="MANBA", fill="#555", font=("Segoe UI", 8, "bold"))
-                for cx in (110, W - 110):
-                    pv.create_oval(cx - 16, 92 + oy, cx + 16, 124 + oy, fill="#555a64", outline="")
-                edge = [(40, 102), (34, 126), (32, 150), (35, 174), (44, 196)]
-                for k, (x, y) in enumerate(edge):   # 5 per grip, top to bottom: 1-5 and 10-6
-                    dots[k].append(dot(x, y + oy))
-                    dots[9 - k].append(dot(W - x, y + oy))
-
-            def open_photo(path):
-                from PIL import Image, ImageEnhance, ImageOps
-                im = Image.open(path).convert("RGB")
-                im.thumbnail((520, 400))
-                base = ImageEnhance.Brightness(ImageOps.grayscale(im)).enhance(0.45).convert("RGB")
-                photo.clear()
-                photo.update(base=base, size=base.size, masks=None)
-                pv.configure(width=base.size[0], height=base.size[1])
-
-            def make_masks(points):
-                # one soft glow per LED: a bright core plus a wide blur, like a diffused light bar
-                from PIL import Image, ImageChops, ImageDraw, ImageFilter
-                w_, h_ = photo["size"]
-                masks = []
-                for pts in points:
-                    core = Image.new("L", (w_, h_), 0)
-                    d = ImageDraw.Draw(core)
-                    for nx, ny in pts:
-                        x, y = nx * w_, ny * h_
-                        d.ellipse([x - 4, y - 4, x + 4, y + 4], fill=255)
-                    # soft center, wide halo
-                    center = core.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.85))
-                    halo = core.filter(ImageFilter.GaussianBlur(16)).point(lambda v: min(255, int(v * 7)))
-                    masks.append(ImageChops.lighter(center, halo) if pts else None)
-                photo["masks"] = masks
-
-            def render_photo(colors):
+            def render(colors):
                 from PIL import Image, ImageChops, ImageTk
-                out = photo["base"]
-                for mask, c in zip(photo["masks"] or [], colors):
-                    if mask is None:
-                        continue
-                    layer = Image.new("RGB", photo["size"], c)
-                    out = ImageChops.add(out, ImageChops.multiply(layer, mask.convert("RGB")))
-                photo["tk"] = ImageTk.PhotoImage(out)
-                if "item" in photo:
-                    pv.itemconfigure(photo["item"], image=photo["tk"])
-                else:
-                    photo["item"] = pv.create_image(0, 0, image=photo["tk"], anchor="nw")
-
-            def show_markers(points):
-                pv.delete("marker")
-                w_, h_ = photo["size"]
-                for i, pts in enumerate(points):
-                    for nx, ny in pts:
-                        x, y = nx * w_, ny * h_
-                        pv.create_oval(x - 6, y - 6, x + 6, y + 6, outline="white", width=2, tags="marker")
-                        pv.create_text(x + 12, y, text=str(i + 1), fill="white", anchor="w",
-                                       font=("Segoe UI", 8, "bold"), tags="marker")
-
-            def redraw():
-                pv.delete("all")
-                for items in dots:
-                    items.clear()
-                photo.clear()
-                cfg = load_cfg()
-                if cfg.get("image"):
-                    try:
-                        open_photo(cfg["image"])
-                        points = cfg.get("points") or [[] for _ in range(10)]
-                        if any(points):
-                            make_masks(points)
-                        else:
-                            hint.configure(text="Click Mark the lights, then click each light on the photo.")
-                        render_photo(frames[cur[0]])
-                        return
-                    except Exception as error:
-                        photo.clear()
-                        hint.configure(text=f"Photo not shown: {error}")
-                draw_drawing()
-
-            def choose_photo():
-                path = filedialog.askopenfilename(
-                    title="Controller photo", filetypes=[("Pictures", "*.png *.jpg *.jpeg *.webp *.bmp")])
-                if path:
-                    save_cfg({"image": path, "points": [[] for _ in range(10)]})
-                    redraw()
-                    start_placing()
-
-            def start_placing():
-                if "base" not in photo:
-                    hint.configure(text="Pick a photo first.")
-                    return
-                photo["masks"] = None
-                render_photo(frames[cur[0]])
-                placing.update(on=True, points=[[] for _ in range(10)], i=0, strip=1)
-                hint.configure(text="Click where LED 1 is.")
-
-            def on_click(e):
-                if not placing["on"] or "base" not in photo:
-                    return
-                w_, h_ = photo["size"]
-                nx, ny = e.x / w_, e.y / h_
-                if not (0 <= nx <= 1 and 0 <= ny <= 1):
-                    return
-                placing["points"][placing["i"]].append([round(nx, 4), round(ny, 4)])
-                show_markers(placing["points"])
-                placing["i"] += 1
-                if placing["i"] < 10:
-                    hint.configure(text=f"Click where LED {placing['i'] + 1} is"
-                                        + (" on the other grip." if placing["strip"] == 2 else "."))
-                    return
-                if placing["strip"] == 1 and messagebox.askyesno(
-                        "Other grip", "Does the other grip show the same 10 colors on its own lights?\n\n"
-                        "Yes: click them too, LED 1 first.", parent=root):
-                    placing.update(i=0, strip=2)
-                    hint.configure(text="Click where LED 1 is on the other grip.")
-                    return
-                cfg = load_cfg()
-                cfg["points"] = placing["points"]
-                save_cfg(cfg)
-                placing["on"] = False
-                pv.delete("marker")
-                make_masks(placing["points"])
-                hint.configure(text="")
-            pv.bind("<Button-1>", on_click)
-
-            def use_drawing():
-                placing["on"] = False
-                save_cfg({})
-                hint.configure(text="")
-                redraw()
+                out = base
+                for glow, c in zip(glows, colors):
+                    out = ImageChops.add(out, ImageChops.multiply(Image.new("RGB", base.size, c), glow))
+                pv.image = ImageTk.PhotoImage(out)
+                pv.configure(image=pv.image)
 
             side = ttk.Frame(prev)
             side.pack(side="left", padx=12, anchor="n")
             playing = tk.BooleanVar(value=True)
             ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w")
             pv_label = ttk.Label(side, foreground="#888", width=12)
-            pv_label.pack(anchor="w", pady=(2, 12))
-            for text, command in (("Use my photo...", choose_photo), ("Mark the lights", start_placing),
-                                  ("Use the sketch", use_drawing)):
-                ttk.Button(side, text=text, command=command, width=16).pack(anchor="w", pady=2)
-            hint = ttk.Label(side, foreground="#666", wraplength=160, justify="left")
-            hint.pack(anchor="w", pady=(10, 0))
-            redraw()
+            pv_label.pack(anchor="w", pady=(2, 0))
             step = [0]
 
             def tick():
                 n = len(frames)
-                if playing.get():
-                    step[0] = (step[0] + 1) % n
-                else:
-                    step[0] = cur[0]
+                step[0] = (step[0] + 1) % n if playing.get() else cur[0]
                 f = frames[step[0] % n]
-                if photo.get("masks") and not placing["on"]:
-                    render_photo(f)
-                for items, c in zip(dots, f):
-                    for d in items:
-                        pv.itemconfigure(d, fill=c)
+                render(f)
                 pv_label.configure(text=f"frame {step[0] % n + 1}/{n}")
                 ms = widgets["led_frame_ms"]["get"]() if "led_frame_ms" in widgets else 200
                 root.after(max(20, int(ms)) if n > 1 and playing.get() else 150, tick)
