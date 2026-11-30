@@ -1,14 +1,12 @@
-# Manba One V2 Modder Tool
+# Manba One V2 Mod
 
-<img src="docs/manba_one_v2.webp" alt="Manba One V2 controller" width="360" align="right" />
+<img src="docs/manba_one_v2.webp" alt="Manba One V2 controller with its screen showing Reconnecting" width="360" />
 
 Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oEKvolv) game controller.
 
 > [!WARNING]
-> **EXPERIMENTAL.** Flashing can leave the controller unusable. Use at your
-> own risk. Only the macro pass-through has been flashed so far (one
-> controller). Please report your results, good or bad, in
-> [Issues](https://github.com/eried/ManbaOneV2/issues).
+> **EXPERIMENTAL.** Flashing firmware can leave a controller unusable. Use
+> everything here at your own risk
 
 ## Download
 
