@@ -484,7 +484,7 @@ def run_gui():
             prev.pack(anchor="w", padx=(22, 0), pady=(10, 2))
             W, H = 440, 330
             pv = tk.Canvas(prev, width=W, height=H, bg="#16181d", highlightthickness=0)
-            pv.pack(side="left")
+            pv.pack(side="left", anchor="n")
             cfg_path = PREVIEW_CONFIG
             dots = [[] for _ in range(10)]      # drawing mode: canvas items per LED
             photo = {}                          # photo mode: base image, glow masks, canvas image
@@ -643,10 +643,10 @@ def run_gui():
 
             side = ttk.Frame(prev)
             side.pack(side="left", padx=12, anchor="n")
-            pv_label = ttk.Label(side, foreground="#888", width=12)
-            pv_label.pack(anchor="w")
             playing = tk.BooleanVar(value=True)
-            ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w", pady=(6, 12))
+            ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w")
+            pv_label = ttk.Label(side, foreground="#888", width=12)
+            pv_label.pack(anchor="w", pady=(2, 12))
             for text, command in (("Photo...", choose_photo), ("Place LEDs", start_placing),
                                   ("Drawing", use_drawing)):
                 ttk.Button(side, text=text, command=command, width=12).pack(anchor="w", pady=2)
