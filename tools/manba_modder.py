@@ -486,8 +486,8 @@ def run_gui():
             pv = tk.Canvas(prev, width=W, height=H, bg="#16181d", highlightthickness=0)
             pv.pack(side="left")
             cfg_path = PREVIEW_CONFIG
-            dots = [[] for _ in range(10)]      # canvas items per LED (a LED can show in two places)
-            photo_ref, geo = [], []
+            dots = [[] for _ in range(10)]      # drawing mode: canvas items per LED
+            photo = {}                          # photo mode: base image, glow masks, canvas image
             placing = {"on": False, "points": None, "i": 0, "strip": 1}
 
             def load_cfg():
@@ -504,6 +504,7 @@ def run_gui():
                 return pv.create_oval(x - r, y - r, x + r, y + r, outline="", fill="#000000")
 
             def draw_drawing():
+                pv.configure(width=W, height=H)
                 oy = 50
                 half = [(220, 42), (110, 42), (62, 52), (36, 80), (22, 130), (18, 180), (34, 212),
                         (70, 218), (100, 196), (130, 166), (170, 156), (220, 156)]
@@ -518,33 +519,73 @@ def run_gui():
                     dots[k].append(dot(x, y + oy))
                     dots[9 - k].append(dot(W - x, y + oy))
 
-            def draw_photo(path):
-                from PIL import Image, ImageEnhance, ImageOps, ImageTk
+            def open_photo(path):
+                from PIL import Image, ImageEnhance, ImageOps
                 im = Image.open(path).convert("RGB")
-                im.thumbnail((W, H))
-                gray = ImageEnhance.Brightness(ImageOps.grayscale(im)).enhance(0.6).convert("RGB")
-                photo_ref[:] = [ImageTk.PhotoImage(gray)]
-                pv.create_image(W / 2, H / 2, image=photo_ref[0])
-                w_, h_ = im.size
-                geo[:] = [(W - w_) / 2, (H - h_) / 2, w_, h_]
+                im.thumbnail((520, 400))
+                base = ImageEnhance.Brightness(ImageOps.grayscale(im)).enhance(0.45).convert("RGB")
+                photo.clear()
+                photo.update(base=base, size=base.size, masks=None)
+                pv.configure(width=base.size[0], height=base.size[1])
+
+            def make_masks(points):
+                # one soft glow per LED: a bright core plus a wide blur, like a diffused light bar
+                from PIL import Image, ImageChops, ImageDraw, ImageFilter
+                w_, h_ = photo["size"]
+                masks = []
+                for pts in points:
+                    core = Image.new("L", (w_, h_), 0)
+                    d = ImageDraw.Draw(core)
+                    for nx, ny in pts:
+                        x, y = nx * w_, ny * h_
+                        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=255)
+                    glow = core.filter(ImageFilter.GaussianBlur(9)).point(lambda v: min(255, v * 3))
+                    masks.append(ImageChops.lighter(core.filter(ImageFilter.GaussianBlur(2)), glow)
+                                 if pts else None)
+                photo["masks"] = masks
+
+            def render_photo(colors):
+                from PIL import Image, ImageChops, ImageTk
+                out = photo["base"]
+                for mask, c in zip(photo["masks"] or [], colors):
+                    if mask is None:
+                        continue
+                    layer = Image.new("RGB", photo["size"], c)
+                    out = ImageChops.add(out, ImageChops.multiply(layer, mask.convert("RGB")))
+                photo["tk"] = ImageTk.PhotoImage(out)
+                if "item" in photo:
+                    pv.itemconfigure(photo["item"], image=photo["tk"])
+                else:
+                    photo["item"] = pv.create_image(0, 0, image=photo["tk"], anchor="nw")
+
+            def show_markers(points):
+                pv.delete("marker")
+                w_, h_ = photo["size"]
+                for i, pts in enumerate(points):
+                    for nx, ny in pts:
+                        x, y = nx * w_, ny * h_
+                        pv.create_oval(x - 6, y - 6, x + 6, y + 6, outline="white", width=2, tags="marker")
+                        pv.create_text(x + 12, y, text=str(i + 1), fill="white", anchor="w",
+                                       font=("Segoe UI", 8, "bold"), tags="marker")
 
             def redraw():
                 pv.delete("all")
                 for items in dots:
                     items.clear()
-                geo.clear()
+                photo.clear()
                 cfg = load_cfg()
                 if cfg.get("image"):
                     try:
-                        draw_photo(cfg["image"])
-                        ox, oy, w_, h_ = geo
-                        for i, pts in enumerate(cfg.get("points") or []):
-                            for nx, ny in pts:
-                                dots[i].append(dot(ox + nx * w_, oy + ny * h_))
-                        if not any(cfg.get("points") or []):
+                        open_photo(cfg["image"])
+                        points = cfg.get("points") or [[] for _ in range(10)]
+                        if any(points):
+                            make_masks(points)
+                        else:
                             hint.configure(text="Click Place LEDs to mark where the lights are.")
+                        render_photo(frames[cur[0]])
                         return
                     except Exception as error:
+                        photo.clear()
                         hint.configure(text=f"Photo not shown: {error}")
                 draw_drawing()
 
@@ -557,43 +598,41 @@ def run_gui():
                     start_placing()
 
             def start_placing():
-                if not geo:
+                if "base" not in photo:
                     hint.configure(text="Load a photo first.")
                     return
-                cfg = load_cfg()
-                cfg["points"] = [[] for _ in range(10)]
-                save_cfg(cfg)
-                redraw()
+                photo["masks"] = None
+                render_photo(frames[cur[0]])
                 placing.update(on=True, points=[[] for _ in range(10)], i=0, strip=1)
                 hint.configure(text="Click where LED 1 is.")
 
             def on_click(e):
-                if not placing["on"] or not geo:
+                if not placing["on"] or "base" not in photo:
                     return
-                ox, oy, w_, h_ = geo
-                nx, ny = (e.x - ox) / w_, (e.y - oy) / h_
+                w_, h_ = photo["size"]
+                nx, ny = e.x / w_, e.y / h_
                 if not (0 <= nx <= 1 and 0 <= ny <= 1):
                     return
-                i = placing["i"]
-                placing["points"][i].append([round(nx, 4), round(ny, 4)])
-                dots[i].append(dot(e.x, e.y))
-                pv.itemconfigure(dots[i][-1], fill=frames[cur[0]][i])
+                placing["points"][placing["i"]].append([round(nx, 4), round(ny, 4)])
+                show_markers(placing["points"])
                 placing["i"] += 1
                 if placing["i"] < 10:
                     hint.configure(text=f"Click where LED {placing['i'] + 1} is"
-                                        + (" on the second grip." if placing["strip"] == 2 else "."))
+                                        + (" on the other grip." if placing["strip"] == 2 else "."))
                     return
                 if placing["strip"] == 1 and messagebox.askyesno(
-                        "Second grip", "Does the other grip show the same 10 colors on its own lights?\n\n"
+                        "Other grip", "Does the other grip show the same 10 colors on its own lights?\n\n"
                         "Yes: click them too, LED 1 first.", parent=root):
                     placing.update(i=0, strip=2)
-                    hint.configure(text="Click where LED 1 is on the second grip.")
+                    hint.configure(text="Click where LED 1 is on the other grip.")
                     return
                 cfg = load_cfg()
                 cfg["points"] = placing["points"]
                 save_cfg(cfg)
                 placing["on"] = False
-                hint.configure(text="Saved. Place LEDs again to change it.")
+                pv.delete("marker")
+                make_masks(placing["points"])
+                hint.configure(text="")
             pv.bind("<Button-1>", on_click)
 
             def use_drawing():
@@ -610,11 +649,9 @@ def run_gui():
             ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w", pady=(6, 12))
             for text, command in (("Photo...", choose_photo), ("Place LEDs", start_placing),
                                   ("Drawing", use_drawing)):
-                ttk.Button(side, text=text, command=command, width=14).pack(anchor="w", pady=2)
-            hint = ttk.Label(side, foreground="#666", wraplength=200, justify="left")
+                ttk.Button(side, text=text, command=command, width=12).pack(anchor="w", pady=2)
+            hint = ttk.Label(side, foreground="#666", wraplength=160, justify="left")
             hint.pack(anchor="w", pady=(10, 0))
-            ttk.Label(side, text="Your photo stays on this PC.", foreground="#999").pack(
-                anchor="w", pady=(10, 0))
             redraw()
             step = [0]
 
@@ -625,6 +662,8 @@ def run_gui():
                 else:
                     step[0] = cur[0]
                 f = frames[step[0] % n]
+                if photo.get("masks") and not placing["on"]:
+                    render_photo(f)
                 for items, c in zip(dots, f):
                     for d in items:
                         pv.itemconfigure(d, fill=c)
