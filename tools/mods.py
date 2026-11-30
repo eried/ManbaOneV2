@@ -121,6 +121,11 @@ def srai(rd, rs1, shamt):
     return _i(0x13, 5, rd, rs1, 0x400 | shamt)
 
 
+def srli(rd, rs1, shamt):
+    assert 0 <= shamt < 32
+    return _i(0x13, 5, rd, rs1, shamt)
+
+
 def lhu(rd, imm, rs1):
     return _i(0x03, 5, rd, rs1, imm)
 
@@ -382,28 +387,28 @@ MODS = [
     Mod("name_bt_android", "Names", "Bluetooth name (Android mode)",
         "Shows after a factory reset. The Switch and iOS names are fixed: consoles check them.",
         "text", "Manba One BFM", hi=13),
-    Mod("led_on_multi", "LEDs", "Always on + Multicolor",
+    Mod("led_on_multi", "Light Show", "Always on + Multicolor",
         "Stock: a still rainbow.", "bool", False, advanced=True),
-    Mod("led_on_color", "LEDs", "Always on + any other color",
+    Mod("led_on_color", "Light Show", "Always on + any other color",
         "Stock: that color.", "bool", False, advanced=True),
-    Mod("led_breathe_multi", "LEDs", "Breathing + Multicolor",
+    Mod("led_breathe_multi", "Light Show", "Breathing + Multicolor",
         "Stock: a flowing rainbow.", "bool", False, advanced=True),
-    Mod("led_breathe_color", "LEDs", "Breathing + any other color",
+    Mod("led_breathe_color", "Light Show", "Breathing + any other color",
         "Stock: that color fading in and out.", "bool", False, advanced=True),
-    Mod("rainbow_speed", "LEDs", "Flowing rainbow speed",
+    Mod("rainbow_speed", "Light Show", "Flowing rainbow speed",
         "Breathing + Multicolor, when it is not replaced above.", "choice", 1.0,
         choices=RAINBOW_SPEEDS, labels=[_speed_label(v) for v in RAINBOW_SPEEDS], advanced=True),
-    Mod("anim_on_multi", "LEDs", "Custom animation: Always on + Multicolor", "", "anim", None),
-    Mod("anim_on_color", "LEDs", "Custom animation: Always on + any other color", "", "anim", None),
-    Mod("anim_breathe_multi", "LEDs", "Custom animation: Breathing + Multicolor", "", "anim", None),
-    Mod("anim_breathe_color", "LEDs", "Custom animation: Breathing + any other color", "", "anim", None),
+    Mod("anim_on_multi", "Light Show", "Custom animation: Always on + Multicolor", "", "anim", None),
+    Mod("anim_on_color", "Light Show", "Custom animation: Always on + any other color", "", "anim", None),
+    Mod("anim_breathe_multi", "Light Show", "Custom animation: Breathing + Multicolor", "", "anim", None),
+    Mod("anim_breathe_color", "Light Show", "Custom animation: Breathing + any other color", "", "anim", None),
 ]
 for _m in MODS:
     if _m.kind == "anim":
         _m.default = {"frames": [list(STOCK_PATTERN)], "ms": 200, "fade": False, "menu_color": False,
                       "react": "none"}
 BY_KEY = {m.key: m for m in MODS}
-GROUPS = ["Buttons", "Rumble", "Power", "Connection", "Names", "Advanced", "LEDs"]
+GROUPS = ["Buttons", "Light Show", "Rumble", "Power", "Connection", "Names", "Advanced"]
 
 LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
 LED_BLOCK_LEN = 134
@@ -423,14 +428,18 @@ ANIM_OF = {"led_on_multi": "anim_on_multi", "led_on_color": "anim_on_color",
            "led_breathe_multi": "anim_breathe_multi", "led_breathe_color": "anim_breathe_color"}
 SLOT_OF = {v: k for k, v in ANIM_OF.items()}
 MENU_COLOR_OK = ("anim_on_color", "anim_breathe_color")   # Multicolor modes have no menu color
-REACT = ["none", "triggers", "buttons"]
+# what an animation reacts to; the number is what the engine sees (header flags >> 4)
+REACT_ID = {"none": 0, "triggers": 1, "buttons": 2, "triggers_glow": 3, "sticks": 4, "battery": 5}
+REACT = list(REACT_ID)
+BATTERY = 0x17E56            # battery percent from the screen chip (cmd 0C)
 REPORT = 0x112C4             # internal input report: [0] [1] buttons, [2] d-pad + Home, [8] LT, [9] RT
 LED_COLOR = 0x1136D          # menu color R, G, B (cmd 01)
 LED_BRIGHTNESS = 0x11372     # menu brightness
-ENGINE_AT = GAPS[0][0]       # the LED engine
+ENGINE_AT = GAPS[0][0]       # the LED engine (v2: its per-LED loop)
+FIRST_GAP = 4                # v2: the engine's first part sits in this gap
 STUBS_AT = GAPS[2][0]        # 4 entry stubs, 6 bytes each: a2 = light mode, jump to the engine
 HEADERS_AT = GAPS[1][0]      # 4 x 8 bytes: frame table, ms (u16), frames, flags
-F_FADE, F_MENU, F_TRIGGERS, F_BUTTONS = 1, 2, 4, 8
+F_FADE, F_MENU, F_TRIGGERS, F_BUTTONS = 1, 2, 4, 8   # v1 (v0.4.0) used bits 2 and 3 for reactions
 
 
 def _led_code(colors):
@@ -597,8 +606,8 @@ def _hi_lo(addr):
     return hi & 0xFFFFF, addr - (hi << 12)
 
 
-def _engine():
-    """The LED engine at ENGINE_AT; a2 = light mode 0..3 (see _stubs).
+def _engine_v1():
+    """The v0.4.0 LED engine at ENGINE_AT, kept to read its builds; a2 = light mode 0..3.
 
     For each of the 30 LED bytes: the current frame, blended into the next one when fading
     (frac = time into the frame / frame time), times the menu color when the frames are brightness
@@ -684,8 +693,134 @@ def _engine():
     return code
 
 
-def _stubs():
-    return b"".join(c_li("a2", i) + jal("zero", ENGINE_AT - (STUBS_AT + 6 * i + 2)) for i in range(4))
+def _engine():
+    """The LED engine: part one in gap FIRST_GAP, the per-LED loop at ENGINE_AT; a2 = light mode 0..3.
+
+    Before the loop: this frame and the next (blend 0..255 when fading), then the reaction as a
+    level per grip and fill or glow, packed with the menu brightness into a7:
+    brightness | left << 8 | right << 16 | fill << 24. LEDs 1-5 are the right grip (bottom to
+    top), 6-10 the left grip (top to bottom), seen as the player holds it.
+    For each of the 30 LED bytes: blend, times the menu color when the frames are brightness only,
+    times the grip level (or, for fill, how far that height is under the level), times the menu
+    brightness; then the stock per-LED scaling and send at LED_RETURN.
+    """
+    hdr_hi, hdr_lo = _hi_lo(HEADERS_AT)
+    tick_hi, tick_lo = _hi_lo(TICK_MS_ADDR)
+    r_hi, _ = _hi_lo(REPORT)
+    r0 = REPORT - (r_hi << 12)
+    c_hi, c_lo = _hi_lo(LED_COLOR)
+    br_lo = LED_BRIGHTNESS - (c_hi << 12)
+    b_hi, b_lo = _hi_lo(BATTERY)
+    first_at, loop_at = GAPS[FIRST_GAP][0], ENGINE_AT
+
+    def stick(x, y, rd):
+        """rd = max(|x - 128|, |y - 128|) x 2, at most 255 (uses a0)."""
+        return [lbu(rd, r0 + x, "a4"), addi(rd, rd, -128), ("b", "bge", rd, "zero", f"ax{x}"),
+                sub(rd, "zero", rd), f"ax{x}:",
+                lbu("a0", r0 + y, "a4"), addi("a0", "a0", -128), ("b", "bge", "a0", "zero", f"ay{y}"),
+                sub("a0", "zero", "a0"), f"ay{y}:",
+                ("b", "bge", rd, "a0", f"mx{x}"), addi(rd, "a0", 0), f"mx{x}:",
+                slli(rd, rd, 1), addi("a0", "zero", 255), ("b", "bge", "a0", rd, f"cl{x}"),
+                addi(rd, "a0", 0), f"cl{x}:"]
+
+    first = _asm([
+        slli("a2", "a2", 3),
+        lui("a5", hdr_hi), addi("a5", "a5", hdr_lo), add("a2", "a2", "a5"),     # a2 = header
+        lui("a5", tick_hi), lw("a0", tick_lo, "a5"),                             # a0 = ms since boot
+        lhu("a5", 4, "a2"),
+        divu("a4", "a0", "a5"),
+        remu("a6", "a0", "a5"), slli("a6", "a6", 8), divu("a6", "a6", "a5"),    # a6 = blend 0..255
+        lbu("t1", 7, "a2"),                                                      # t1 = flags
+        andi("a5", "t1", F_FADE), ("b", "bne", "a5", "zero", "fade"),
+        addi("a6", "zero", 0),
+        "fade:",
+        lbu("a5", 6, "a2"),
+        remu("a4", "a4", "a5"),
+        addi("a1", "a4", 1), ("b", "bltu", "a1", "a5", "next"),
+        addi("a1", "zero", 0),
+        "next:",
+        lw("a5", 0, "a2"),
+        slli("a4", "a4", 2), add("a4", "a4", "a5"), lw("a3", 0, "a4"),           # a3 = this frame
+        slli("a1", "a1", 2), add("a1", "a1", "a5"), lw("a2", 0, "a1"),           # a2 = next frame
+        # reaction: a1 = left grip level, a5 = right grip level, t0 = fill
+        lui("a4", r_hi),
+        addi("a1", "zero", 255), addi("a5", "zero", 255), addi("t0", "zero", 0),
+        srli("a0", "t1", 4),
+        addi("a7", "zero", REACT_ID["triggers"]), ("b", "bne", "a0", "a7", "not_fill"),
+        addi("t0", "zero", 1), ("j", "triggers"),
+        "not_fill:",
+        addi("a7", "zero", REACT_ID["triggers_glow"]), ("b", "bne", "a0", "a7", "not_glow"),
+        "triggers:",
+        lbu("a1", r0 + 8, "a4"), lbu("a5", r0 + 9, "a4"), ("j", "levels"),       # LT left, RT right
+        "not_glow:",
+        addi("a7", "zero", REACT_ID["buttons"]), ("b", "bne", "a0", "a7", "not_buttons"),
+        lbu("a1", r0, "a4"), lbu("a5", r0 + 1, "a4"), or_("a1", "a1", "a5"),
+        lbu("a5", r0 + 2, "a4"), andi("a5", "a5", 0x1F), or_("a1", "a1", "a5"),  # any button held
+        addi("a5", "zero", 255), ("b", "bne", "a1", "zero", "held"),
+        addi("a5", "zero", 48),
+        "held:",
+        addi("a1", "a5", 0), ("j", "levels"),
+        "not_buttons:",
+        addi("a7", "zero", REACT_ID["sticks"]), ("b", "bne", "a0", "a7", "not_sticks"),
+        *stick(4, 5, "a1"), *stick(6, 7, "a5"), ("j", "levels"),
+        "not_sticks:",
+        addi("a7", "zero", REACT_ID["battery"]), ("b", "bne", "a0", "a7", "levels"),
+        lui("a0", b_hi), lbu("a1", b_lo, "a0"),
+        addi("a0", "zero", 100), ("b", "bgeu", "a0", "a1", "pct"), addi("a1", "a0", 0),
+        "pct:",
+        addi("a0", "zero", 255), mul("a1", "a1", "a0"), addi("a0", "zero", 100), divu("a1", "a1", "a0"),
+        addi("a5", "a1", 0), addi("t0", "zero", 1),
+        "levels:",
+        slli("a1", "a1", 8), slli("a5", "a5", 16), or_("a1", "a1", "a5"),
+        slli("t0", "t0", 24), or_("a1", "a1", "t0"),
+        lui("a5", c_hi), lbu("a7", br_lo, "a5"), or_("a7", "a7", "a1"),         # a7 = packed levels
+        addi("a4", "zero", 0),                                                   # a4 = byte 0..29
+    ], first_at)
+    first += jal("zero", loop_at - (first_at + len(first)))
+    loop = _asm([
+        "loop:",
+        addi("a1", "a4", 0),
+        andi("a5", "t1", F_MENU), ("b", "beq", "a5", "zero", "own"),
+        addi("a5", "zero", 3), divu("a1", "a4", "a5"),                           # brightness frames: LED
+        "own:",
+        add("a5", "a3", "a1"), lbu("a0", 0, "a5"),
+        add("a5", "a2", "a1"), lbu("a5", 0, "a5"),
+        sub("a5", "a5", "a0"), mul("a5", "a5", "a6"), srai("a5", "a5", 8),
+        add("a0", "a0", "a5"),                                                   # a0 = value 0..255
+        andi("a5", "t1", F_MENU), ("b", "beq", "a5", "zero", "colored"),
+        addi("a5", "zero", 3), remu("t0", "a4", "a5"),                           # 0 G, 1 R, 2 B
+        sltiu("a5", "t0", 2), xor("t0", "t0", "a5"),                             # -> R G B offset 1 0 2
+        lui("a5", c_hi), add("a5", "a5", "t0"), lbu("a5", c_lo, "a5"),
+        mul("a0", "a0", "a5"), addi("a5", "zero", 255), divu("a0", "a0", "a5"),
+        "colored:",
+        addi("a5", "zero", 3), divu("a1", "a4", "a5"),                           # a1 = LED 0..9
+        addi("a5", "zero", 5), ("b", "bltu", "a1", "a5", "right"),
+        addi("a1", "a1", -9), sub("a1", "zero", "a1"),                           # left grip: height 9 - i
+        srli("t0", "a7", 8), ("j", "grip"),
+        "right:",
+        srli("t0", "a7", 16),                                                    # right grip: height i
+        "grip:",
+        andi("t0", "t0", 255),
+        srli("a5", "a7", 24), ("b", "beq", "a5", "zero", "scale"),
+        addi("a5", "zero", 5), mul("t0", "t0", "a5"), addi("a5", "zero", 255), mul("a1", "a1", "a5"),
+        sub("t0", "t0", "a1"),                                                   # level x 5 - height x 255
+        ("b", "bge", "t0", "zero", "not_neg"), addi("t0", "zero", 0),
+        "not_neg:",
+        ("b", "bge", "a5", "t0", "scale"), addi("t0", "a5", 0),
+        "scale:",
+        mul("a0", "a0", "t0"), addi("a5", "zero", 255), divu("a0", "a0", "a5"),
+        andi("a5", "a7", 255), mul("a0", "a0", "a5"), addi("a5", "zero", 255), divu("a0", "a0", "a5"),
+        add("a5", "s0", "a4"), sb("a0", 0, "a5"),
+        addi("a4", "a4", 1), addi("a5", "zero", 30), ("b", "bne", "a4", "a5", "loop"),
+    ], loop_at)
+    loop += jal("zero", LED_RETURN - (loop_at + len(loop)))
+    assert len(first) <= GAPS[FIRST_GAP][1] and len(loop) <= GAPS[0][1], (len(first), len(loop))
+    return first, loop
+
+
+def _stubs(version=2):
+    to = ENGINE_AT if version == 1 else GAPS[FIRST_GAP][0]
+    return b"".join(c_li("a2", i) + jal("zero", to - (STUBS_AT + 6 * i + 2)) for i in range(4))
 
 
 def _frame_bytes(frame, menu_color):
@@ -694,9 +829,13 @@ def _frame_bytes(frame, menu_color):
     return _grb(frame)
 
 
-def led_space():
+def _data_gaps(version):
+    return [g for n, g in enumerate(GAPS) if n and not (version == 2 and n == FIRST_GAP)]
+
+
+def led_space(version=2):
     """Bytes available for animations (frames, frame tables)."""
-    return sum(size for _, size, _, _ in GAPS[1:]) - 32 - 24
+    return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
 
 def led_used(s):
@@ -714,12 +853,19 @@ def led_used(s):
     return used
 
 
-def _led_layout(s):
-    """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock."""
+def _led_layout(s, version=2):
+    """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
+
+    ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3).
+    """
     if not any(s[k] for k in LED_SLOTS):
         return {}
-    out = {ENGINE_AT: _engine(), STUBS_AT: _stubs()}
-    free = [[a, a + size] for a, size, _, _ in GAPS[1:]]
+    if version == 1:
+        out = {ENGINE_AT: _engine_v1(), STUBS_AT: _stubs(1)}
+    else:
+        first, loop = _engine()
+        out = {GAPS[FIRST_GAP][0]: first, ENGINE_AT: loop, STUBS_AT: _stubs()}
+    free = [[a, a + size] for a, size, _, _ in _data_gaps(version)]
     free[0][0] += 32
     free[1][0] += 24
 
@@ -730,7 +876,7 @@ def _led_layout(s):
                 f[0] = at + size
                 return at
         raise ModError(f"the LED animations need {led_used(s)} bytes, the firmware has room for "
-                       f"{led_space()}; use fewer frames")
+                       f"{led_space(version)}; use fewer frames")
     headers = bytearray(32)
     placed = {}
     for i, slot in enumerate(LED_SLOTS):
@@ -746,9 +892,11 @@ def _led_layout(s):
                 out[placed[fb]] = fb
             pointers += placed[fb].to_bytes(4, "little")
         out[table] = pointers
-        flags = ((F_FADE if a["fade"] else 0) | (F_MENU if a["menu_color"] else 0)
-                 | (F_TRIGGERS if a["react"] == "triggers" else 0)
-                 | (F_BUTTONS if a["react"] == "buttons" else 0))
+        flags = (F_FADE if a["fade"] else 0) | (F_MENU if a["menu_color"] else 0)
+        if version == 1:
+            flags |= {"none": 0, "triggers": F_TRIGGERS, "buttons": F_BUTTONS}[a["react"]]
+        else:
+            flags |= REACT_ID[a["react"]] << 4
         headers[8 * i:8 * i + 8] = (table.to_bytes(4, "little") + a["ms"].to_bytes(2, "little")
                                     + bytes((len(frames), flags)))
     out[HEADERS_AT] = bytes(headers)
@@ -1002,6 +1150,8 @@ def _read_leds(r, s):
             raise ModError("this updater has changes not made by this tool")
         return
     if any(task[LED_SLOTS[slot]:][:4] == _stub_jump(i, slot) for i, slot in enumerate(LED_SLOTS)):
+        v1 = _engine_v1()
+        version = 1 if r["gap0"][:len(v1)] == v1 else 2
         try:
             for i, slot in enumerate(LED_SLOTS):
                 if task[LED_SLOTS[slot]:][:4] != _stub_jump(i, slot):
@@ -1017,13 +1167,16 @@ def _read_leds(r, s):
                         frames.append([f"#{v:02x}{v:02x}{v:02x}" for v in _gap_at(r, at, 10)])
                     else:
                         frames.append(_rgb_list(_gap_at(r, at, 30)))
-                react = "triggers" if flags & F_TRIGGERS else "buttons" if flags & F_BUTTONS else "none"
+                if version == 1:
+                    react = "triggers" if flags & F_TRIGGERS else "buttons" if flags & F_BUTTONS else "none"
+                else:
+                    react = {v: k for k, v in REACT_ID.items()}[flags >> 4]
                 s[slot] = True
                 s[ANIM_OF[slot]] = {"frames": frames, "ms": ms, "fade": bool(flags & F_FADE),
                                     "menu_color": menu, "react": react}
                 _check(BY_KEY[ANIM_OF[slot]], s[ANIM_OF[slot]])
             want = {f"gap{k}": bytearray(size) for k, (_, size, _, _) in enumerate(GAPS)}
-            for site, rel, new in _gap_writes(_led_layout(s)):
+            for site, rel, new in _gap_writes(_led_layout(s, version)):
                 want[site][rel:rel + len(new)] = new
             expected = bytearray(stock)
             for i, slot in enumerate(LED_SLOTS):
@@ -1031,7 +1184,7 @@ def _read_leds(r, s):
                     expected[LED_SLOTS[slot]:LED_SLOTS[slot] + 4] = _stub_jump(i, slot)
             if bytes(expected) == task and all(bytes(want[k]) == r[k] for k in want):
                 return
-        except (ModError, ValueError, IndexError, AssertionError):
+        except (ModError, ValueError, IndexError, AssertionError, KeyError):
             pass
         raise ModError("the LED changes are not made by this tool")
     _read_legacy_leds(r, s, task, stock)

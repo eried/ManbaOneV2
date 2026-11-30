@@ -304,8 +304,9 @@ cfg 0x500.
   * mode 2 → effects 0x10013ae6 (color breathing [I]) or 0x10013b88 (rainbow [I]).
 * **Color table 0x1004e400** (xcod 0x4e400, 10 × RGB): off, red, orange (FF 10 00), yellow,
   green, cyan, blue (00 01 FF), magenta, pink (FF 23 33), white.
-* **Order on the controller** (Order test, v0.3.1): LEDs 1-5 run up the left grip (bottom to
-  top), 6-10 down the right grip (top to bottom). Buffer byte order per LED: G, R, B.
+* **Order on the controller** (Order test, v0.3.1, and the trigger reaction of v0.4.0), as the
+  player holds it: LEDs 1-5 run up the right grip (bottom to top), 6-10 down the left grip (top
+  to bottom). Buffer byte order per LED: G, R, B.
 * **Free space** for the modder's LED engine: zero padding between functions that no
   instruction, jump or pointer refers to (full reference scan of V2.21), 4356 bytes:
   `0x10019468` 408 (engine), `0x10010a10` 496, `0x10010c98` 360, `0x1000ff54` 172, and in
@@ -313,7 +314,11 @@ cfg 0x500.
   `0x1002b724` 220, `0x1002b914` 236, `0x1002ba9c` 356, `0x1002be50` 432, `0x1002c098` 360.
   The functions after these gaps are called directly from flash code, so they run in place.
 * **Inputs the engine reads**: internal report `0x112c4` ([0], [1], [2] & 0x1f = any button;
-  [8] LT, [9] RT), menu color R G B `0x1136d`, brightness `0x11372`, `tick_ms` `0x11800`.
+  [4..7] LX LY RX RY high bytes, 0x80 = center; [8] LT, [9] RT, as the XInput report sends
+  them), battery percent `0x17e56`, menu color R G B `0x1136d`, brightness `0x11372`,
+  `tick_ms` `0x11800`.
+* The modder's engine (v0.4.1): first part at `0x1002b03c`, per-LED loop at `0x10019468`,
+  stubs at `0x10010c98`, headers at `0x10010a10`. v0.4.0 had a one-part engine at `0x10019468`.
 
 ## 4. Changeable strings and identities
 
