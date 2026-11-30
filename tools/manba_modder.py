@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -55,9 +55,9 @@ GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba'
           f"{DOWNLOAD_PAGE} or their download folder {DOWNLOAD_FOLDER}")
 START = {"macro_passthrough": True}
 DATA_DIR = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent / "data"
-# LEDs 1-5 run up the left grip, 6-10 down the right one (seen on a controller with the Order
-# test), so LED 1 follows LED 10 around the controller.
-PHOTO_BAR = ((212, 386), (300, 234))   # the right grip's light bar in data/manba_leds.png, bottom to top
+# Seen as the player holds the controller, LEDs 1-5 run up the right grip (bottom to top) and 6-10
+# down the left grip (top to bottom), so LED 1 follows LED 10 around the controller.
+PHOTO_BAR = ((210, 389), (303, 228))   # the right grip's light bar in data/manba_leds.png, bottom to top
 
 
 def _glow(size, segments, core=4, halo=7, strength=2.5):
@@ -67,16 +67,17 @@ def _glow(size, segments, core=4, halo=7, strength=2.5):
     d = ImageDraw.Draw(m)
     for x0, y0, x1, y1 in segments:
         d.line([(x0, y0), (x1, y1)], fill=255, width=core)
-        d.ellipse([x0 - core / 2, y0 - core / 2, x0 + core / 2, y0 + core / 2], fill=255)
+        for x, y in ((x0, y0), (x1, y1)):
+            d.ellipse([x - core / 2, y - core / 2, x + core / 2, y + core / 2], fill=255)
     sharp = m.filter(ImageFilter.GaussianBlur(1))
     soft = m.filter(ImageFilter.GaussianBlur(halo)).point(lambda v: min(255, int(v * strength)))
     return ImageChops.lighter(sharp, soft).convert("RGB")
 
 
-# Where the LEDs sit on data/manba_front.png (0..1 of width, height): 1-5 up the left grip's edge
-# (its bar faces away in this photo), 6-10 down the right grip's bar
-FRONT_SPOTS = [(0.0424, 0.6245), (0.0477, 0.5415), (0.0636, 0.4432), (0.0866, 0.3450), (0.1060, 0.2467),
-               (0.8693, 0.2467), (0.8799, 0.3450), (0.9011, 0.4432), (0.9134, 0.5415), (0.9258, 0.6245)]
+# Where the LEDs sit on data/manba_front.png (0..1 of width, height): 1-5 up the right grip's bar,
+# 6-10 down the left grip's edge (its bar faces away in this photo)
+FRONT_SPOTS = [(0.9258, 0.6245), (0.9134, 0.5415), (0.9011, 0.4432), (0.8799, 0.3450), (0.8693, 0.2467),
+               (0.1060, 0.2467), (0.0866, 0.3450), (0.0636, 0.4432), (0.0477, 0.5415), (0.0424, 0.6245)]
 
 
 def _front(width):
@@ -85,27 +86,34 @@ def _front(width):
     im = Image.open(DATA_DIR / "manba_front.png").convert("RGB")
     w, h = im.size
     size = (width, round(h * width / w))
+    pts = [(x * size[0], y * size[1]) for x, y in FRONT_SPOTS]
     glows = []
-    for x, y in FRONT_SPOTS:
-        x, y = x * size[0], y * size[1]
-        glows.append(_glow(size, [(x, y - 7, x + 1, y + 7)], core=5, halo=6, strength=2.4))
+    for i, (x, y) in enumerate(pts):
+        # reach most of the way to the neighbors on the same grip, so the bar looks continuous
+        grip = pts[0:5] if i < 5 else pts[5:10]
+        j = i % 5
+        up = grip[j - 1] if j > 0 else (2 * x - grip[1][0], 2 * y - grip[1][1])
+        down = grip[j + 1] if j < 4 else (2 * x - grip[3][0], 2 * y - grip[3][1])
+        a = (x + (up[0] - x) * 0.42, y + (up[1] - y) * 0.42)
+        b = (x + (down[0] - x) * 0.42, y + (down[1] - y) * 0.42)
+        glows.append(_glow(size, [(a[0], a[1], b[0], b[1])], core=5, halo=6, strength=2.4))
     return im.resize(size, Image.LANCZOS), glows
 
 
 def _photo(width):
-    """The product render of the right grip: LEDs 6 (top) to 10 (bottom) along its light bar."""
+    """The product render of the right grip: LEDs 1 (bottom) to 5 (top) along its whole light bar."""
     from PIL import Image
     im = Image.open(DATA_DIR / "manba_leds.png").convert("RGB")
     w, h = im.size
     f = width / w
     size = (width, round(h * f))
     (ax, ay), (bx, by) = PHOTO_BAR
-    glows = [None] * 5
-    for n in range(5):                       # LED 6 near the top of the bar, LED 10 near the bottom
-        t0, t1 = 0.86 - 0.18 * n, 0.74 - 0.18 * n
+    glows = []
+    for n in range(5):
+        t0, t1 = 0.2 * n + 0.03, 0.2 * n + 0.17
         glows.append(_glow(size, [((ax + (bx - ax) * t0) * f, (ay + (by - ay) * t0) * f,
                                    (ax + (bx - ax) * t1) * f, (ay + (by - ay) * t1) * f)]))
-    return im.resize(size, Image.LANCZOS), glows
+    return im.resize(size, Image.LANCZOS), glows + [None] * 5
 
 
 def led_views(width):
@@ -113,31 +121,59 @@ def led_views(width):
     return {"Front": _front(width), "Close-up": _photo(width)}
 
 
-def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, held=False):
-    """The 10 colors the firmware shows ``t`` ms into ``anim`` (same math as the engine)."""
+def _mix(a, b, frac):
+    out = []
+    for ch in (1, 3, 5):
+        va, vb = int(a[ch:ch + 2], 16), int(b[ch:ch + 2], 16)
+        out.append(va + ((vb - va) * frac >> 8))
+    return out
+
+
+def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, held=False, battery=60):
+    """The 10 colors the firmware shows ``t`` ms into ``anim`` (same math as the engine).
+
+    lt, rt: triggers 0..255; ls, rs: how far each stick is pushed 0..255.
+    """
     frames, ms = anim["frames"], anim["ms"]
     n = len(frames)
     idx = (t // ms) % n
     frac = ((t % ms) << 8) // ms if anim["fade"] else 0
     tr, tg, tb = int(tint[1:3], 16), int(tint[3:5], 16), int(tint[5:7], 16)
+    react = anim["react"]
+    left = right = 255
+    fill = react in ("triggers", "battery")
+    if react in ("triggers", "triggers_glow"):
+        left, right = lt, rt
+    elif react == "sticks":
+        left, right = ls, rs
+    elif react == "buttons":
+        left = right = 255 if held else 48
+    elif react == "battery":
+        left = right = min(battery, 100) * 255 // 100
     out = []
     for i in range(10):
-        a, b = frames[idx][i], frames[(idx + 1) % n][i]
-        rgb = []
-        for ch in (1, 3, 5):
-            va, vb = int(a[ch:ch + 2], 16), int(b[ch:ch + 2], 16)
-            rgb.append(va + ((vb - va) * frac >> 8))
+        rgb = _mix(frames[idx][i], frames[(idx + 1) % n][i], frac)
         if anim["menu_color"]:
             v = max(rgb)
             rgb = [v * tr // 255, v * tg // 255, v * tb // 255]
-        if anim["react"] == "triggers":
-            level, height = (lt, i) if i < 5 else (rt, 9 - i)
-            fill = max(0, min(255, level * 5 - height * 255))
-            rgb = [c * fill // 255 for c in rgb]
-        elif anim["react"] == "buttons":
-            rgb = [c * (255 if held else 48) // 255 for c in rgb]
-        out.append("#%02x%02x%02x" % tuple(rgb))
+        level, height = (right, i) if i < 5 else (left, 9 - i)
+        f = max(0, min(255, level * 5 - height * 255)) if fill else level
+        out.append("#%02x%02x%02x" % tuple(c * f // 255 for c in rgb))
     return out
+
+
+def stock_colors(slot, t, tint="#ff8000", speed=1.0):
+    """A rough picture of the stock light modes, for the preview."""
+    import colorsys
+    if slot == "led_on_multi":
+        return list(mods.STOCK_PATTERN)
+    if slot == "led_on_color":
+        return [tint] * 10
+    if slot == "led_breathe_multi":
+        h = (t * speed / 6000) % 1
+        return ["#%02x%02x%02x" % tuple(int(255 * c) for c in colorsys.hsv_to_rgb(h, 1, 1))] * 10
+    v = 0.5 - 0.5 * __import__("math").cos(t / 1000 * 3.1416)
+    return ["#%02x%02x%02x" % tuple(int(c * v) for c in _mix(tint, tint, 0))] * 10
 
 
 def build(source_path, settings):
@@ -331,8 +367,9 @@ def run_gui():
     except Exception:
         pass
     root.title(f"Manba One V2 Tool v{VERSION}" + (f" ({BUILD})" if BUILD else ""))
-    root.geometry(f"880x{min(980, root.winfo_screenheight() - 120)}")
-    root.minsize(700, 500)
+    tall = min(1180, root.winfo_screenheight() - 60)
+    root.geometry(f"900x{tall}")
+    root.minsize(860, min(1100, tall))
     style = ttk.Style()
     try:
         style.theme_use("vista")
@@ -411,7 +448,7 @@ def run_gui():
 
     hidden = {m.key: m.default for m in mods.MODS if m.hidden}   # loaded values of options not shown
     for mod in mods.MODS:
-        if mod.hidden or mod.group == "LEDs":
+        if mod.hidden or mod.group == "Light Show":
             continue
         parent = group_frames[mod.group]
         item = ttk.Frame(parent)
@@ -487,138 +524,100 @@ def run_gui():
         w["mark"] = mark
         widgets[mod.key] = w
 
-    # ------------------------------------------------------------------ LEDs tab
-    def build_leds(parent):
+    # ------------------------------------------------------------------ Lights tab
+    def build_lights(parent):
         import colorsys
         import copy
         import math
         import random
         import time
         bold = ("Segoe UI", 10, "bold")
-        MINE = "Custom animation"
         slots = list(mods.LED_SLOTS)
-        names = {"led_on_multi": "Always on + Multicolor", "led_on_color": "Always on + any other color",
-                 "led_breathe_multi": "Breathing + Multicolor", "led_breathe_color": "Breathing + any other color"}
+        tab_names = {"led_on_multi": "Always on, Multicolor", "led_on_color": "Always on, a color",
+                     "led_breathe_multi": "Breathing, Multicolor", "led_breathe_color": "Breathing, a color"}
+        stock_info = {"led_on_multi": "Stock: a still rainbow.",
+                      "led_on_color": "Stock: the color picked in the menu.",
+                      "led_breathe_multi": "Stock: a flowing rainbow.",
+                      "led_breathe_color": "Stock: the color picked in the menu, fading in and out."}
         anims = {mods.ANIM_OF[s]: copy.deepcopy(mods.BY_KEY[mods.ANIM_OF[s]].default) for s in slots}
-        editing = tk.StringVar(value=slots[0])
-        boxes = {}
-        style.configure("Changed.TRadiobutton", foreground="#0050c0")
-
-        # ---- light modes
-        head = ttk.Frame(parent)
-        head.grid(row=0, column=0, sticky="ew")
-        ttk.Label(head, text="Light modes", font=bold).pack(side="left")
-        ttk.Label(parent, text="The controller menu has four light modes. Choose what each one shows; "
-                  "click a mode to edit its animation. The menu brightness works on all of them.",
-                  foreground="#555", wraplength=wrap).grid(row=1, column=0, sticky="w", pady=(2, 8))
-        modes = ttk.Frame(parent)
-        modes.grid(row=2, column=0, sticky="w", padx=(4, 0))
-
-        def mode_changed(slot):
-            editing.set(slot)
-            refresh()
-            show()
-
-        speeds = mods.RAINBOW_SPEEDS
-        speed = [1.0]
-        stock_text = {"led_on_multi": ["Stock: still rainbow"], "led_on_color": ["Stock: that color"],
-                      "led_breathe_multi": ["Stock: flowing rainbow"] + [
-                          f"Stock: flowing rainbow, {t}" for t in mods.BY_KEY["rainbow_speed"].labels[1:]],
-                      "led_breathe_color": ["Stock: that color, fading"]}
-        for r, slot in enumerate(slots):
-            radio = ttk.Radiobutton(modes, text=names[slot], value=slot, variable=editing,
-                                    command=lambda: show())
-            radio.grid(row=r, column=0, sticky="w", pady=2, padx=(0, 12))
-            choices = stock_text[slot]
-            box = ttk.Combobox(modes, values=choices + [MINE], width=34, state="readonly")
-            box.grid(row=r, column=1, sticky="w", pady=2)
-            box.current(0)
-            box.bind("<<ComboboxSelected>>", lambda e, slot=slot: mode_changed(slot))
-            boxes[slot] = box
-            n_stock = len(choices)
-            widgets[slot] = dict(get=lambda b=box, n=n_stock: b.current() == n,
-                                 set=lambda v, b=box, n=n_stock, slot=slot: b.current(
-                                     n if v else (speeds.index(speed[0]) if slot == "led_breathe_multi" else 0)),
-                                 mark=box)
-            key = mods.ANIM_OF[slot]
-            widgets[key] = dict(get=lambda key=key: copy.deepcopy(anims[key]),
-                                set=lambda v, key=key: (anims.__setitem__(key, copy.deepcopy(v)), show()),
-                                mark=radio)
-        rainbow_box = boxes["led_breathe_multi"]
-
-        def speed_get():
-            if rainbow_box.current() < len(speeds):
-                speed[0] = speeds[rainbow_box.current()]
-            return speed[0]
-
-        def speed_set(v):
-            speed[0] = v
-            if rainbow_box.current() < len(speeds):
-                rainbow_box.current(speeds.index(v))
-        widgets["rainbow_speed"] = dict(get=speed_get, set=speed_set, mark=rainbow_box)
-
-        def all_stock():
-            for slot in slots:
-                boxes[slot].current(0)
-                anims[mods.ANIM_OF[slot]] = copy.deepcopy(mods.BY_KEY[mods.ANIM_OF[slot]].default)
-            speed[0] = 1.0
-            refresh()
-            show()
-        ttk.Button(head, text="All light modes back to stock", command=all_stock).pack(side="right")
-
-        ttk.Separator(parent).grid(row=3, column=0, sticky="ew", pady=12)
-
-        # ---- the animation of the selected mode
-        top = ttk.Frame(parent)
-        top.grid(row=4, column=0, sticky="ew")
-        title = ttk.Label(top, font=bold)
-        title.pack(side="left")
-        space = ttk.Label(top, foreground="#888")
-        space.pack(side="right")
-        hint = ttk.Label(parent, wraplength=wrap, foreground="#555")
-        hint.grid(row=5, column=0, sticky="w", pady=(2, 8))
-
-        editor = ttk.Frame(parent)
-        editor.grid(row=6, column=0, sticky="w")
-        views = led_views(320)
-        view = tk.StringVar(value="Front")
-        left_col = ttk.Frame(editor)
-        left_col.grid(row=0, column=0, sticky="nw")
-        pv = tk.Label(left_col, bd=0, bg="#16181d")
-        pv.pack(anchor="w")
-        under = ttk.Frame(left_col)
-        under.pack(anchor="w", pady=(6, 0))
-        for name in views:
-            ttk.Radiobutton(under, text=name, value=name, variable=view).pack(side="left", padx=(0, 8))
-        playing = tk.BooleanVar(value=True)
-        ttk.Checkbutton(under, text="Play", variable=playing).pack(side="left", padx=(8, 0))
-        frame_now = ttk.Label(left_col, foreground="#888")
-        frame_now.pack(anchor="w", pady=(4, 0))
-        side = ttk.Frame(editor, padding=(16, 0, 0, 0))
-        side.grid(row=0, column=1, sticky="nw")
+        custom = {s: tk.BooleanVar(value=False) for s in slots}
         cur = [0]
 
+        head = ttk.Frame(parent)
+        head.grid(row=0, column=0, sticky="ew")
+        head.columnconfigure(0, weight=1)
+        ttk.Label(head, text="One tab per LED mode and color of the controller menu: keep the stock effect "
+                  "or customize the animation.", foreground="#555", wraplength=wrap,
+                  justify="left").grid(row=0, column=0, sticky="w")
+
+        tabs = ttk.Notebook(parent)
+        tabs.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        pages = {}
+        checks = {}
+        speeds = mods.RAINBOW_SPEEDS
+        speed_box = None
+        for slot in slots:
+            page = ttk.Frame(tabs, padding=(12, 10))
+            tabs.add(page, text=tab_names[slot])
+            pages[slot] = page
+            top = ttk.Frame(page)
+            top.grid(row=0, column=0, sticky="w")
+            chk = ttk.Checkbutton(top, text="Customize animation", variable=custom[slot],
+                                  command=lambda slot=slot: customize(slot))
+            chk.pack(side="left")
+            checks[slot] = chk
+            info = ttk.Label(top, text=stock_info[slot], foreground="#555")
+            info.pack(side="left", padx=(16, 0))
+            if slot == "led_breathe_multi":
+                ttk.Label(top, text="Speed:", foreground="#555").pack(side="left", padx=(16, 4))
+                speed_box = ttk.Combobox(top, values=mods.BY_KEY["rainbow_speed"].labels, width=14,
+                                         state="readonly")
+                speed_box.pack(side="left")
+                speed_box.current(0)
+                speed_box.bind("<<ComboboxSelected>>", lambda e: refresh())
+            key = mods.ANIM_OF[slot]
+            widgets[slot] = dict(get=custom[slot].get,
+                                 set=lambda v, slot=slot: (custom[slot].set(v), place_editor()), mark=chk)
+            widgets[key] = dict(get=lambda key=key: copy.deepcopy(anims[key]),
+                                set=lambda v, key=key: (anims.__setitem__(key, copy.deepcopy(v)), show()),
+                                mark=chk)
+        widgets["rainbow_speed"] = dict(get=lambda: speeds[speed_box.current()],
+                                        set=lambda v: speed_box.current(speeds.index(v)), mark=speed_box)
+
+
+        def slot():
+            return slots[tabs.index("current")]
+
         def anim():
-            return anims[mods.ANIM_OF[editing.get()]]
+            return anims[mods.ANIM_OF[slot()]]
 
         def frames():
             return anim()["frames"]
 
-        def use_it():
-            """An edit means this mode should play it."""
-            slot = editing.get()
-            box = boxes[slot]
-            box.current(len(box.cget("values")) - 1)
+        def customize(s):
+            place_editor()
+
+        # the editor lives in the light-mode tab being shown
+        editor = ttk.Frame(parent)
+
+        def place_editor(*_):
+            s = slot()
+            for i, sl in enumerate(slots):
+                tabs.tab(i, text=tab_names[sl] + (" *" if custom[sl].get() else ""))
+            if custom[s].get():
+                editor.grid(in_=pages[s], row=1, column=0, sticky="nw", pady=(12, 0))
+                editor.lift()
+            else:
+                editor.grid_forget()
+            show()
+        tabs.bind("<<NotebookTabChanged>>", place_editor)
 
         def edited():
-            use_it()
             show()
 
         def show():
-            slot = editing.get()
             a = anim()
             cur[0] = min(cur[0], len(a["frames"]) - 1)
-            title.configure(text=f"Custom animation for {names[slot]}")
             for b, c in zip(swatches, a["frames"][cur[0]]):
                 b.configure(bg=c, activebackground=c)
             frame_label.configure(text=f"Frame {cur[0] + 1} of {len(a['frames'])}")
@@ -628,31 +627,32 @@ def run_gui():
             set_ms(a["ms"])
             fade_var.set(a["fade"])
             menu_var.set(a["menu_color"])
-            menu_ok = mods.ANIM_OF[slot] in mods.MENU_COLOR_OK
-            menu_chk.state(["!disabled"] if menu_ok else ["disabled"])
-            tint_btn.configure(state="normal" if menu_ok and a["menu_color"] else "disabled")
-            react_box.current(mods.REACT.index(a["react"]))
-            if widgets[slot]["get"]():
-                hint.configure(text="Plays when the controller menu is set to this mode. Click a light to "
-                                    "change its color.", foreground="#555")
+            menu_ok = mods.ANIM_OF[slot()] in mods.MENU_COLOR_OK
+            if menu_ok:
+                menu_row.grid()
             else:
-                hint.configure(text="This mode plays the stock effect. Any change here switches it to "
-                                    "a custom animation.", foreground="#b45309")
-            s = dict(mods.stock_settings(), **get_values()) if ready else None
-            if s:
+                menu_row.grid_remove()
+            react_box.current(mods.REACT.index(a["react"]))
+            if ready:
+                s = dict(mods.stock_settings(), **get_values())
                 used, room = mods.led_used(s), mods.led_space()
-                space.configure(text=f"Space: {used} of {room} bytes", foreground="#c00" if used > room else "#888")
+                space.configure(text=f"Space used: {used} of {room} bytes",
+                                foreground="#c00" if used > room else "#888")
             refresh()
 
         def edit_frame(colors):
             frames()[cur[0]] = list(colors)
             edited()
 
+        def grey(c):
+            v = max(int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16))
+            return f"#{v:02x}{v:02x}{v:02x}"
+
         def set_animation(new, ms=None, fade=None):
             a = anim()
             if a["menu_color"]:
                 new = [[grey(c) for c in f] for f in new]
-            a["frames"] = new
+            a["frames"] = new[:mods.MAX_FRAMES]
             if ms:
                 a["ms"] = ms
             if fade is not None:
@@ -660,18 +660,14 @@ def run_gui():
             cur[0] = 0
             edited()
 
-        def grey(c):
-            v = max(int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16))
-            return f"#{v:02x}{v:02x}{v:02x}"
-
         def ask(initial, title_):
             if anim()["menu_color"]:
                 return "#ffffff"            # the menu color fills it in
             return colorchooser.askcolor(initial, title=title_, parent=root)[1]
 
         # frames
-        nav = ttk.Frame(side)
-        nav.grid(row=0, column=0, sticky="w")
+        nav = ttk.Frame(editor)
+        nav.grid(row=0, column=0, sticky="ew")
 
         def go(step):
             cur[0] = (cur[0] + step) % len(frames())
@@ -688,24 +684,26 @@ def run_gui():
                 del frames()[cur[0]]
                 edited()
         ttk.Button(nav, text="<", width=3, command=lambda: go(-1)).pack(side="left")
-        frame_label = ttk.Label(nav, width=11, anchor="center")
+        frame_label = ttk.Label(nav, width=12, anchor="center")
         frame_label.pack(side="left")
         ttk.Button(nav, text=">", width=3, command=lambda: go(1)).pack(side="left", padx=(0, 8))
-        add_btn = ttk.Button(nav, text="Add", width=8, command=lambda: add(False))
+        add_btn = ttk.Button(nav, text="Add", width=9, command=lambda: add(False))
         add_btn.pack(side="left", padx=(0, 4))
-        dup_btn = ttk.Button(nav, text="Duplicate", width=8, command=lambda: add(True))
+        dup_btn = ttk.Button(nav, text="Duplicate", width=9, command=lambda: add(True))
         dup_btn.pack(side="left", padx=(0, 4))
-        del_btn = ttk.Button(nav, text="Delete", width=8, command=delete)
+        del_btn = ttk.Button(nav, text="Delete", width=9, command=delete)
         del_btn.pack(side="left")
+        space = ttk.Label(nav, foreground="#888")
+        space.pack(side="right")
 
         # the 10 colors of this frame, as they sit on the grips
-        strip = ttk.Frame(side)
+        strip = ttk.Frame(editor)
         strip.grid(row=1, column=0, sticky="w", pady=(10, 0))
         swatches = [None] * 10
-        for g, (label, order) in enumerate((("Left grip, bottom to top", range(0, 5)),
-                                            ("Right grip, top to bottom", range(5, 10)))):
+        for g, (label, order) in enumerate((("Left grip, top to bottom", range(5, 10)),
+                                            ("Right grip, bottom to top", range(0, 5)))):
             grip = ttk.Frame(strip)
-            grip.pack(side="left", padx=(0 if g == 0 else 14, 0))
+            grip.pack(side="left", padx=(0 if g == 0 else 24, 0))
             ttk.Label(grip, text=label, foreground="#555").pack(anchor="w")
             cells = ttk.Frame(grip)
             cells.pack(anchor="w")
@@ -717,9 +715,8 @@ def run_gui():
                     if anim()["menu_color"]:
                         levels = ["#ffffff", "#c0c0c0", "#808080", "#404040", "#000000"]
                         now = frames()[cur[0]][i]
-                        nxt = levels[(levels.index(now) + 1) % 5] if now in levels else "#ffffff"
                         f = list(frames()[cur[0]])
-                        f[i] = nxt
+                        f[i] = levels[(levels.index(now) + 1) % 5] if now in levels else "#ffffff"
                         edit_frame(f)
                         return
                     chosen = colorchooser.askcolor(frames()[cur[0]][i], title=f"LED {i + 1}", parent=root)[1]
@@ -727,17 +724,18 @@ def run_gui():
                         f = list(frames()[cur[0]])
                         f[i] = chosen
                         edit_frame(f)
-                b = tk.Button(cell, width=3, height=2, relief="flat", bd=0, cursor="hand2", command=pick,
+                b = tk.Button(cell, width=4, height=2, relief="flat", bd=0, cursor="hand2", command=pick,
                               highlightthickness=1, highlightbackground="#999")
                 b.pack()
                 ttk.Label(cell, text=str(i + 1), foreground="#999").pack()
                 swatches[i] = b
 
+        # helpers for the tools: LEDs 0-4 are the right grip (height = i), 5-9 the left (height 9 - i)
         def hexc(r, g, b):
-            return f"#{round(r):02x}{round(g):02x}{round(b):02x}"
+            return f"#{max(0, min(255, round(r))):02x}{max(0, min(255, round(g))):02x}{max(0, min(255, round(b))):02x}"
 
-        def hue(h, v=1.0):
-            return hexc(*(255 * c for c in colorsys.hsv_to_rgb(h % 1, 1, v)))
+        def hue(h, v=1.0, sat=1.0):
+            return hexc(*(255 * c for c in colorsys.hsv_to_rgb(h % 1, sat, v)))
 
         def rgb(c):
             return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
@@ -745,44 +743,71 @@ def run_gui():
         def dim(c, v):
             return hexc(*(k * v for k in rgb(c)))
 
+        def blend(a, b, t):
+            ra, rb = rgb(a), rgb(b)
+            return hexc(*(ra[k] + (rb[k] - ra[k]) * t for k in range(3)))
+
+        def height(i):
+            return i if i < 5 else 9 - i
+
+        def by_height(levels):
+            return [levels[height(i)] for i in range(10)]
+
+        def two(t1, t2, c1, c2):
+            a = ask(c1, t1)
+            b = a and ask(c2, t2)
+            return (a, b) if a and b else None
+
+        # fill this frame
         def gradient():
-            a = ask(frames()[cur[0]][0], "Gradient: LED 1")
-            b = a and ask(frames()[cur[0]][-1], "Gradient: LED 10")
-            if a and b:
-                ra, rb = rgb(a), rgb(b)
-                edit_frame([hexc(*(ra[k] + (rb[k] - ra[k]) * i / 9 for k in range(3))) for i in range(10)])
+            ab = two("Gradient: LED 1", "Gradient: LED 10", frames()[cur[0]][0], frames()[cur[0]][-1])
+            if ab:
+                edit_frame([blend(ab[0], ab[1], i / 9) for i in range(10)])
 
         def one_color():
             c = ask(frames()[cur[0]][0], "All LEDs")
             if c:
                 edit_frame([c] * 10)
 
-        def buttons(r, items, cols, width):
-            box = ttk.Frame(side)
-            box.grid(row=r, column=0, sticky="w")
-            for n, (text, command) in enumerate(items):
-                ttk.Button(box, text=text, width=width, command=command).grid(
-                    row=n // cols, column=n % cols, padx=(0, 4), pady=(0, 4), sticky="w")
+        def grip_colors():
+            ab = two("Left grip", "Right grip", "#ff0040", "#0080ff")
+            if ab:
+                edit_frame([ab[1]] * 5 + [ab[0]] * 5)
 
-        def heading(text, r):
-            ttk.Label(side, text=text, foreground="#555").grid(row=r, column=0, sticky="w", pady=(10, 3))
+        def height_gradient():
+            ab = two("Bottom", "Top", "#ff2000", "#ffd000")
+            if ab:
+                edit_frame(by_height([blend(ab[0], ab[1], h / 4) for h in range(5)]))
 
-        heading("Fill this frame", 2)
-        buttons(3, [("Rainbow", lambda: edit_frame([hue(i / 10) for i in range(10)])),
-                    ("Gradient...", gradient), ("One color...", one_color),
-                    ("Off", lambda: edit_frame(["#000000"] * 10))], 4, 10)
+        def mirror():
+            f = list(frames()[cur[0]])
+            edit_frame(f[:5] + f[:5][::-1])
 
-        # effects: the 10 LEDs form a loop (1-5 up the left grip, 6-10 down the right one)
-        def height_frames(levels):
-            """Same picture on both grips: levels[h] for heights 0 (bottom) to 4 (top)."""
-            return [levels[i] if i < 5 else levels[9 - i] for i in range(10)]
+        def shift():
+            f = frames()[cur[0]]
+            edit_frame(f[-1:] + f[:-1])
 
+        def scale(k):
+            edit_frame([dim(c, k) for c in frames()[cur[0]]])
+
+        def random_colors():
+            r = random.Random()
+            edit_frame([hue(r.random()) for _ in range(10)])
+
+        # effects: the 10 LEDs form a loop (1-5 up the right grip, 6-10 down the left one)
         def comet():
             c = ask("#00a0ff", "Comet color")
             if c:
                 tail = [1.0, 0.45, 0.18, 0.06]
                 set_animation([[dim(c, tail[(p - i) % 10]) if (p - i) % 10 < 4 else "#000000"
                                 for i in range(10)] for p in range(10)], ms=90, fade=True)
+
+        def meteor():
+            c = ask("#ffffff", "Meteor color")
+            if c:
+                tail = [1.0, 0.4, 0.12]
+                set_animation([by_height([dim(c, tail[p - h]) if 0 <= p - h < 3 else "#000000" for h in range(5)])
+                               for p in range(8)], ms=90, fade=True)
 
         def chase():
             c = ask("#00a0ff", "Chase color")
@@ -794,7 +819,7 @@ def run_gui():
             c = ask("#ff2040", "Bounce color")
             if c:
                 path = [0, 1, 2, 3, 4, 3, 2, 1]
-                set_animation([height_frames([dim(c, max(0, 1 - abs(h - p) * 0.6)) for h in range(5)])
+                set_animation([by_height([dim(c, max(0, 1 - abs(h - p) * 0.6)) for h in range(5)])
                                for p in path], ms=110, fade=True)
 
         def fill_up():
@@ -802,12 +827,30 @@ def run_gui():
             if c:
                 steps = [[c if h < n else "#000000" for h in range(5)] for n in range(6)]
                 steps += [[c if h >= n else "#000000" for h in range(5)] for n in range(1, 5)]
-                set_animation([height_frames(s) for s in steps], ms=120, fade=True)
+                set_animation([by_height(s) for s in steps], ms=120, fade=True)
+
+        def wipe():
+            ab = two("First color", "Second color", "#ff0060", "#00c0ff")
+            if ab:
+                a, b = ab
+                out = [[a if i <= p else b for i in range(10)] for p in range(10)]
+                out += [[b if i <= p else a for i in range(10)] for p in range(10)]
+                set_animation(out, ms=70, fade=False)
 
         def breathe():
             c = ask("#ff0040", "Breathe color")
             if c:
                 set_animation([[c] * 10, [dim(c, 0.05)] * 10], ms=1200, fade=True)
+
+        def heartbeat():
+            c = ask("#ff0020", "Heartbeat color")
+            if c:
+                set_animation([[dim(c, v)] * 10 for v in (1.0, 0.15, 0.8, 0.04, 0.04, 0.04)], ms=140, fade=True)
+
+        def strobe():
+            c = ask("#ffffff", "Strobe color")
+            if c:
+                set_animation([[c] * 10, ["#000000"] * 10], ms=50, fade=False)
 
         def twinkle():
             c = ask("#ffffff", "Twinkle color")
@@ -816,15 +859,39 @@ def run_gui():
                 set_animation([[dim(c, r.choice([0, 0, 0, 0.15, 1.0])) for _ in range(10)] for _ in range(16)],
                               ms=160, fade=True)
 
+        def sparkle():
+            c = ask("#0040ff", "Background color")
+            if c:
+                r = random.Random(3)
+                set_animation([["#ffffff" if r.random() < 0.15 else dim(c, 0.35) for _ in range(10)]
+                               for _ in range(16)], ms=110, fade=True)
+
+        def alternate():
+            ab = two("First color", "Second color", "#ff0000", "#0000ff")
+            if ab:
+                a, b = ab
+                set_animation([[a if i % 2 else b for i in range(10)], [b if i % 2 else a for i in range(10)]],
+                              ms=400, fade=True)
+
         def fire():
             r = random.Random(9)
             set_animation([[hexc(255 * v, 70 * v * r.random() + 20 * v, 0)
                             for v in (r.uniform(0.35, 1.0) for _ in range(10))] for _ in range(16)],
                           ms=90, fade=True)
 
+        def candle():
+            r = random.Random(4)
+            set_animation([[dim("#ff9329", r.uniform(0.55, 1.0)) for _ in range(10)] for _ in range(16)],
+                          ms=130, fade=True)
+
+        def waves(h1, h2):
+            return [[hue(h1 + (h2 - h1) * (0.5 + 0.5 * math.sin(f / 16 * 2 * math.pi + height(i) * 0.9)),
+                         0.4 + 0.6 * (0.5 + 0.5 * math.sin(f / 16 * 4 * math.pi + i)))
+                     for i in range(10)] for f in range(16)]
+
         def police():
             red, blue, off = "#ff0000", "#0030ff", "#000000"
-            left, right = [red] * 5 + [off] * 5, [off] * 5 + [blue] * 5
+            left, right = [off] * 5 + [red] * 5, [blue] * 5 + [off] * 5
             set_animation([left, [off] * 10, left, [off] * 10, right, [off] * 10, right, [off] * 10],
                           ms=70, fade=False)
 
@@ -833,21 +900,40 @@ def run_gui():
             if c:
                 set_animation([[c] * 10, ["#000000"] * 10], ms=400, fade=False)
 
-        heading("Effects", 4)
-        buttons(5, [("Rainbow cycle", lambda: set_animation(
-                        [[hue(i / 10 + f / 10) for i in range(10)] for f in range(10)], ms=150, fade=True)),
-                    ("Comet...", comet), ("Chase...", chase), ("Bounce...", bounce),
-                    ("Fill up...", fill_up), ("Breathe...", breathe), ("Twinkle...", twinkle),
-                    ("Fire", fire), ("Police", police), ("Blink...", blink),
-                    # LED n alone for 1 s, each in its own color: shows the order on the controller
-                    ("Order test", lambda: set_animation(
-                        [[hue(i / 10) if j == i else "#000000" for j in range(10)] for i in range(10)],
-                        ms=1000, fade=False)),
-                    ("Stock colors", lambda: set_animation([list(mods.STOCK_PATTERN)]))], 3, 14)
+        def buttons(r, title_, items, cols=5, width=13):
+            ttk.Label(editor, text=title_, foreground="#555").grid(row=r, column=0, sticky="w", pady=(12, 3))
+            box = ttk.Frame(editor)
+            box.grid(row=r + 1, column=0, sticky="w")
+            for n, (text, command) in enumerate(items):
+                ttk.Button(box, text=text, width=width, command=command).grid(
+                    row=n // cols, column=n % cols, padx=(0, 4), pady=(0, 4), sticky="w")
+
+        buttons(2, "Fill this frame", [
+            ("Rainbow", lambda: edit_frame([hue(i / 10) for i in range(10)])),
+            ("Gradient...", gradient), ("One color...", one_color), ("Grip colors...", grip_colors),
+            ("Bottom to top...", height_gradient), ("Mirror grips", mirror), ("Shift one", shift),
+            ("Random", random_colors), ("Brighter", lambda: scale(1.4)), ("Darker", lambda: scale(0.6)),
+            ("Off", lambda: edit_frame(["#000000"] * 10))])
+        buttons(4, "Effects", [
+            ("Rainbow cycle", lambda: set_animation(
+                [[hue(i / 10 + f / 10) for i in range(10)] for f in range(10)], ms=150, fade=True)),
+            ("Rainbow rise", lambda: set_animation(
+                [by_height([hue(h / 5 - f / 10) for h in range(5)]) for f in range(10)], ms=120, fade=True)),
+            ("Comet...", comet), ("Meteor...", meteor), ("Chase...", chase),
+            ("Bounce...", bounce), ("Fill up...", fill_up), ("Color wipe...", wipe),
+            ("Breathe...", breathe), ("Heartbeat...", heartbeat),
+            ("Twinkle...", twinkle), ("Sparkle...", sparkle), ("Alternate...", alternate),
+            ("Strobe...", strobe), ("Blink...", blink),
+            ("Fire", fire), ("Candle", candle), ("Aurora", lambda: set_animation(waves(0.33, 0.8), ms=220, fade=True)),
+            ("Ocean", lambda: set_animation(waves(0.5, 0.66), ms=200, fade=True)), ("Police", police),
+            # LED n alone for 1 s, each in its own color: shows the order on the controller
+            ("Order test", lambda: set_animation(
+                [[hue(i / 10) if j == i else "#000000" for j in range(10)] for i in range(10)], ms=1000, fade=False)),
+            ("Stock colors", lambda: set_animation([list(mods.STOCK_PATTERN)]))])
 
         # options
-        opts = ttk.Frame(side)
-        opts.grid(row=6, column=0, sticky="w", pady=(10, 0))
+        opts = ttk.Frame(editor)
+        opts.grid(row=6, column=0, sticky="w", pady=(12, 0))
         ttk.Label(opts, text="Frame time").grid(row=0, column=0, sticky="w")
         ms_label = ttk.Label(opts, width=8)
         quiet = [False]
@@ -857,9 +943,8 @@ def run_gui():
                 return
             anim()["ms"] = round(float(v))
             ms_label.configure(text=f"{anim()['ms']} ms")
-            use_it()
             refresh()
-        ms_scale = ttk.Scale(opts, from_=20, to=2000, length=200, command=moved)
+        ms_scale = ttk.Scale(opts, from_=20, to=2000, length=260, command=moved)
         ms_scale.grid(row=0, column=1, sticky="w", padx=8)
         ms_label.grid(row=0, column=2, sticky="w")
 
@@ -869,38 +954,31 @@ def run_gui():
             quiet[0] = False
             ms_label.configure(text=f"{v} ms")
 
-        fade_var = tk.BooleanVar()
-
         def toggle(key, var):
             anim()[key] = var.get()
             if key == "menu_color" and var.get():
                 anim()["frames"] = [[grey(c) for c in f] for f in anim()["frames"]]
             edited()
+        fade_var = tk.BooleanVar()
         ttk.Checkbutton(opts, text="Smooth fade between frames", variable=fade_var,
-                        command=lambda: toggle("fade", fade_var)).grid(row=1, column=0, columnspan=3, sticky="w",
-                                                                       pady=(6, 0))
+                        command=lambda: toggle("fade", fade_var)).grid(row=1, column=0, columnspan=3,
+                                                                       sticky="w", pady=(6, 0))
         menu_var = tk.BooleanVar()
         menu_row = ttk.Frame(opts)
         menu_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        menu_chk = ttk.Checkbutton(menu_row, text="Use the color picked in the controller menu",
-                                   variable=menu_var, command=lambda: toggle("menu_color", menu_var))
-        menu_chk.pack(side="left")
-        tint = ["#ff8000"]
-
-        def pick_tint():
-            c = colorchooser.askcolor(tint[0], title="Preview color", parent=root)[1]
-            if c:
-                tint[0] = c
-                tint_btn.configure(bg=c, activebackground=c)
-        tint_btn = tk.Button(menu_row, width=2, relief="flat", bd=0, bg=tint[0], activebackground=tint[0],
-                             highlightthickness=1, highlightbackground="#999", command=pick_tint, cursor="hand2")
-        tint_btn.pack(side="left", padx=(8, 4))
-        ttk.Label(menu_row, text="preview", foreground="#888").pack(side="left")
+        ttk.Checkbutton(menu_row, text="Use the color picked in the controller menu (frames become "
+                        "brightness)", variable=menu_var, command=lambda: toggle("menu_color", menu_var)).pack(
+            side="left")
         react_row = ttk.Frame(opts)
-        react_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        react_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(react_row, text="React to").pack(side="left")
-        react_names = ["Nothing", "Triggers: LT and RT fill their grip", "Buttons: brighter while one is held"]
-        react_box = ttk.Combobox(react_row, values=react_names, width=34, state="readonly")
+        react_names = {"none": "Nothing", "triggers": "Triggers: LT and RT fill their grip from the bottom",
+                       "triggers_glow": "Triggers: each grip lights up as its trigger is pulled",
+                       "sticks": "Sticks: each grip lights up as its stick moves",
+                       "buttons": "Buttons: brighter while one is held",
+                       "battery": "Battery: both grips fill to the charge level"}
+        react_box = ttk.Combobox(react_row, values=[react_names[k] for k in mods.REACT], width=50,
+                                 state="readonly")
         react_box.pack(side="left", padx=8)
 
         def react_changed(e):
@@ -908,14 +986,114 @@ def run_gui():
             edited()
         react_box.bind("<<ComboboxSelected>>", react_changed)
 
-        # preview: same math as the firmware; triggers and buttons are faked so they show
+        # floating preview, shown while this tab is open
+        pw = tk.Toplevel(root)
+        pw.title("Light Show preview")
+        pw.resizable(False, False)
+        pw.protocol("WM_DELETE_WINDOW", lambda: None)
+        try:
+            pw.attributes("-toolwindow", True)
+        except tk.TclError:
+            pass
+        pw.withdraw()
+        views = led_views(300)
+        view = tk.StringVar(value="Front")
+        body = ttk.Frame(pw, padding=8)
+        body.pack()
+        pv_title = ttk.Label(body, font=bold)
+        pv_title.pack(anchor="w")
+        pv = tk.Label(body, bd=0, bg="#16181d")
+        pv.pack(anchor="w", pady=(4, 0))
+        row_ = ttk.Frame(body)
+        row_.pack(anchor="w", pady=(6, 0))
+        for name in views:
+            ttk.Radiobutton(row_, text=name, value=name, variable=view).pack(side="left", padx=(0, 8))
+        playing = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row_, text="Play", variable=playing).pack(side="left", padx=(8, 0))
+        tint = ["#ff8000"]
+        inputs_open = tk.BooleanVar(value=False)
+        inputs_toggle = ttk.Label(body, foreground="#555", cursor="hand2")
+        inputs_toggle.pack(anchor="w", pady=(8, 0))
+        inputs = ttk.Frame(body)
+        tint_row = ttk.Frame(inputs)
+        tint_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        ttk.Label(tint_row, text="Menu color for the preview", foreground="#888").pack(side="left")
+
+        def pick_tint():
+            c = colorchooser.askcolor(tint[0], title="Menu color for the preview", parent=pw)[1]
+            if c:
+                tint[0] = c
+                tint_btn.configure(bg=c, activebackground=c)
+        tint_btn = tk.Button(tint_row, width=3, relief="flat", bd=0, bg=tint[0], activebackground=tint[0],
+                             highlightthickness=1, highlightbackground="#999", command=pick_tint, cursor="hand2")
+        tint_btn.pack(side="left", padx=(8, 0))
+
+        # inputs: simulated until More is opened, then set by hand
+        level = {k: tk.IntVar(value=v) for k, v in (("lt", 0), ("rt", 0), ("ls", 0), ("rs", 0), ("battery", 60))}
+        held = [False]
+        for r, (key, text, top) in enumerate((("lt", "LT", 255), ("rt", "RT", 255), ("ls", "Left stick", 255),
+                                              ("rs", "Right stick", 255), ("battery", "Battery %", 100))):
+            ttk.Label(inputs, text=text, foreground="#555").grid(row=r + 1, column=0, sticky="w")
+            ttk.Scale(inputs, from_=0, to=top, length=190,
+                      command=lambda v, key=key: level[key].set(round(float(v)))).grid(row=r + 1, column=1, padx=6)
+        press = ttk.Button(inputs, text="Hold to press a button")
+        press.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        press.bind("<ButtonPress-1>", lambda e: held.__setitem__(0, True))
+        press.bind("<ButtonRelease-1>", lambda e: held.__setitem__(0, False))
+
+        def toggle_inputs(e=None):
+            if e is not None:
+                inputs_open.set(not inputs_open.get())
+            if inputs_open.get():
+                inputs_toggle.configure(text="▾ More: menu color and inputs")
+                inputs.pack(anchor="w", pady=(4, 0), after=inputs_toggle)
+            else:
+                inputs_toggle.configure(text="▸ More: menu color and inputs")
+                inputs.pack_forget()
+        inputs_toggle.bind("<Button-1>", toggle_inputs)
+        toggle_inputs()
+        placed = [False]
+
+        def follow(*_):
+            lights = notebook.index("current") == mods.GROUPS.index("Light Show")
+            if lights and root.state() != "iconic":
+                if not placed[0]:
+                    pw.transient(root)
+                    root.update_idletasks()
+                    x = root.winfo_rootx() + root.winfo_width() + 8
+                    if x + 330 > root.winfo_screenwidth():
+                        x = root.winfo_rootx() + root.winfo_width() - 340
+                    pw.geometry(f"+{x}+{root.winfo_rooty() + 40}")
+                    placed[0] = True
+                pw.deiconify()
+            else:
+                pw.withdraw()
+        notebook.bind("<<NotebookTabChanged>>", follow, add="+")
+        root.bind("<Unmap>", lambda e: e.widget is root and pw.withdraw(), add="+")
+        root.bind("<Map>", lambda e: e.widget is root and follow(), add="+")
+
         def render():
             from PIL import Image, ImageChops, ImageTk
-            a = anim()
-            n = len(a["frames"])
-            t = int(time.monotonic() * 1000) if playing.get() else cur[0] * a["ms"]
-            lt = int(255 * (0.5 + 0.5 * math.sin(t / 700)))
-            colors = led_colors(a, t, tint[0], lt, 255 - lt, (t // 900) % 2 == 0)
+            s = slot()
+            t = int(time.monotonic() * 1000)
+            if custom[s].get():
+                a = anim()
+                if not playing.get():
+                    t = cur[0] * a["ms"]
+                if inputs_open.get():
+                    lt, rt, ls, rs = (level[k].get() for k in ("lt", "rt", "ls", "rs"))
+                    pressed, battery = held[0], level["battery"].get()
+                else:
+                    now = int(time.monotonic() * 1000)
+                    lt = int(255 * (0.5 + 0.5 * math.sin(now / 700)))
+                    ls = int(255 * abs(math.sin(now / 900)))
+                    rt, rs = 255 - lt, 255 - ls
+                    pressed, battery = (now // 900) % 2 == 0, (now // 60) % 101
+                colors = led_colors(a, t, tint[0], lt=lt, rt=rt, ls=ls, rs=rs, held=pressed, battery=battery)
+                pv_title.configure(text=f"{tab_names[s]}: custom")
+            else:
+                colors = stock_colors(s, t, tint[0], speeds[speed_box.current()])
+                pv_title.configure(text=f"{tab_names[s]}: stock")
             base, glows = views[view.get()]
             out = base
             for glow, c in zip(glows, colors):
@@ -923,13 +1101,12 @@ def run_gui():
                     out = ImageChops.add(out, ImageChops.multiply(Image.new("RGB", base.size, c), glow))
             pv.image = ImageTk.PhotoImage(out)
             pv.configure(image=pv.image)
-            frame_now.configure(text=f"frame {(t // a['ms']) % n + 1} of {n}" if n > 1 else "")
             root.after(40, render)
         root.after(300, render)
-        show()
-        return show
+        place_editor()
+        return place_editor
 
-    led_refresh = build_leds(group_frames["LEDs"])
+    led_refresh = build_lights(group_frames["Light Show"])
 
 
     def get_values():
@@ -947,9 +1124,25 @@ def run_gui():
     # ------------------------------------------------------------------ actions
     log = tk.Text(bottom, height=4, wrap="word", font=("Segoe UI", 9))
 
+    log_open = [False]
+
+    def show_log():
+        lines = log.get("1.0", "end").strip().splitlines()
+        if log_open[0]:
+            log_toggle.configure(text="\u25be Details")
+            log.pack(in_=details, fill="x", pady=(4, 0))
+        else:
+            log_toggle.configure(text="\u25b8 Details" + (f": {lines[-1]}" if lines else ""))
+            log.pack_forget()
+
     def say(text):
         log.delete("1.0", "end")
         log.insert("end", text)
+        show_log()
+
+    def add_log(text):
+        log.insert("end", text)
+        show_log()
 
     def all_widgets(w):
         yield w
@@ -1123,14 +1316,14 @@ def run_gui():
             try:
                 if after.get() == "start":
                     handle = start_updater(out)
-                    log.insert("end", "Updater started. This window waits until you close it.\n")
+                    add_log("Updater started. This window waits until you close it.\n")
                     if handle:
                         run_busy([root], buttons, lambda: wait_for(handle),
-                                 lambda value, error: log.insert("end", "Updater closed.\n"))
+                                 lambda value, error: add_log("Updater closed.\n"))
                 elif after.get() == "folder":
                     show_in_folder(out)
             except Exception as error:
-                log.insert("end", f"Could not open it: {error}\n")
+                add_log(f"Could not open it: {error}\n")
 
         row = ttk.Frame(f)
         row.grid(row=9, column=0, columnspan=2, sticky="e")
@@ -1152,7 +1345,11 @@ def run_gui():
     summary = ttk.Label(buttons, foreground="#555")
     summary.pack(side="left", padx=12)
     ttk.Button(buttons, text="Build...", command=do_build).pack(side="right")
-    log.pack(fill="x", pady=(6, 0))
+    details = ttk.Frame(bottom)
+    details.pack(fill="x", pady=(6, 0))
+    log_toggle = ttk.Label(details, foreground="#555", cursor="hand2")
+    log_toggle.pack(anchor="w")
+    log_toggle.bind("<Button-1>", lambda e: (log_open.__setitem__(0, not log_open[0]), show_log()))
     say("Load reads settings from a .json file or from any updater built here.\n")
 
     ready.append(True)

@@ -46,7 +46,7 @@
 | Names (9, 10, 7, 13 chars) | Manba One, Controller, Gamepad, Manba One BFM | USB strings, Bluetooth name |
 | Advanced: Switch 1 ms polling | 8 ms | Switch endpoint |
 | LEDs: flowing rainbow, slower | 1x | `0x10013b8e` |
-| LEDs: an animation per light mode (up to 48 frames each, fade, menu color, react to triggers or buttons) | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; engine at `0x10019468`; stubs at `0x10010c98`; headers at `0x10010a10`; frames in the free gaps (firmware/MAP.md) |
+| Light Show: an animation per LED mode and color (up to 48 frames each, fade, menu color, react to triggers, sticks, buttons or battery) | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; engine at `0x1002b03c` and `0x10019468`; frames in the free gaps (firmware/MAP.md) |
 
 * DInput and Bluetooth names show after a factory reset.
 * Switch and iOS names are fixed: consoles check them.
