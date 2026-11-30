@@ -87,6 +87,8 @@ def load_settings(path):
     data = json.loads(path.read_text(encoding="utf-8"))
     if "settings" in data:                     # older files: {"settings": {...}, "macro_passthrough": ...}
         data = dict(data["settings"], macro_passthrough=data.get("macro_passthrough", False))
+    if "led_colors" in data:                   # files from before animations
+        data["led_frames"] = [data.pop("led_colors")]
     unknown = set(data) - set(mods.BY_KEY)
     if unknown:
         raise ValueError(f"unknown settings in {path.name}: {', '.join(sorted(unknown))}")
@@ -156,9 +158,9 @@ def run_gui():
     import webbrowser
     warn = ttk.Frame(root, padding=(8, 6, 8, 0))
     warn.pack(fill="x")
-    ttk.Label(warn, text="EXPERIMENTAL: use at your own risk. Report results in",
+    ttk.Label(warn, text="EXPERIMENTAL: use at your own risk.",
               foreground="#b00000").pack(side="left")
-    issues = ttk.Label(warn, text="Issues", foreground="#0050c0", cursor="hand2",
+    issues = ttk.Label(warn, text="Tell us how it went", foreground="#0050c0", cursor="hand2",
                        font=("Segoe UI", 9, "underline"))
     issues.pack(side="left", padx=(4, 0))
     issues.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
@@ -315,15 +317,44 @@ def run_gui():
                 refresh()
             var.trace_add("write", update_count)
             w.update(get=var.get, set=var.set, count=update_count)
-        elif mod.kind == "leds":
-            colours = list(mod.default)
-            buttons = []
+        elif mod.kind == "frames":
+            import colorsys
+            frames = [list(f) for f in mod.default]      # list of frames, 10 colours each
+            cur = [0]
+            led_buttons = []
 
             def use_pattern():
                 # editing colours only matters with a pattern mode on
                 if widgets["led_mode"]["get"]() == "off":
                     widgets["led_mode"]["set"]("every colour")
                 refresh()
+
+            def show():
+                cur[0] = min(cur[0], len(frames) - 1)
+                for b, c in zip(led_buttons, frames[cur[0]]):
+                    b.configure(bg=c)
+                frame_label.configure(text=f"Frame {cur[0] + 1} of {len(frames)}")
+                for b in (del_btn,):
+                    b.state(["!disabled"] if len(frames) > 1 else ["disabled"])
+                for b in (add_btn, dup_btn):
+                    b.state(["!disabled"] if len(frames) < mods.MAX_FRAMES else ["disabled"])
+                refresh()
+
+            def set_frames(v):
+                frames[:] = [list(f) for f in v]
+                show()
+
+            def edit_frame(colours):
+                frames[cur[0]] = list(colours)
+                show()
+                use_pattern()
+
+            def set_animation(new):
+                frames[:] = new
+                cur[0] = 0
+                show()
+                use_pattern()
+
             strip = ttk.Frame(row)
             strip.pack(side="left", padx=6)
             for i in range(10):
@@ -334,53 +365,130 @@ def run_gui():
                 ttk.Label(cell, text=str(i + 1), foreground="#888").pack()
 
                 def pick(i=i):
-                    chosen = colorchooser.askcolor(colours[i], title=f"LED {i + 1}")[1]
+                    chosen = colorchooser.askcolor(frames[cur[0]][i], title=f"LED {i + 1}")[1]
                     if chosen:
-                        colours[i] = chosen
-                        buttons[i].configure(bg=chosen)
-                        use_pattern()
+                        f = list(frames[cur[0]])
+                        f[i] = chosen
+                        edit_frame(f)
                 button.configure(command=pick)
-                buttons.append(button)
+                led_buttons.append(button)
 
-            def set_leds(v, colours=colours, buttons=buttons):
-                colours[:] = list(v)
-                for b, c in zip(buttons, colours):
-                    b.configure(bg=c)
-                refresh()
-            set_leds(mod.default)
-            w.update(get=lambda colours=colours: list(colours), set=set_leds)
+            # frame navigation
+            nav = ttk.Frame(item)
+            nav.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+
+            def go(step):
+                cur[0] = (cur[0] + step) % len(frames)
+                show()
+
+            def add(copy):
+                frames.insert(cur[0] + 1, list(frames[cur[0]]) if copy else ["#000000"] * 10)
+                cur[0] += 1
+                show()
+                use_pattern()
+
+            def delete():
+                if len(frames) > 1:
+                    del frames[cur[0]]
+                    show()
+                    use_pattern()
+            ttk.Button(nav, text="<", width=3, command=lambda: go(-1)).pack(side="left")
+            frame_label = ttk.Label(nav, width=14, anchor="center")
+            frame_label.pack(side="left")
+            ttk.Button(nav, text=">", width=3, command=lambda: go(1)).pack(side="left", padx=(0, 10))
+            add_btn = ttk.Button(nav, text="Add frame", command=lambda: add(False))
+            add_btn.pack(side="left", padx=(0, 6))
+            dup_btn = ttk.Button(nav, text="Duplicate", command=lambda: add(True))
+            dup_btn.pack(side="left", padx=(0, 6))
+            del_btn = ttk.Button(nav, text="Delete", command=delete)
+            del_btn.pack(side="left")
 
             def hexc(r, g, b):
                 return f"#{round(r):02x}{round(g):02x}{round(b):02x}"
 
-            def rainbow(set_leds=set_leds):
-                import colorsys
-                set_leds([hexc(*(255 * c for c in colorsys.hsv_to_rgb(i / 10, 1, 1))) for i in range(10)])
+            def hue(h, v=1.0):
+                return hexc(*(255 * c for c in colorsys.hsv_to_rgb(h % 1, 1, v)))
 
-            def gradient(set_leds=set_leds, colours=colours):
-                a = colorchooser.askcolor(colours[0], title="Gradient: first LED")[0]
-                b = a and colorchooser.askcolor(colours[-1], title="Gradient: last LED")[0]
+            # tools for this frame
+            def gradient():
+                a = colorchooser.askcolor(frames[cur[0]][0], title="Gradient: first LED")[0]
+                b = a and colorchooser.askcolor(frames[cur[0]][-1], title="Gradient: last LED")[0]
                 if a and b:
-                    set_leds([hexc(*(a[k] + (b[k] - a[k]) * i / 9 for k in range(3))) for i in range(10)])
+                    edit_frame([hexc(*(a[k] + (b[k] - a[k]) * i / 9 for k in range(3))) for i in range(10)])
 
-            def single(set_leds=set_leds, colours=colours):
-                c = colorchooser.askcolor(colours[0], title="All LEDs")[1]
+            def single():
+                c = colorchooser.askcolor(frames[cur[0]][0], title="All LEDs")[1]
                 if c:
-                    set_leds([c] * 10)
+                    edit_frame([c] * 10)
 
-            def mirror(set_leds=set_leds, colours=colours):
-                set_leds(colours[:5] + colours[:5][::-1])
+            this = ttk.Frame(item)
+            this.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+            ttk.Label(this, text="This frame:", foreground="#555").pack(side="left", padx=(0, 6))
+            for text, command in (
+                    ("Rainbow", lambda: edit_frame([hue(i / 10) for i in range(10)])),
+                    ("Gradient...", gradient), ("All one colour...", single),
+                    ("Mirror 1-5", lambda: edit_frame(frames[cur[0]][:5] + frames[cur[0]][:5][::-1])),
+                    ("Off", lambda: edit_frame(["#000000"] * 10))):
+                ttk.Button(this, text=text, command=command).pack(side="left", padx=(0, 6))
 
-            tools = ttk.Frame(item)
-            tools.pack(anchor="w", padx=(22, 0), pady=(4, 0))
-            for text, command in (("Rainbow", rainbow), ("Gradient...", gradient),
-                                  ("All one colour...", single), ("Mirror 1-5", mirror)):
-                ttk.Button(tools, text=text, command=lambda c=command: (c(), use_pattern())).pack(
-                    side="left", padx=(0, 6))
-            ttk.Button(tools, text="Stock pattern",
-                       command=lambda m=mod, s=set_leds: s(m.default)).pack(side="left")
+            # whole animations
+            def chase():
+                c = colorchooser.askcolor("#00a0ff", title="Chase colour")[1]
+                if c:
+                    set_animation([[c if j == i else "#000000" for j in range(10)] for i in range(10)])
 
-        if mod.kind != "leds":
+            def blink():
+                c = colorchooser.askcolor("#ffffff", title="Blink colour")[1]
+                if c:
+                    set_animation([[c] * 10, ["#000000"] * 10])
+
+            def pulse():
+                c = colorchooser.askcolor("#ff0040", title="Pulse colour")[0]
+                if c:
+                    levels = [0.15, 0.4, 0.7, 1.0, 0.7, 0.4]
+                    set_animation([[hexc(*(k * v for k in c))] * 10 for v in levels])
+
+            anim = ttk.Frame(item)
+            anim.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+            ttk.Label(anim, text="Animation:", foreground="#555").pack(side="left", padx=(0, 6))
+            for text, command in (
+                    ("Rainbow cycle", lambda: set_animation(
+                        [[hue(i / 10 + f / 12) for i in range(10)] for f in range(12)])),
+                    ("Chase...", chase), ("Blink...", blink), ("Pulse...", pulse),
+                    ("Still stock pattern", lambda m=mod: set_animation([list(f) for f in m.default]))):
+                ttk.Button(anim, text=text, command=command).pack(side="left", padx=(0, 6))
+
+            # preview: plays the frames at the frame time
+            prev = ttk.Frame(item)
+            prev.pack(anchor="w", padx=(22, 0), pady=(8, 2))
+            ttk.Label(prev, text="Preview:", foreground="#555").pack(side="left", padx=(0, 6))
+            pv = tk.Canvas(prev, width=10 * 30 + 10, height=36, bg="#1b1b1b", highlightthickness=0)
+            pv.pack(side="left")
+            dots = [pv.create_oval(8 + i * 30, 6, 32 + i * 30, 30, outline="#444") for i in range(10)]
+            pv_label = ttk.Label(prev, foreground="#888", width=12)
+            pv_label.pack(side="left", padx=8)
+            playing = tk.BooleanVar(value=True)
+            ttk.Checkbutton(prev, text="Play", variable=playing).pack(side="left")
+            step = [0]
+
+            def tick():
+                n = len(frames)
+                if playing.get():
+                    step[0] = (step[0] + 1) % n
+                else:
+                    step[0] = cur[0]
+                f = frames[step[0] % n]
+                for d, c in zip(dots, f):
+                    pv.itemconfigure(d, fill=c)
+                pv_label.configure(text=f"frame {step[0] % n + 1}/{n}")
+                ms = widgets["led_frame_ms"]["get"]() if "led_frame_ms" in widgets else 200
+                root.after(max(20, int(ms)) if n > 1 and playing.get() else 150, tick)
+            root.after(300, tick)
+
+            w.update(get=lambda: [list(f) for f in frames], set=set_frames)
+            show()
+
+        if mod.kind != "frames":
             stock = ttk.Label(row, text=f"stock: {mod.label(mod.default)}", foreground="#888",
                               cursor="hand2")
             stock.pack(side="left", padx=10)
@@ -429,7 +537,7 @@ def run_gui():
         set_values(settings)
         diff = changed(settings)
         say(f"Loaded {Path(path).name}: " + (", ".join(
-            f"{mods.BY_KEY[k].title} = {mods.BY_KEY[k].label(v) if mods.BY_KEY[k].kind != 'leds' else 'custom'}"
+            f"{mods.BY_KEY[k].title} = {mods.BY_KEY[k].label(v) if mods.BY_KEY[k].kind != 'frames' else f'{len(v)} frame(s)'}"
             for k, v in diff.items()) if diff else "everything stock") + "\n")
 
     def do_save():
