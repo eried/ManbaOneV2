@@ -142,28 +142,34 @@ while recording; `test.jsonl@m1:m2`).
 ```powershell
 python tools\manba_modder.py                                   # window
 python tools\manba_modder.py --settings my.json --out my.exe   # no window
+python tools\manba_modder.py --read some_updater.exe           # print its settings
 python tools\manba_modder.py --list                            # settings keys
 ```
 
-Pick the tweaks in a window and it writes a new updater `.exe` (plus a `.json`
-with the settings and the SHA-256). It starts only from the stock
-`ManbaOne_V2.21.exe` (checked by SHA-256), includes the macro pass-through by
-default, and never talks to the controller. Flash the result with the
-[Usage](#usage) steps; go back with
+Pick the settings in the window and **Build updater** writes a new updater
+`.exe`, then offers to start it. It also shows whether the controller is in update mode
+(the `8087:1024` disk). The updater flashes as usual and you click through it
+([Usage](#usage)). Go back with
 `ManbaOne_V2.21_modded_to_update_already_updated.exe`.
 
-> [!WARNING]
-> **None of these tweaks has been flashed yet**, except the macro
-> pass-through. Each one was checked offline: located by a unique byte
-> pattern, the replaced bytes checked first, the result disassembled and the
-> rebuilt image decoded again with every checksum passing. A build with no
-> tweaks and the pass-through is byte-identical to the tested
-> `ManbaOne_V2.21_macro_passthrough.exe`.
+* It starts only from the stock `ManbaOne_V2.21.exe` (checked by SHA-256) and
+  never overwrites the original updaters.
+* **Load** reads a `.json` settings file, or any updater `.exe`. The values
+  are read back from its firmware, so a built updater is its own settings
+  file. **Save** writes the current settings as `.json`. Changed settings show in blue.
+* Each patch site is a unique byte pattern around the changed bytes. The
+  same pattern changes stock firmware and reads a modded one back; every site
+  must hold its stock bytes before anything is changed.
+* A build with only the macro pass-through is byte-identical to
+  `ManbaOne_V2.21_macro_passthrough.exe`, the one flashed on 2026-11-30. The
+  other options were checked offline (disassembled, rebuilt image decoded
+  again with every checksum passing), not on a controller yet.
 
-Low-risk options (shown by default):
+Options shown by default:
 
 | Option | What it changes (V2.21 address) | Stock |
 | --- | --- | --- |
+| Macro pass-through | the report-clearing call at `0x100176fa` becomes a NOP (see below) | off |
 | 1 ms polling, DInput mode | HID IN endpoint `bInterval` (`xcod 0xe3b5`); XInput is already 1 ms | 5 ms |
 | Rumble start / strongest | `out = start + gain x level x strength / 65025` (`0x10013998`, `0x100139ae`); start + gain is kept at 255 or less, as more would wrap around | 40 / 255 |
 | Turbo speed | period factor at `0x148c6` and `0x10016248`, press time at `0x100161b8` (half the period) | 10 |
@@ -176,7 +182,7 @@ The Switch ("Pro Controller", "Nintendo Co., Ltd.") and iOS ("Xbox Wireless
 Controller") names stay locked because consoles check them, and so do the
 update-mode disk's names.
 
-Advanced options (hidden until "Show advanced"):
+Advanced options (shown with "Show advanced options"):
 
 * 1 ms polling in wired Switch Pro mode (a Switch expects 8 ms);
 * stick centre snap window (`0x1001731c`, `0x10017416`); its purpose is
@@ -186,11 +192,6 @@ Advanced options (hidden until "Show advanced"):
   brightness. It shows for the menu colour that sends black, or (option
   "every colour") for every colour in "Always on" by turning the three
   colour checks at `0x10013f4c` into NOPs.
-
-Not possible from this firmware: the background, boot logo, QR code, menu
-words and the LED colour list are pictures in the screen chip, and the
-3-second HOME hold for the menu is timed there (see
-[screen/README.md](../screen/README.md)).
 
 ## Build the macro pass-through updater
 

@@ -91,35 +91,103 @@ def c_li(rd, imm):
 
 C_NOP = b"\x01\x00"
 
-# ----------------------------------------------------------------------------- locating code
 
 
+def imm_i(word):
+    """Immediate of an I-type instruction (addi, ori, lbu)."""
+    v = int.from_bytes(word[:4], "little") >> 20
+    return v - 4096 if v & 0x800 else v
+
+
+def imm_ci(half):
+    """Immediate of c.li."""
+    v = int.from_bytes(half[:2], "little")
+    imm = (((v >> 12) & 1) << 5) | ((v >> 2) & 0x1F)
+    return imm - 64 if imm & 0x20 else imm
+
+
+def imm_u(word):
+    return int.from_bytes(word[:4], "little") >> 12
+
+
+# ----------------------------------------------------------------------------- patch sites
 class ModError(ValueError):
     pass
 
 
-def locate(data, context_hex, offset, old_hex):
-    """Return the index of ``old`` inside the single occurrence of ``context``."""
-    context = bytes.fromhex(context_hex.replace(" ", ""))
-    old = bytes.fromhex(old_hex.replace(" ", ""))
-    count = bytes(data).count(context)
-    if count != 1:
-        raise ModError(f"code pattern found {count} times (need exactly 1): not stock V2.21, "
-                       "or already modified")
-    at = bytes(data).find(context) + offset
-    if bytes(data[at:at + len(old)]) != old:
-        raise ModError("unexpected bytes at the patch site")
-    return at
+@dataclass(frozen=True)
+class Site:
+    """``before`` + slot + ``after`` must occur exactly once; the slot is what changes.
+
+    Because the slot itself is not part of the pattern, the same site is found
+    in stock firmware (to change it) and in a modded build (to read it back).
+    """
+    before: str
+    stock: str
+    after: str
+
+    def find(self, data):
+        import re
+        pattern = (re.escape(bytes.fromhex(self.before)) + b"(.{%d})" % (len(self.stock) // 2)
+                   + re.escape(bytes.fromhex(self.after)))
+        hits = [m.start(1) for m in re.finditer(pattern, bytes(data), re.DOTALL)]
+        if len(hits) != 1:
+            raise ModError(f"code pattern found {len(hits)} times (need exactly 1): not Manba One "
+                           "V2.21 firmware")
+        return hits[0]
+
+    def read(self, data):
+        at = self.find(data)
+        return bytes(data[at:at + len(self.stock) // 2])
+
+    def is_stock(self, data):
+        return self.read(data).hex() == self.stock
 
 
-def put(data, at, new, changes, label):
-    old = bytes(data[at:at + len(new)])
-    data[at:at + len(new)] = new
-    if old != new:
-        changes.append((label, at, old, bytes(new)))
+def _usb_string(text):
+    return bytes((len(text) * 2 + 2, 3)) + text.encode("utf-16-le")
 
 
-# ----------------------------------------------------------------------------- the mods
+SITES = {
+    # 0x100176fa: the call that blanks the report while the screen menu is open (patches.py)
+    "passthrough": Site("c96783c7b733d5cbcdea", "eff00ff4", "9640"),
+    # bInterval of the HID and Switch Pro IN endpoints
+    "poll_hid": Site("070581034000", "05", "0705010340000a"),
+    "poll_switch": Site("070581034000", "08", "07050103400008"),
+    # motor = start + gain * level * strength: addi a4,zero,gain / addi a1,a1,start
+    "rumble_gain": Site("c56783c7f732a1c3", "1307700d", "b385e502"),
+    "rumble_start": Site("938717e0b3c5f502", "93858502", "93f5f50f"),
+    # turbo period = menu speed * factor ticks; press half of it (three c.li)
+    "turbo_press": Site("e6fc45678356671e", "1547", "4565"),
+    "turbo_period": Site("01c77d57a384e700", "a947", "b386"),
+    "turbo_timer": Site("9dc3c56683d6661e", "2946", "4567"),
+    # c.li a3,16: trigger travel for the digital bit
+    "trigger": Site("03478400a304a400", "c146", "63f8"),
+    # li a4,120000 (10 min of 5 ms ticks) and the 'auto-off enabled' bit
+    "idle_ticks": Site("23a4070683a68706", "75671307074c", "c564"),
+    "idle_enable": Site("070683c7c434", "93e707f8", "2386"),
+    # addi a4,zero,1999: forced power-off hold (10 s)
+    "force_off": Site("c207c1832315f730", "1307f07c", "6375"),
+    # centre snap, left and right stick: addi ...,k ... c.li ...,2k-1
+    "snap_left": Site("83d68d056176", "13052600aa96c206c1828d45", "63ee"),
+    "snap_right": Site("03574900e176", "938526002e97420741830d46", "636e"),
+    # USB string descriptors and the Android-mode Bluetooth name
+    "name_xinput_maker": Site("", _usb_string("Manba One").hex(), "040309041a0330003000"),
+    "name_xinput_product": Site("10033100310038003700410038003900", _usb_string("Controller").hex(),
+                                "00000902310001010080"),
+    "name_hid_product": Site("0e035500700064006100740065000000", _usb_string("Gamepad").hex(), ""),
+    "name_bt_android": Site("", b"Manba One BFM".hex(), b"\0\0\0Gamepad_Touch".hex()),
+    # 0x10013f44: three 'colour is black' branches, then the 134-byte multicolour block
+    "leds": Site("03c716009385c536",
+                 "59eb03c6260041ea83c63600c9e6"
+                 "4147fd57a301e400b7e60410154723840438a300f400230104002302f400a302040023"
+                 "03f400a303f40023040400a304f40023050400a30504002306f400a30604002307f400"
+                 "938484383a860d489386c62aa945b377c70205071377f70f8d04b307f640b3870703b6"
+                 "9703c557152386a40003c5471583c76715a386a4002387f400e319b7fc",
+                 "d1bdc56683c86500"),
+}
+
+# ----------------------------------------------------------------------------- the options
 TICK_MS = 5
 
 
@@ -130,73 +198,93 @@ class Mod:
     title: str
     help: str
     kind: str                 # bool | int | choice | text | leds
-    default: object
+    default: object           # the stock value
     lo: int = 0
     hi: int = 0
     choices: list = field(default_factory=list)
+    labels: list = field(default_factory=list)   # shown instead of ``choices``
     unit: str = ""
-    experimental: bool = False   # advanced: new code or unclear effect; hidden in the first GUI
+    advanced: bool = False    # shown only with "Show advanced options"
+
+    def label(self, value):
+        if self.labels and value in self.choices:
+            return self.labels[self.choices.index(value)]
+        if self.kind == "bool":
+            return "on" if value else "off"
+        if self.key == "trigger_point":
+            return f"{value} ({value * 100 / 255:.0f}%)"
+        return f"{value}{self.unit}"
+
+
+TURBO = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 30]
+IDLE = [0, 3, 5, 10, 15, 20, 30, 45, 60, 120]
+
+
+def _turbo_label(f):
+    if f == 10:
+        return "stock speed"
+    ratio = 10 / f if f < 10 else f / 10
+    return f"{ratio:.3g}x {'faster' if f < 10 else 'slower'}"
 
 
 MODS = [
-    Mod("poll_hid_1ms", "USB", "1 ms polling in DInput (HID) mode",
-        "Windows asks the controller for input every 1 ms instead of every 5 ms in DInput mode "
-        "(switched with BACK+START 5 s). XInput mode already uses 1 ms. Low risk: one byte of "
-        "the USB descriptor.", "bool", False),
-    Mod("poll_switch_1ms", "USB", "1 ms polling in Switch Pro mode (wired)",
-        "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Helps on a "
-        "PC; a Switch console expects 8 ms, so this is experimental.", "bool", False, experimental=True),
-    Mod("rumble_min", "Rumble", "Weakest rumble (start level)",
-        "Vibration motor output = start + gain x level x strength. Stock start is 40 of 255. A higher "
-        "start makes low settings and light effects stronger. Start + gain can never pass 255.",
+    Mod("macro_passthrough", "Buttons", "Macro pass-through",
+        "Buttons and sticks keep reaching the PC or console while the screen menu is open, so a macro "
+        "you record also plays in the game as you record it. Stock: nothing is sent while the menu "
+        "is open.", "bool", False),
+    Mod("turbo_factor", "Buttons", "Turbo speed",
+        "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
+        "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
+    Mod("trigger_point", "Buttons", "Trigger press point",
+        "How far LT/RT must travel before they count as a digital press (ZL/ZR on Switch). Lower "
+        "presses earlier. The analog trigger value does not change.", "int", 16, 1, 31),
+    Mod("rumble_min", "Rumble", "Weakest rumble",
+        "Motor power at the lowest level, out of 255. Raise it if light rumble is too faint.",
         "int", 40, 0, 200),
     Mod("rumble_max", "Rumble", "Strongest rumble",
-        "Output at full level and full strength, stock 255 (the maximum). Lower it for a softer "
+        "Motor power at full level and full strength. 255 is the maximum; lower it for a softer "
         "controller.", "int", 255, 60, 255),
-    Mod("turbo_factor", "Turbo", "Turbo speed",
-        "Turbo period = menu turbo speed x this factor x 5 ms (stock 10). Smaller is faster: 4 makes "
-        "every menu speed 2.5 times as fast. Press and release stay 50/50.",
-        "choice", 10, choices=[2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 30]),
-    Mod("trigger_point", "Triggers", "Digital trigger press point",
-        "How far LT/RT must travel before the digital ZL/ZR (Switch) or trigger-button bit counts as "
-        "pressed, out of 255. Stock 16 (about 6%). Lower presses earlier. The analog trigger value "
-        "is not changed.", "int", 16, 1, 31),
-    Mod("idle_off_min", "Power", "Auto power-off when idle",
-        "Minutes without input before the controller sleeps (stock 10). 0 = never.",
-        "choice", 10, choices=[0, 3, 5, 10, 15, 20, 30, 45, 60, 120]),
-    Mod("force_off_s", "Power", "Forced power-off hold time",
-        "How long the power-off hold must be held before a forced shutdown (the manual's 'hold HOME "
-        "10 s'). Stock 10 s. Inferred from the 5 ms tick.", "int", 10, 4, 10, unit="s"),
-    Mod("snap_window", "Sticks", "Stick centre snap window",
-        "Raw stick counts around the centre (out of 65536) that snap to exactly centre, stock 2. "
-        "The window is tiny, so the effect is small; the real dead zone is in the controller menu. "
-        "Experimental: purpose inferred from the code.", "int", 2, 2, 16, experimental=True),
-    Mod("name_xinput_maker", "Names", "USB manufacturer name (XInput)",
-        "USB manufacturer string, stock 'Manba One'. Windows mostly shows its own 'Xbox 360 "
-        "Controller for Windows' name. Max 9 characters, padded with spaces.", "text", "Manba One", hi=9),
-    Mod("name_xinput_product", "Names", "USB product name (XInput)",
-        "USB product string, stock 'Controller'. Max 10 characters.", "text", "Controller", hi=10),
-    Mod("name_hid_product", "Names", "USB product name (DInput/HID)",
-        "Stock 'Gamepad'. Max 7 characters. Copied into the settings only when they are created: "
-        "needs a factory reset (LB+RB+BACK+START+X 4 s) to show.", "text", "Gamepad", hi=7),
-    Mod("name_bt_android", "Names", "Bluetooth name in Android mode",
-        "Stock 'Manba One BFM'. Max 13 characters. Needs a factory reset to show. The Switch "
-        "('Pro Controller') and iOS ('Xbox Wireless Controller') names are locked: consoles check them.",
+    Mod("idle_off_min", "Power", "Turn off when idle",
+        "Time without any input before the controller turns itself off.",
+        "choice", 10, choices=IDLE, labels=["never" if m == 0 else f"after {m} min" for m in IDLE]),
+    Mod("force_off_s", "Power", "Forced power-off hold",
+        "How long HOME must be held to force the controller off.", "int", 10, 4, 10, unit=" s"),
+    Mod("poll_hid_1ms", "Connection", "1 ms polling in DInput mode",
+        "The PC reads the controller every 1 ms instead of every 5 ms in DInput mode (BACK+START "
+        "5 s). XInput mode already uses 1 ms.", "bool", False),
+    Mod("poll_switch_1ms", "Connection", "1 ms polling in Switch Pro mode (cable)",
+        "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Useful on a "
+        "PC; a Switch console may expect 8 ms.", "bool", False, advanced=True),
+    Mod("snap_window", "Connection", "Stick centre snap",
+        "Stick readings this close to the centre (out of 65536) count as exactly centred. The dead "
+        "zone in the controller menu works on top of this.", "int", 2, 2, 16, advanced=True),
+    Mod("name_xinput_maker", "Names", "Manufacturer (XInput)",
+        "USB manufacturer name. Windows mostly shows its own 'Xbox 360 Controller for Windows'.",
+        "text", "Manba One", hi=9),
+    Mod("name_xinput_product", "Names", "Product (XInput)", "USB product name.",
+        "text", "Controller", hi=10),
+    Mod("name_hid_product", "Names", "Product (DInput)",
+        "Shows after a factory reset (LB+RB+BACK+START+X 4 s).", "text", "Gamepad", hi=7),
+    Mod("name_bt_android", "Names", "Bluetooth name (Android mode)",
+        "Shows after a factory reset. The Switch and iOS names are fixed: consoles check them.",
         "text", "Manba One BFM", hi=13),
-    Mod("led_mode", "LEDs", "Custom 10-LED pattern",
-        "Your own colour for each of the 10 LEDs, scaled by the menu brightness. 'multicolour' "
-        "replaces only the menu colour that sends black (0,0,0); 'every colour' replaces 'Always on' "
-        "for any colour you pick in the menu. Breathing and Close keep working.",
-        "choice", "off", choices=["off", "multicolour only", "every colour"], experimental=True),
-    Mod("led_colors", "LEDs", "Pattern colours (LED 1-10)", "", "leds",
+    Mod("led_mode", "LEDs", "Custom LED pattern",
+        "Your own colour for each of the 10 LEDs, dimmed by the menu brightness. Breathing and Off "
+        "keep working.", "choice", "off", choices=["off", "multicolour only", "every colour"],
+        labels=["stock colours", "instead of the multicolour setting", "instead of every colour"],
+        advanced=True),
+    Mod("led_colors", "LEDs", "LED 1-10", "", "leds",
         ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
-         "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff"], experimental=True),
+         "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff"], advanced=True),
 ]
 BY_KEY = {m.key: m for m in MODS}
+GROUPS = ["Buttons", "Rumble", "Power", "Connection", "Names", "LEDs"]
 
 LED_ENTRY = 0x10013F5A       # start of the stock multicolour block (134 bytes)
 LED_BLOCK_LEN = 134
+LED_BRANCHES = 14            # the three c.bnez in front of it
 LED_RETURN = 0x10013EB4      # per-LED scaling and send
+LED_CODE_LEN = 76            # code bytes in front of the 30 colour bytes
 
 
 def _led_code(colors):
@@ -206,7 +294,6 @@ def _led_code(colors):
         lbu("a7", 0x372, "a1"),          # brightness byte of the LED settings (0x1136c + 6)
         lbu("a6", 0x649, "a1"),          # fade level used by the stock colour path
         auipc("a3", 0),                  # a3 = address of this instruction
-        b"",                             # addi a3 filled in below
         addi("a4", "zero", 0),
         lui("t0", 0x10),
         addi("t0", "t0", -0x1FF),        # 0xfe01 = 255 * 255
@@ -222,28 +309,19 @@ def _led_code(colors):
         sb("a0", 0, "a5"),
         addi("a4", "a4", 1),
     ])
-    head_len = len(code) + 4             # + the addi
-    loop_start = head_len
-    branch_at = loop_start + len(loop)
-    tail = bne("a4", "t1", loop_start - branch_at)
+    head_len = len(code) + 4             # + the addi a3 below
+    branch_at = head_len + len(loop)
     jal_at = branch_at + 4
-    tail += jal("zero", LED_RETURN - (LED_ENTRY + jal_at))
     data_at = jal_at + 4
     auipc_at = 12
-    parts = code[:16] + addi("a3", "a3", data_at - auipc_at) + code[16:]
-    blob = parts + loop + tail
-    assert len(blob) == data_at
-    grb = b""
+    blob = (code[:16] + addi("a3", "a3", data_at - auipc_at) + code[16:] + loop
+            + bne("a4", "t1", head_len - branch_at) + jal("zero", LED_RETURN - (LED_ENTRY + jal_at)))
+    assert len(blob) == data_at == LED_CODE_LEN
     for c in colors:
         r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
-        grb += bytes((g, r, b))
-    blob += grb
+        blob += bytes((g, r, b))
     assert len(blob) <= LED_BLOCK_LEN, len(blob)
     return blob + b"\x00" * (LED_BLOCK_LEN - len(blob))
-
-
-def _usb_string(text):
-    return bytes((len(text) * 2 + 2, 3)) + text.encode("utf-16-le")
 
 
 def _check_name(value, limit, label):
@@ -256,125 +334,147 @@ def _check_name(value, limit, label):
     return value.ljust(limit)
 
 
-def _check_int(mod, value):
-    if mod.kind == "choice":
+def _check(mod, value):
+    if mod.kind == "bool":
+        if not isinstance(value, bool):
+            raise ModError(f"{mod.title}: need true or false")
+    elif mod.kind == "choice":
         if value not in mod.choices:
-            raise ModError(f"{mod.title}: {value} is not one of {mod.choices}")
-    elif not (isinstance(value, int) and mod.lo <= value <= mod.hi):
-        raise ModError(f"{mod.title}: {value} is outside {mod.lo}-{mod.hi}")
+            raise ModError(f"{mod.title}: {value!r} is not one of {mod.choices}")
+    elif mod.kind == "int":
+        if not (isinstance(value, int) and not isinstance(value, bool) and mod.lo <= value <= mod.hi):
+            raise ModError(f"{mod.title}: {value!r} is outside {mod.lo}-{mod.hi}")
+    elif mod.kind == "text":
+        _check_name(value, mod.hi, mod.title)
+    elif mod.kind == "leds":
+        if not (isinstance(value, list) and len(value) == 10 and all(
+                isinstance(c, str) and len(c) == 7 and c[0] == "#"
+                and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]) for c in value)):
+            raise ModError("LED pattern: need 10 colours like #ff8000")
     return value
 
 
-def apply(xcod, settings):
-    """Return (patched xcod bytes, list of (label, offset, old, new)) for ``settings`` {key: value}.
+def _idle_units(minutes):
+    return -(-(minutes * 60000 // TICK_MS) // 4096)
 
-    Keys left out, or equal to the stock value, change nothing.
+
+def apply(xcod, settings):
+    """Return (patched xcod, [(label, offset, old, new)]) for ``settings`` {key: value}.
+
+    ``xcod`` must be stock V2.21: every site is checked to hold its stock bytes
+    before anything changes. Keys left out, or equal to stock, change nothing.
     """
-    data = bytearray(xcod)
-    changes = []
-    s = {m.key: settings.get(m.key, m.default) for m in MODS}
     unknown = set(settings) - set(BY_KEY)
     if unknown:
         raise ModError(f"unknown settings: {', '.join(sorted(unknown))}")
+    s = {m.key: _check(m, settings.get(m.key, m.default)) for m in MODS}
+    data = bytearray(xcod)
+    for site in SITES.values():
+        if not site.is_stock(data):
+            raise ModError("this firmware is not stock V2.21 (a patch site differs); start from the "
+                           "stock updater")
+    changes = []
 
+    def put(site, rel, new, label):
+        at = SITES[site].find(data) + rel
+        old = bytes(data[at:at + len(new)])
+        data[at:at + len(new)] = new
+        if old != new:
+            changes.append((label, at, old, bytes(new)))
+
+    if s["macro_passthrough"]:
+        put("passthrough", 0, addi("zero", "zero", 0), "macro pass-through")
     if s["poll_hid_1ms"]:
-        at = locate(data, "070581034000050705010340000a", 6, "05")
-        put(data, at, b"\x01", changes, "DInput polling 5 ms -> 1 ms")
+        put("poll_hid", 0, b"\x01", "DInput polling 5 ms -> 1 ms")
     if s["poll_switch_1ms"]:
-        at = locate(data, "0705810340000807050103400008", 6, "08")
-        put(data, at, b"\x01", changes, "Switch Pro polling 8 ms -> 1 ms")
+        put("poll_switch", 0, b"\x01", "Switch Pro polling 8 ms -> 1 ms")
 
-    rmin = _check_int(BY_KEY["rumble_min"], s["rumble_min"])
-    rmax = _check_int(BY_KEY["rumble_max"], s["rumble_max"])
+    rmin, rmax = s["rumble_min"], s["rumble_max"]
     if rmin > rmax:
         raise ModError("Rumble: the weakest level is above the strongest")
     if (rmin, rmax) != (40, 255):
-        at = locate(data, "c56783c7f732a1c31307700db385e502", 8, "1307700d")
-        put(data, at, addi("a4", "zero", rmax - rmin), changes, f"rumble gain {rmax - rmin}")
-        at = locate(data, "938717e0b3c5f5029385850293f5f50f", 8, "93858502")
-        put(data, at, addi("a1", "a1", rmin), changes, f"rumble start {rmin}")
+        put("rumble_gain", 0, addi("a4", "zero", rmax - rmin), f"rumble gain {rmax - rmin}")
+        put("rumble_start", 0, addi("a1", "a1", rmin), f"rumble start {rmin}")
 
-    factor = _check_int(BY_KEY["turbo_factor"], s["turbo_factor"])
-    if factor != 10:
-        at = locate(data, "e6fc45678356671e15474565", 8, "1547")
-        put(data, at, c_li("a4", factor // 2), changes, f"turbo press time x{factor // 2}")
-        at = locate(data, "01c77d57a384e700a947b386", 8, "a947")
-        put(data, at, c_li("a5", factor), changes, f"turbo period x{factor}")
-        at = locate(data, "9dc3c56683d6661e29464567", 8, "2946")
-        put(data, at, c_li("a2", factor), changes, f"turbo period x{factor} (timer)")
+    f = s["turbo_factor"]
+    if f != 10:
+        put("turbo_press", 0, c_li("a4", f // 2), f"turbo press time x{f // 2}")
+        put("turbo_period", 0, c_li("a5", f), f"turbo period x{f}")
+        put("turbo_timer", 0, c_li("a2", f), f"turbo period x{f} (timer)")
 
-    point = _check_int(BY_KEY["trigger_point"], s["trigger_point"])
-    if point != 16:
-        at = locate(data, "03478400a304a400c14663f8", 8, "c146")
-        put(data, at, c_li("a3", point), changes, f"trigger press point {point}")
+    if s["trigger_point"] != 16:
+        put("trigger", 0, c_li("a3", s["trigger_point"]), f"trigger press point {s['trigger_point']}")
 
-    minutes = _check_int(BY_KEY["idle_off_min"], s["idle_off_min"])
+    minutes = s["idle_off_min"]
     if minutes == 0:
-        at = locate(data, "070683c7c43493e707f82386", 6, "93e707f8")
-        put(data, at, ori("a5", "a5", 0), changes, "auto power-off disabled")
+        put("idle_enable", 0, ori("a5", "a5", 0), "auto power-off disabled")
     elif minutes != 10:
-        ticks = minutes * 60000 // TICK_MS
-        units = -(-ticks // 4096)
-        at = locate(data, "23a4070683a6870675671307074cc564", 8, "75671307074c")
-        put(data, at, lui("a4", units) + C_NOP, changes,
+        units = _idle_units(minutes)
+        put("idle_ticks", 0, lui("a4", units) + C_NOP,
             f"auto power-off {units * 4096 * TICK_MS / 60000:.1f} min")
 
-    secs = _check_int(BY_KEY["force_off_s"], s["force_off_s"])
-    if secs != 10:
-        at = locate(data, "c207c1832315f7301307f07c6375", 8, "1307f07c")
-        put(data, at, addi("a4", "zero", secs * 1000 // TICK_MS - 1), changes, f"forced power-off {secs} s")
+    if s["force_off_s"] != 10:
+        put("force_off", 0, addi("a4", "zero", s["force_off_s"] * 1000 // TICK_MS - 1),
+            f"forced power-off {s['force_off_s']} s")
 
-    k = _check_int(BY_KEY["snap_window"], s["snap_window"])
+    k = s["snap_window"]
     if k != 2:
-        at = locate(data, "83d68d05617613052600aa96c206c1828d4563ee", 6, "13052600")
-        put(data, at, addi("a0", "a2", k), changes, f"left stick snap +-{k}")
-        put(data, at + 10, c_li("a1", 2 * k - 1), changes, "left stick snap window")
-        at = locate(data, "03574900e176938526002e97420741830d46636e", 6, "93852600")
-        put(data, at, addi("a1", "a3", k), changes, f"right stick snap +-{k}")
-        put(data, at + 10, c_li("a2", 2 * k - 1), changes, "right stick snap window")
+        put("snap_left", 0, addi("a0", "a2", k), f"left stick snap +-{k}")
+        put("snap_left", 10, c_li("a1", 2 * k - 1), "left stick snap window")
+        put("snap_right", 0, addi("a1", "a3", k), f"right stick snap +-{k}")
+        put("snap_right", 10, c_li("a2", 2 * k - 1), "right stick snap window")
 
-    for key, stock, old_hex in [
-        ("name_xinput_maker", "Manba One", None),
-        ("name_xinput_product", "Controller", None),
-        ("name_hid_product", "Gamepad", None),
-    ]:
+    for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
         mod = BY_KEY[key]
-        value = s[key]
-        if value == stock:
-            continue
-        new = _check_name(value, mod.hi, mod.title)
-        old = _usb_string(stock)
-        at = locate(data, old.hex(), 0, old.hex())
-        put(data, at, _usb_string(new), changes, f"{mod.title}: '{value}'")
+        if s[key] != mod.default:
+            put(key, 0, _usb_string(_check_name(s[key], mod.hi, mod.title)), f"{mod.title}: '{s[key]}'")
     if s["name_bt_android"] != "Manba One BFM":
-        new = _check_name(s["name_bt_android"], 13, "Bluetooth name")
-        at = locate(data, b"Manba One BFM\x00\x00\x00Gamepad_Touch".hex(), 0, b"Manba One BFM".hex())
-        put(data, at, new.encode("ascii"), changes, f"Android Bluetooth name: '{s['name_bt_android']}'")
+        put("name_bt_android", 0, _check_name(s["name_bt_android"], 13, "Bluetooth name").encode(),
+            f"Android Bluetooth name: '{s['name_bt_android']}'")
 
-    mode = _check_int(BY_KEY["led_mode"], s["led_mode"])
-    if mode != "off":
-        colors = s["led_colors"]
-        if len(colors) != 10 or not all(isinstance(c, str) and len(c) == 7 and c[0] == "#"
-                                        and all(ch in "0123456789abcdefABCDEF" for ch in c[1:])
-                                        for c in colors):
-            raise ModError("LED pattern: need 10 colours like #ff8000")
-        stock_block = ("4147fd57a301e400b7e60410154723840438a300f400230104002302f400a302040023"
-                       "03f400a303f40023040400a304f40023050400a30504002306f400a30604002307f400"
-                       "938484383a860d489386c62aa945b377c70205071377f70f8d04b307f640b3870703b6"
-                       "9703c557152386a40003c5471583c76715a386a4002387f400e319b7fc")
-        at = locate(data, stock_block, 0, stock_block)
-        put(data, at, _led_code(colors), changes, "custom LED pattern")
-        if mode == "every colour":
-            # lbu a4 / c.bnez a4 / lbu a2 / c.bnez a2 / lbu a3 / c.bnez a3 at 0x10013f44:
-            # the three 'colour is not black' branches fall through to the pattern instead
-            ctx = "03c716009385c53659eb03c6260041ea83c63600c9e6"
-            at = locate(data, ctx, 8, "59eb")
-            for rel, old in ((0, "59eb"), (6, "41ea"), (12, "c9e6")):
-                if bytes(data[at + rel:at + rel + 2]).hex() != old:
-                    raise ModError("unexpected bytes at the LED colour branches")
-                put(data, at + rel, C_NOP, changes, "LED pattern for every colour" if rel == 0 else "")
+    if s["led_mode"] != "off":
+        put("leds", LED_BRANCHES, _led_code(s["led_colors"]), "custom LED pattern")
+        if s["led_mode"] == "every colour":
+            # c.bnez a4 / c.bnez a2 / c.bnez a3: 'colour is not black' now falls through
+            for rel in (0, 6, 12):
+                put("leds", rel, C_NOP, "LED pattern for every colour" if rel == 0 else "")
     return bytes(data), [c for c in changes if c[0]]
 
 
+def read(xcod):
+    """Return the settings a stock or modded V2.21 XCOD holds."""
+    r = {key: site.read(xcod) for key, site in SITES.items()}
+    s = {"macro_passthrough": r["passthrough"] == addi("zero", "zero", 0),
+         "poll_hid_1ms": r["poll_hid"] == b"\x01",
+         "poll_switch_1ms": r["poll_switch"] == b"\x01",
+         "rumble_min": imm_i(r["rumble_start"])}
+    s["rumble_max"] = imm_i(r["rumble_gain"]) + s["rumble_min"]
+    s["turbo_factor"] = imm_ci(r["turbo_period"])
+    s["trigger_point"] = imm_ci(r["trigger"])
+    if r["idle_enable"] == ori("a5", "a5", 0):
+        s["idle_off_min"] = 0
+    elif r["idle_ticks"].hex() == SITES["idle_ticks"].stock:
+        s["idle_off_min"] = 10
+    else:
+        units = imm_u(r["idle_ticks"])
+        s["idle_off_min"] = next((m for m in IDLE if m and _idle_units(m) == units),
+                                 round(units * 4096 * TICK_MS / 60000))
+    s["force_off_s"] = (imm_i(r["force_off"]) + 1) * TICK_MS // 1000
+    s["snap_window"] = imm_i(r["snap_left"])
+    for key in ("name_xinput_maker", "name_xinput_product", "name_hid_product"):
+        s[key] = r[key][2:].decode("utf-16-le").rstrip()
+    s["name_bt_android"] = r["name_bt_android"].decode("ascii", "replace").rstrip()
+    block = r["leds"][LED_BRANCHES:]
+    if block.hex() == SITES["leds"].stock[LED_BRANCHES * 2:]:
+        s["led_mode"], s["led_colors"] = "off", list(BY_KEY["led_colors"].default)
+    elif block[:LED_CODE_LEN] == _led_code(["#000000"] * 10)[:LED_CODE_LEN]:
+        grb = block[LED_CODE_LEN:LED_CODE_LEN + 30]
+        s["led_colors"] = [f"#{grb[i + 1]:02x}{grb[i]:02x}{grb[i + 2]:02x}" for i in range(0, 30, 3)]
+        s["led_mode"] = "every colour" if r["leds"][:2] == C_NOP else "multicolour only"
+    else:
+        raise ModError("the LED code is neither stock nor made by this tool")
+    return s
+
+
 def stock_settings():
-    return {m.key: m.default for m in MODS}
+    return {m.key: (list(m.default) if isinstance(m.default, list) else m.default) for m in MODS}

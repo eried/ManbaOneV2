@@ -31,9 +31,11 @@ timestamps and compares a macro's recording with its replay (see
 [Measuring it](updater/README.md#measuring-it-record-and-replay-timing)).
 
 `python tools\manba_modder.py` opens a window to build an updater with your
-own tweaks: 1 ms polling, rumble, turbo speed, trigger point, auto power-off,
-names, and (advanced) a custom LED pattern. Only the macro pass-through has
-been tested on hardware so far; see
+own settings: macro pass-through, turbo speed, trigger point, rumble, auto
+power-off, 1 ms polling, names, and (advanced) a custom LED pattern. It loads
+and saves settings, reads them back from any updater it built, and offers to
+start the new updater at the end. Only the macro pass-through has been flashed
+so far; see
 [the modder notes](updater/README.md#modder-build-an-updater-with-your-own-tweaks).
 
 [firmware/MAP.md](firmware/MAP.md) maps what the main firmware does and where
