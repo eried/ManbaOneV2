@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 # ----------------------------------------------------------------------------- RISC-V encoders
 REG = {"zero": 0, "ra": 1, "sp": 2, "t0": 5, "t1": 6, "s0": 8, "s1": 9, "a0": 10, "a1": 11,
-       "a2": 12, "a3": 13, "a4": 14, "a5": 15, "a6": 16, "a7": 17}
+       "a2": 12, "a3": 13, "a4": 14, "a5": 15, "a6": 16, "a7": 17, "s2": 18, "s7": 23}
 
 
 def _u32(v):
@@ -243,6 +243,20 @@ SITES = {
     # center snap, left and right stick: addi ...,k ... c.li ...,2k-1
     "snap_left": Site("83d68d056176", "13052600aa96c206c1828d45", "63ee"),
     "snap_right": Site("03574900e176", "938526002e97420741830d46", "636e"),
+    # 0x10017288 / 0x1001738c + 0x10017392: stick_map's outer dead zone, 0x1400 of 0x7fff, for the
+    # left and right stick (c.lui 1 + addi 0x400; the other stick_map callers pass 0)
+    "outer_left": Site("03c8570093178700", "056713070740", "3e9793078eda83d6"),
+    "outer_right": Site("0348dc00b3ecec00", "856603478c0093860640", "220e03d6670283d5"),
+    # 0x10017760 / 0x10017768: the default response curve word 0x506ea0c8 (knots 80->110,
+    # 160->200), used while the menu's stick flag bit 3 is clear (the factory setting)
+    "curve": Site("154321691a99d1bc", "b7ab6e5013090010938b8b0c", "f9b4239c0d0461b6"),
+    # 0x1004e54c: D-pad cleanup table (index: bits down, up, right, left), used before every report
+    "dpad_table": Site("1415161700000000", "000102020405060608090a0a08090a0a", "0a0d000b0c000e10"),
+    # 0x10018024: c.li a4,5, the battery percent at or below which the controller turns off
+    "battery_off": Site("043423800732f9b5", "1547", "c5666376f70483c7"),
+    # 0x10015642 / 0x100156fe: full-press point of LT / RT while their trigger stop is switched on
+    "stop_lt": Site("894701476380f50c", "93070012", "9376f500c5658606"),
+    "stop_rt": Site("0708c207c18331bf", "93070023", "91b705052304ae32"),
     # USB string descriptors and the Android-mode Bluetooth name
     "name_xinput_maker": Site("", _usb_string("Manba One").hex(), "040309041a0330003000"),
     "name_xinput_product": Site("10033100310038003700410038003900", _usb_string("Controller").hex(),
@@ -322,6 +336,12 @@ TURBO = [4, 6, 8, 10, 12, 14, 16, 20, 24, 30]   # 2 never presses at the lowest 
 STOCK_PATTERN = ("#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
                  "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff")
 IDLE = [0, 3, 5, 10, 15, 20, 30, 45, 60, 120]
+OUTER = [0x1400, 0x1000, 0xA00, 0x500]
+DPAD = {"stock": "000102020405060608090a0a08090a0a",
+        "vertical": "00010202040102020801020208010202",
+        "horizontal": "00010202040404040808080808080808"}
+DUTY = [0.25, 0.5, 0.75]
+STOP = [0.5, 0.75, 1.0, 1.5, 2.0]
 
 
 RAINBOW_SPEEDS = [1.0, 0.75, 0.5, 0.25]
@@ -351,9 +371,23 @@ MODS = [
     Mod("turbo_factor", "Buttons", "Turbo speed",
         "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
+    Mod("turbo_duty", "Buttons", "Turbo press time",
+        "How much of each turbo cycle the button stays pressed.", "choice", 0.5, choices=DUTY,
+        labels=["25% of the cycle", "50% of the cycle", "75% of the cycle"]),
     Mod("trigger_point", "Buttons", "Trigger press point",
         "How far LT/RT must travel before they count as a digital press (ZL/ZR on Switch). Lower "
         "presses earlier. The analog trigger value does not change.", "int", 16, 1, 31),
+    Mod("stick_outer", "Sticks", "Full stick at",
+        "How far the sticks travel before they report 100%. Stock reaches it at about 84% of the "
+        "calibrated range; the menu's dead zone works on top of this.", "choice", 0x1400, choices=OUTER,
+        labels=["84% of the travel", "87% of the travel", "91% of the travel", "95% of the travel"]),
+    Mod("stick_curve", "Sticks", "Stick response",
+        "Stock boosts small movements: 10% of the travel gives 15%, half gives 74%. Linear gives 13% and "
+        "64%. The curve set in the controller menu still applies on top.", "choice", "boosted",
+        choices=["boosted", "linear"], labels=["Boosted", "Linear"]),
+    Mod("dpad", "Sticks", "D-pad diagonals",
+        "4-way removes diagonals: when two directions are held, one of them wins.", "choice", "stock",
+        choices=list(DPAD), labels=["Allowed", "4-way, up and down win", "4-way, left and right win"]),
     Mod("rumble_min", "Rumble", "Weakest rumble",
         "Motor power at the lowest level, out of 255. Raise it if light rumble is too faint.",
         "int", 40, 0, 200),
@@ -366,12 +400,19 @@ MODS = [
     Mod("force_off_s", "Power", "Forced power-off hold",
         "How long HOME must be held to force the controller off.", "int", 10, 4, 10, unit=" s",
         hidden=True),
+    Mod("battery_off", "Power", "Turn off at battery level",
+        "Without a cable, the controller turns itself off when the battery reaches this level.",
+        "int", 5, 2, 10, unit="%"),
     Mod("poll_hid_1ms", "Connection", "1 ms polling in DInput mode",
         "The PC reads the controller every 1 ms instead of every 5 ms in DInput mode (BACK+START "
         "5 s). XInput mode already uses 1 ms.", "bool", False),
     Mod("poll_switch_1ms", "Advanced", "1 ms polling in Switch Pro mode (cable)",
         "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Useful on a "
         "PC; a Switch console may expect 8 ms.", "bool", False, advanced=True),
+    Mod("trigger_stop", "Advanced", "Trigger stop press point",
+        "With the trigger stops switched on, how far LT and RT move before they count as fully pressed, "
+        "compared with stock. Too high and they never press in that mode.", "choice", 1.0, choices=STOP,
+        labels=["0.5x (earlier)", "0.75x", "1x", "1.5x", "2x (later)"], advanced=True),
     Mod("snap_window", "Advanced", "Stick center snap",
         "Window around the stick center (out of 65536) where the stock code adjusts Y. Smaller than "
         "one step of an 8-bit report; off when the menu dead zone is set.", "int", 2, 2, 16,
@@ -408,7 +449,7 @@ for _m in MODS:
         _m.default = {"frames": [list(STOCK_PATTERN)], "ms": 200, "fade": False, "menu_color": False,
                       "react": "none"}
 BY_KEY = {m.key: m for m in MODS}
-GROUPS = ["Buttons", "Light Show", "Rumble", "Power", "Connection", "Names", "Advanced"]
+GROUPS = ["Buttons", "Light Show", "Sticks", "Rumble", "Power", "Connection", "Names", "Advanced"]
 
 LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
 LED_BLOCK_LEN = 134
@@ -1006,9 +1047,11 @@ def _writes(s, legacy=False):
             put("rumble_gain0", 0, addi("a4", "zero", rmax - rmin), f"rumble gain {rmax - rmin} (motor 2)")
         put("rumble_start", 0, addi("a1", "a1", rmin), f"rumble start {rmin}")
 
-    f = s["turbo_factor"]
+    f, duty = s["turbo_factor"], s["turbo_duty"]
+    if f != 10 or duty != 0.5:
+        k = f - round(f * duty)          # released while the counter <= speed x k, pressed after
+        put("turbo_press", 0, c_li("a4", k), f"turbo pressed {round(100 * duty)}% of the cycle")
     if f != 10:
-        put("turbo_press", 0, c_li("a4", f // 2), f"turbo press time x{f // 2}")
         put("turbo_period", 0, c_li("a5", f), f"turbo period x{f}")
         put("turbo_timer", 0, c_li("a2", f), f"turbo period x{f} (timer)")
         if not legacy:
@@ -1048,6 +1091,26 @@ def _writes(s, legacy=False):
     if s["name_bt_android"] != "Manba One BFM":
         put("name_bt_android", 0, _check_name(s["name_bt_android"], 13, "Bluetooth name").ljust(13).encode(),
             f"Android Bluetooth name: '{s['name_bt_android']}'")
+
+    v = s["stick_outer"]
+    if v != 0x1400:
+        hi, lo = (True, v - 0x1000) if v >= 0x800 else (False, v)
+        put("outer_left", 0, (bytes.fromhex("0567") if hi else c_li("a4", 0)) + addi("a4", "a4", lo),
+            f"stick outer dead zone {v:#x}")
+        if not hi:
+            put("outer_right", 0, c_li("a3", 0), "")
+        put("outer_right", 6, addi("a3", "a3", lo), "")
+    if s["stick_curve"] == "linear":
+        put("curve", 0, lui("s7", 0x5555B), "linear stick response")
+        put("curve", 8, addi("s7", "s7", -0x556), "")
+    if s["dpad"] != "stock":
+        put("dpad_table", 0, bytes.fromhex(DPAD[s["dpad"]]), f"D-pad 4-way ({s['dpad']} wins)")
+    if s["battery_off"] != 5:
+        put("battery_off", 0, c_li("a4", s["battery_off"]), f"turn off at {s['battery_off']}% battery")
+    m = s["trigger_stop"]
+    if m != 1.0:
+        put("stop_lt", 0, addi("a5", "zero", round(0x120 * m)), f"trigger stop press point x{m:g}")
+        put("stop_rt", 0, addi("a5", "zero", round(0x230 * m)), "")
 
     speed = s["rainbow_speed"]
     if speed != 1.0:
@@ -1105,7 +1168,16 @@ def read(xcod):
     if s["turbo_factor"] == 2:
         raise ModError("this updater has turbo 5x faster, an option removed because it never "
                        "presses at the lowest menu speed; rebuild it with this version")
+    k = imm_ci(r["turbo_press"])
+    f = s["turbo_factor"]
+    s["turbo_duty"] = min(DUTY, key=lambda d: abs((f - k) / f - d))
     s["trigger_point"] = imm_ci(r["trigger"])
+    lo = imm_i(r["outer_left"][2:])
+    s["stick_outer"] = lo + 0x1000 if r["outer_left"][:2] == bytes.fromhex("0567") else lo
+    s["stick_curve"] = "linear" if r["curve"][:4] == lui("s7", 0x5555B) else "boosted"
+    s["dpad"] = next((k_ for k_, v in DPAD.items() if bytes.fromhex(v) == r["dpad_table"]), "stock")
+    s["battery_off"] = imm_ci(r["battery_off"])
+    s["trigger_stop"] = min(STOP, key=lambda m: abs(imm_i(r["stop_lt"]) - 0x120 * m))
     if r["idle_enable"] == ori("a5", "a5", 0):
         s["idle_off_min"] = 0
     elif r["idle_ticks"].hex() == SITES["idle_ticks"].stock:
