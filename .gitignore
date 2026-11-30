@@ -3,3 +3,4 @@ __pycache__/
 .playwright-mcp/
 usb_watch_*.jsonl
 updater/ManbaOne_V2.21_*.exe
+tools/_build.py
