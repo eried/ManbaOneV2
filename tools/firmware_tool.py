@@ -177,12 +177,14 @@ def unpack(data, output):
     return summary
 
 
-def build_patched(source, names, keep_version_check=False):
+def build_patched(source, names, keep_version_check=False, edit=None):
     """Apply behaviour patches; returns (output bytes, applied patches, updater branch or None).
 
     For an updater executable the patched FOT replaces the embedded one in
     place and, unless ``keep_version_check``, the version check is reversed
-    so the same version can be installed again.
+    so the same version can be installed again. ``edit``, if given, is called
+    with the patched sections ({name: plaintext}) and returns new sections
+    (used by tools/mods.py).
     """
     import patches
     from bluetrum import problems, repack_fot, unpack_fot
@@ -194,6 +196,10 @@ def build_patched(source, names, keep_version_check=False):
         raise ValueError("input image fails its own checks: " + ", ".join(issues))
     plain = {name: section["data"] for name, section in original["sections"].items()}
     patched, applied = patches.apply(plain, names)
+    if edit is not None:
+        patched = edit(dict(patched))
+        if set(patched) != set(plain) or any(len(patched[n]) != len(plain[n]) for n in plain):
+            raise ValueError("an edit changed the section layout")
     new_fot = repack_fot(fot, {n: d for n, d in patched.items() if d != plain[n]})
     result = unpack_fot(new_fot)
     issues = problems(result)

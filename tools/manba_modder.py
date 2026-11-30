@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Manba One V2 modder: pick tweaks in a window, get an updater .exe.
+
+The window builds a patched copy of the stock updater and, at the end, can
+start it for you; the updater then flashes as usual (controller off, hold LS,
+plug in, click through). To go back, run
+updater\\ManbaOne_V2.21_modded_to_update_already_updated.exe.
+
+Settings are saved to and loaded from JSON, and can also be loaded from any
+updater .exe (stock or built here): the values are read from its firmware.
+
+  python tools\\manba_modder.py                                  # window
+  python tools\\manba_modder.py --settings my.json --out my.exe  # no window
+  python tools\\manba_modder.py --read some_updater.exe          # show its settings
+
+Settings files are JSON: {"macro_passthrough": true, "rumble_min": 60, ...};
+keys are listed with --list, and keys left out stay stock. Standard library
+only (tkinter).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import firmware_tool  # noqa: E402
+import mods  # noqa: E402
+
+FROZEN = getattr(sys, "frozen", False)          # the release .exe (PyInstaller)
+if FROZEN:
+    ROOT = Path(sys.executable).resolve().parent
+    OUT_DIR = ROOT                              # builds go next to the .exe
+    STOCK_UPDATER = Path(sys._MEIPASS) / "ManbaOne_V2.21.exe"    # bundled stock updater
+else:
+    ROOT = Path(__file__).resolve().parent.parent
+    OUT_DIR = ROOT / "updater"
+    STOCK_UPDATER = OUT_DIR / "ManbaOne_V2.21.exe"
+STOCK_SHA256 = "8ee648c9d5edbc34632089fef045205fa88e7ad1cae28e077c879b54e1f59f84"
+RECOVERY = "ManbaOne_V2.21_modded_to_update_already_updated.exe"
+PROTECTED = {"ManbaOne_V2.21.exe", "ManbaOne_V2.21_macro_passthrough.exe", RECOVERY}
+ISSUES = "https://github.com/eried/ManbaOneV2/issues"
+DOWNLOAD_PAGE = "https://www.manba.cc/pages/manba-one-connection-of-switch2"
+DOWNLOAD_FOLDER = "https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu"
+GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba's page "
+          f"{DOWNLOAD_PAGE} or their download folder {DOWNLOAD_FOLDER}")
+START = {"macro_passthrough": True}     # the window opens with what is on the controller now
+
+
+def build(source_path, settings):
+    """Return (exe bytes, list of change lines). Raises ValueError/ModError on any problem."""
+    if not Path(source_path).is_file():
+        raise FileNotFoundError(f"{source_path} not found. {GET_IT}")
+    source = Path(source_path).read_bytes()
+    if hashlib.sha256(source).hexdigest() != STOCK_SHA256:
+        raise ValueError(f"{source_path} is not the stock ManbaOne_V2.21.exe (SHA-256 differs). "
+                         + GET_IT)
+    report = []
+
+    def edit(sections):
+        new, changes = mods.apply(sections["XCOD"], settings)
+        report.extend(label for label, *_ in changes)
+        sections["XCOD"] = new
+        return sections
+
+    exe, _applied, _branch = firmware_tool.build_patched(source, [], edit=edit)
+    return exe, report
+
+
+def read_updater(path):
+    """Settings held by the firmware inside an updater .exe or FOT image."""
+    from bluetrum import problems, unpack_fot
+    image = unpack_fot(firmware_tool.load_fot(Path(path).read_bytes()))
+    issues = problems(image)
+    if issues:
+        raise ValueError("the firmware in this file fails its checks: " + ", ".join(issues))
+    return mods.read(image["sections"]["XCOD"]["data"])
+
+
+def load_settings(path):
+    """Full settings from an updater .exe or a JSON file (missing keys = stock)."""
+    path = Path(path)
+    if path.suffix.lower() == ".exe" or path.read_bytes()[:2] == b"MZ":
+        return read_updater(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if "settings" in data:                     # older files: {"settings": {...}, "macro_passthrough": ...}
+        data = dict(data["settings"], macro_passthrough=data.get("macro_passthrough", False))
+    unknown = set(data) - set(mods.BY_KEY)
+    if unknown:
+        raise ValueError(f"unknown settings in {path.name}: {', '.join(sorted(unknown))}")
+    settings = mods.stock_settings()
+    settings.update(data)
+    return settings
+
+
+def save_settings(path, settings):
+    Path(path).write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+
+
+def changed(settings):
+    """Only the values that differ from stock."""
+    return {k: v for k, v in settings.items() if v != mods.BY_KEY[k].default}
+
+
+def write_output(out, exe, overwrite=False):
+    out = Path(out)
+    if out.name in PROTECTED and out.resolve().parent in (OUT_DIR.resolve(), (ROOT / "updater").resolve()):
+        raise FileExistsError(f"{out.name} is one of the original updaters; pick another name")
+    if out.exists() and not overwrite:
+        raise FileExistsError(f"{out} already exists; pick a new name")
+    out.write_bytes(exe)
+    return hashlib.sha256(exe).hexdigest()
+
+
+def update_mode_present():
+    """True/False if the controller's update-mode disk (8087:1024) is plugged in, None if unknown."""
+    try:
+        import usb_watch
+        return any("VID_8087&PID_1024" in i.upper() for i in usb_watch.present_ids())
+    except Exception:
+        return None
+
+
+def start_updater(path):
+    path = Path(path)
+    try:
+        os.startfile(str(path), cwd=str(path.parent))    # Python 3.10+; asks for admin if needed
+    except TypeError:
+        os.startfile(str(path))
+
+
+# ----------------------------------------------------------------------------- window
+def run_gui():
+    import tkinter as tk
+    from tkinter import colorchooser, filedialog, messagebox, ttk
+
+    try:                                   # sharp text on scaled screens (the .exe has no manifest for it)
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+    root = tk.Tk()
+    root.title("Manba One V2 modder (EXPERIMENTAL) - firmware V2.21")
+    root.geometry(f"880x{min(980, root.winfo_screenheight() - 120)}")
+    root.minsize(700, 500)
+    style = ttk.Style()
+    try:
+        style.theme_use("vista")
+    except tk.TclError:
+        pass
+    style.configure("Changed.TLabel", foreground="#0050c0")
+    style.configure("Changed.TCheckbutton", foreground="#0050c0")
+
+    import webbrowser
+    warn = ttk.Frame(root, padding=(8, 6, 8, 0))
+    warn.pack(fill="x")
+    ttk.Label(warn, text="EXPERIMENTAL: flashing can leave the controller unusable; use at your own risk. "
+              "Report results in", foreground="#b00000").pack(side="left")
+    issues = ttk.Label(warn, text="GitHub issues", foreground="#0050c0", cursor="hand2",
+                       font=("Segoe UI", 9, "underline"))
+    issues.pack(side="left", padx=(4, 0))
+    issues.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
+
+    top = ttk.Frame(root, padding=8)
+    top.pack(fill="x")
+    ttk.Label(top, text="Stock updater:").pack(side="left")
+    src = tk.StringVar(value=str(STOCK_UPDATER))
+    ttk.Button(top, text="...", width=3, command=lambda: src.set(
+        filedialog.askopenfilename(filetypes=[("Updater", "*.exe")]) or src.get())).pack(side="right")
+    if FROZEN:
+        ttk.Label(top, text="built in (ManbaOne_V2.21.exe); choose another with ...",
+                  foreground="#555").pack(side="left", padx=4)
+    else:
+        ttk.Entry(top, textvariable=src, width=20).pack(side="left", padx=4, fill="x", expand=True)
+    links = ttk.Frame(root, padding=(8, 0, 8, 4))
+    if not FROZEN:
+        links.pack(fill="x")
+    ttk.Label(links, text="Don't have it? Download from", foreground="#555").pack(side="left")
+    for text, url in (("Manba's page", DOWNLOAD_PAGE), ("their Google Drive folder", DOWNLOAD_FOLDER)):
+        link = ttk.Label(links, text=text, foreground="#0050c0", cursor="hand2",
+                         font=("Segoe UI", 9, "underline"))
+        link.pack(side="left", padx=(4, 0))
+        link.bind("<Button-1>", lambda e, url=url: webbrowser.open(url))
+        if text.startswith("Manba"):
+            ttk.Label(links, text="or", foreground="#555").pack(side="left", padx=(4, 0))
+    ttk.Label(links, text="(V2.21 updater).", foreground="#555").pack(side="left", padx=(4, 0))
+
+    # bottom first, so it keeps its space when the window is small
+    bottom = ttk.Frame(root, padding=8)
+    bottom.pack(side="bottom", fill="x")
+
+    outer = ttk.Frame(root)
+    outer.pack(fill="both", expand=True)
+    canvas = tk.Canvas(outer, highlightthickness=0)
+    bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+    body = ttk.Frame(canvas, padding=(10, 0))
+    body.columnconfigure(0, weight=1)
+    body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    win = canvas.create_window((0, 0), window=body, anchor="nw")
+    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+    canvas.configure(yscrollcommand=bar.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    bar.pack(side="right", fill="y")
+    root.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
+
+    wrap = 740
+    show_adv = tk.BooleanVar(value=False)
+    widgets = {}          # key -> dict(get=..., set=..., mark=widget, item=frame)
+    group_frames = {}
+    group_items = {}
+    ready = []
+
+    def refresh(*_):
+        if not ready:
+            return
+        values = get_values()
+        diff = changed(values)
+        for key, w in widgets.items():
+            w["mark"].configure(style=("Changed." if key in diff else "") + w["mark"].winfo_class())
+        for key, w in widgets.items():
+            mod = mods.BY_KEY[key]
+            if mod.advanced:
+                if show_adv.get():
+                    w["item"].grid()
+                else:
+                    w["item"].grid_remove()
+        for name, frame in group_frames.items():
+            visible = any(show_adv.get() or not mods.BY_KEY[k].advanced for k in group_items[name])
+            frame.grid() if visible else frame.grid_remove()
+        hidden = [k for k in diff if mods.BY_KEY[k].advanced and not show_adv.get()]
+        text = f"{len(diff)} setting(s) differ from stock" if diff else "All settings are stock"
+        if hidden:
+            text += f" ({len(hidden)} in advanced)"
+        summary.configure(text=text)
+
+    for row, group in enumerate(mods.GROUPS):
+        frame = ttk.LabelFrame(body, text=group, padding=(8, 4))
+        frame.grid(row=row, column=0, sticky="ew", pady=4)
+        frame.columnconfigure(0, weight=1)
+        group_frames[group] = frame
+        group_items[group] = []
+
+    adv_row = len(mods.GROUPS)
+    ttk.Checkbutton(body, text="Show advanced options", variable=show_adv,
+                    command=refresh).grid(row=adv_row, column=0, sticky="w", pady=(6, 10))
+    # advanced-only groups go below the toggle
+    for group in mods.GROUPS:
+        if all(m.advanced for m in mods.MODS if m.group == group):
+            adv_row += 1
+            group_frames[group].grid(row=adv_row, column=0, sticky="ew", pady=4)
+
+    for mod in mods.MODS:
+        parent = group_frames[mod.group]
+        item = ttk.Frame(parent)
+        item.grid(row=len(group_items[mod.group]), column=0, sticky="ew", pady=(2, 4))
+        group_items[mod.group].append(mod.key)
+        row = ttk.Frame(item)
+        row.pack(fill="x")
+        w = {"item": item}
+
+        if mod.kind == "bool":
+            var = tk.BooleanVar(value=mod.default)
+            mark = ttk.Checkbutton(row, text=mod.title, variable=var, command=refresh)
+            mark.pack(side="left")
+            w.update(get=var.get, set=var.set)
+        else:
+            mark = ttk.Label(row, text=mod.title + ":", width=28)
+            mark.pack(side="left")
+        if mod.kind == "int":
+            var = tk.IntVar(value=mod.default)
+            value_label = ttk.Label(row, width=9)
+
+            def moved(v, var=var, lab=value_label, m=mod):
+                var.set(round(float(v)))
+                lab.configure(text=m.label(var.get()))
+                refresh()
+            scale = ttk.Scale(row, from_=mod.lo, to=mod.hi, length=240, command=moved)
+            scale.pack(side="left", padx=6)
+            value_label.pack(side="left")
+
+            def set_int(v, scale=scale, var=var, lab=value_label, m=mod):
+                scale.set(v)
+                var.set(v)
+                lab.configure(text=m.label(v))
+            set_int(mod.default)
+            w.update(get=var.get, set=set_int)
+        elif mod.kind == "choice":
+            box = ttk.Combobox(row, values=mod.labels or [str(c) for c in mod.choices],
+                               width=24, state="readonly")
+            box.pack(side="left", padx=6)
+            box.bind("<<ComboboxSelected>>", refresh)
+            w.update(get=lambda box=box, m=mod: m.choices[box.current()],
+                     set=lambda v, box=box, m=mod: box.current(m.choices.index(v)))
+            w["set"](mod.default)
+        elif mod.kind == "text":
+            var = tk.StringVar(value=mod.default)
+            entry = ttk.Entry(row, textvariable=var, width=18)
+            entry.pack(side="left", padx=6)
+            count = ttk.Label(row, width=7)
+            count.pack(side="left")
+
+            def update_count(*_, var=var, count=count, limit=mod.hi):
+                text = var.get()
+                ok = 0 < len(text.strip()) and len(text) <= limit and all(32 <= ord(c) < 127 for c in text)
+                count.configure(text=f"{len(text)}/{limit}", foreground="#070" if ok else "#c00")
+                refresh()
+            var.trace_add("write", update_count)
+            w.update(get=var.get, set=var.set, count=update_count)
+        elif mod.kind == "leds":
+            colours = list(mod.default)
+            buttons = []
+            for i in range(10):
+                button = tk.Button(row, width=3, relief="groove")
+
+                def pick(i=i):
+                    chosen = colorchooser.askcolor(colours[i], title=f"LED {i + 1}")[1]
+                    if chosen:
+                        colours[i] = chosen
+                        buttons[i].configure(bg=chosen)
+                        refresh()
+                button.configure(command=pick)
+                button.pack(side="left", padx=2)
+                buttons.append(button)
+
+            def set_leds(v, colours=colours, buttons=buttons):
+                colours[:] = list(v)
+                for b, c in zip(buttons, colours):
+                    b.configure(bg=c)
+            set_leds(mod.default)
+            w.update(get=lambda colours=colours: list(colours), set=set_leds)
+
+        if mod.kind != "leds":
+            ttk.Label(row, text=f"stock: {mod.label(mod.default)}", foreground="#888").pack(
+                side="left", padx=10)
+        if mod.help:
+            ttk.Label(item, text=mod.help, foreground="#555", wraplength=wrap, justify="left").pack(
+                anchor="w", padx=(22, 0))
+        w["mark"] = mark
+        widgets[mod.key] = w
+
+    def get_values():
+        return {key: w["get"]() for key, w in widgets.items()}
+
+    def set_values(settings):
+        for key, value in settings.items():
+            widgets[key]["set"](value)
+        if any(mods.BY_KEY[k].advanced for k in changed(settings)):
+            show_adv.set(True)
+        refresh()
+
+    # ------------------------------------------------------------------ actions
+    log = tk.Text(bottom, height=5, wrap="word", font=("Segoe UI", 9))
+
+    def say(text):
+        log.delete("1.0", "end")
+        log.insert("end", text)
+
+    def do_load():
+        path = filedialog.askopenfilename(
+            title="Load settings", initialdir=str(OUT_DIR),
+            filetypes=[("Updater or settings", "*.exe *.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            settings = load_settings(path)
+        except Exception as error:
+            say(f"Could not load {Path(path).name}: {error}\n")
+            return
+        set_values(settings)
+        diff = changed(settings)
+        say(f"Loaded {Path(path).name}: " + (", ".join(
+            f"{mods.BY_KEY[k].title} = {mods.BY_KEY[k].label(v) if mods.BY_KEY[k].kind != 'leds' else 'custom'}"
+            for k, v in diff.items()) if diff else "everything stock") + "\n")
+
+    def do_save():
+        path = filedialog.asksaveasfilename(
+            title="Save settings", initialdir=str(OUT_DIR), initialfile="my_manba.json",
+            defaultextension=".json", filetypes=[("Settings", "*.json")])
+        if path:
+            save_settings(path, get_values())
+            say(f"Saved {path}\n")
+
+    def do_reset():
+        set_values(mods.stock_settings())
+        say("Every setting is back to stock (macro pass-through off too).\n")
+
+    def do_build():
+        settings = get_values()
+        try:
+            exe, report = build(src.get(), changed(settings))
+        except Exception as error:  # show every failure in the window
+            say(f"Not built: {error}\n")
+            return
+        if not report:
+            say("Nothing to change: everything is stock. Use the original updater for that.\n")
+            return
+        out = filedialog.asksaveasfilename(
+            title="Save the new updater", initialdir=str(OUT_DIR),
+            initialfile="ManbaOne_V2.21_custom.exe", defaultextension=".exe",
+            filetypes=[("Updater", "*.exe")])
+        if not out:
+            return
+        try:
+            sha = write_output(out, exe, overwrite=True)   # the dialog already asked
+        except Exception as error:
+            say(f"Not written: {error}\n")
+            return
+        say(f"Wrote {out}\nSHA-256 {sha}\nAll checksums verified; the image was decoded again and "
+            "matches.\nChanges:\n" + "".join(f"  - {r}\n" for r in report)
+            + f"\nTo go back: {RECOVERY}\n")
+        present = update_mode_present()
+        status = {True: "Update mode: controller found.",
+                  False: "Update mode: controller NOT found yet.",
+                  None: "Update mode: could not check."}[present]
+        if messagebox.askyesno(
+                "Start the updater?",
+                f"Wrote {Path(out).name} ({len(report)} change(s)).\n\n"
+                "Start it now? First put the controller in update mode: turn it off, hold LS and plug "
+                f"in the cable.\n\n{status}\n\nThe updater opens; you click through it as usual.",
+                icon="question"):
+            try:
+                start_updater(out)
+                log.insert("end", "Updater started.\n")
+            except Exception as error:
+                log.insert("end", f"Could not start the updater: {error}\n")
+
+    buttons = ttk.Frame(bottom)
+    buttons.pack(fill="x")
+    ttk.Button(buttons, text="Load...", command=do_load).pack(side="left")
+    ttk.Button(buttons, text="Save...", command=do_save).pack(side="left", padx=(6, 0))
+    ttk.Button(buttons, text="Reset to stock", command=do_reset).pack(side="left", padx=(6, 0))
+    summary = ttk.Label(buttons, foreground="#555")
+    summary.pack(side="left", padx=12)
+    ttk.Button(buttons, text="Build updater...", command=do_build).pack(side="right")
+    log.pack(fill="x", pady=(6, 0))
+    say("Load reads the settings from a .json file or from any updater .exe built here.\n"
+        "Build writes a new updater and offers to start it.\n")
+
+    ready.append(True)
+    for key, w in widgets.items():
+        if "count" in w:
+            w["count"]()
+    set_values(dict(mods.stock_settings(), **START))
+    root.mainloop()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--settings", type=Path, help="JSON settings or updater .exe; builds without a window")
+    parser.add_argument("--out", type=Path, help="new updater .exe to write")
+    parser.add_argument("--source", type=Path, default=STOCK_UPDATER, help="stock ManbaOne_V2.21.exe")
+    parser.add_argument("--read", type=Path, metavar="FILE", help="print the settings of an updater .exe")
+    parser.add_argument("--list", action="store_true", help="list the settings keys and exit")
+    args = parser.parse_args(argv)
+    if args.list:
+        for m in mods.MODS:
+            extra = f" {m.lo}-{m.hi}" if m.kind == "int" else (f" {m.choices}" if m.kind == "choice" else "")
+            print(f"{m.key:22} {m.kind}{extra}  stock {m.default!r}{'  [advanced]' if m.advanced else ''}")
+        return 0
+    if args.read:
+        try:
+            print(json.dumps(load_settings(args.read), indent=2))
+        except Exception as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        return 0
+    if args.settings is None:
+        run_gui()
+        return 0
+    if args.out is None:
+        parser.error("--settings needs --out")
+    try:
+        settings = changed(load_settings(args.settings))
+        exe, report = build(args.source, settings)
+        sha = write_output(args.out, exe)
+    except Exception as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print("\n".join(f"  - {r}" for r in report))
+    print(f"Wrote {args.out}\nSHA-256 {sha}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

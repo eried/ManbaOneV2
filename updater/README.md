@@ -137,6 +137,69 @@ macro. `--html` adds a timeline and `--json` the raw numbers. A take can also
 be a time window (`test.jsonl@12.5:30`) or the span between marks (press M
 while recording; `test.jsonl@m1:m2`).
 
+## Modder: build an updater with your own tweaks
+
+```powershell
+python tools\manba_modder.py                                   # window
+python tools\manba_modder.py --settings my.json --out my.exe   # no window
+python tools\manba_modder.py --read some_updater.exe           # print its settings
+python tools\manba_modder.py --list                            # settings keys
+```
+
+The release has it as `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe` (no Python
+needed; the stock updater is built in). Report results in
+[Issues](https://github.com/eried/ManbaOneV2/issues).
+
+Pick the settings in the window and **Build updater** writes a new updater
+`.exe`, then offers to start it. It also shows whether the controller is in update mode
+(the `8087:1024` disk). The updater flashes as usual and you click through it
+([Usage](#usage)). Go back with
+`ManbaOne_V2.21_modded_to_update_already_updated.exe`.
+
+* It starts only from the stock `ManbaOne_V2.21.exe` (checked by SHA-256) and
+  never overwrites the original updaters. That file is in this folder; it is
+  also on [Manba's download page](https://www.manba.cc/pages/manba-one-connection-of-switch2)
+  and in their [Google Drive folder](https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu)
+  (see [firmware/README.md](../firmware/README.md#availability)).
+* **Load** reads a `.json` settings file, or any updater `.exe`. The values
+  are read back from its firmware, so a built updater is its own settings
+  file. **Save** writes the current settings as `.json`. Changed settings show in blue.
+* Each patch site is a unique byte pattern around the changed bytes. The
+  same pattern changes stock firmware and reads a modded one back; every site
+  must hold its stock bytes before anything is changed.
+* A build with only the macro pass-through is byte-identical to
+  `ManbaOne_V2.21_macro_passthrough.exe`, the one flashed on 2026-11-30. The
+  other options were checked offline (disassembled, rebuilt image decoded
+  again with every checksum passing), not on a controller yet.
+
+Options shown by default:
+
+| Option | What it changes (V2.21 address) | Stock |
+| --- | --- | --- |
+| Macro pass-through | the report-clearing call at `0x100176fa` becomes a NOP (see below) | off |
+| 1 ms polling, DInput mode | HID IN endpoint `bInterval` (`xcod 0xe3b5`); XInput is already 1 ms | 5 ms |
+| Rumble start / strongest | `out = start + gain x level x strength / 65025` (`0x10013998`, `0x100139ae`); start + gain is kept at 255 or less, as more would wrap around | 40 / 255 |
+| Turbo speed | period factor at `0x148c6` and `0x10016248`, press time at `0x100161b8` (half the period) | 10 |
+| Digital trigger press point | `0x1001716a`, out of 255 | 16 |
+| Auto power-off | idle limit at `0x5077a` (5 ms ticks); "never" clears the sleep request at `0x5078e` | 10 min |
+| Forced power-off hold | `0x14908` | 10 s |
+| Names | USB strings "Manba One" (9), "Controller" (10), "Gamepad" (7), Bluetooth "Manba One BFM" (13); padded with spaces, lengths never change. "Gamepad" and the Bluetooth name are copied into the settings only when they are created, so they need a factory reset | |
+
+The Switch ("Pro Controller", "Nintendo Co., Ltd.") and iOS ("Xbox Wireless
+Controller") names stay locked because consoles check them, and so do the
+update-mode disk's names.
+
+Advanced options (shown with "Show advanced options"):
+
+* 1 ms polling in wired Switch Pro mode (a Switch expects 8 ms);
+* stick centre snap window (`0x1001731c`, `0x10017416`); its purpose is
+  inferred and the window is a few counts out of 65536;
+* custom 10-LED pattern: the stock multicolour block at `0x10013f5a` is
+  replaced by a copy loop that scales 30 bytes of your colours by the menu
+  brightness. It shows for the menu colour that sends black, or (option
+  "every colour") for every colour in "Always on" by turning the three
+  colour checks at `0x10013f4c` into NOPs.
+
 ## Build the macro pass-through updater
 
 ```powershell
