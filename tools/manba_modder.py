@@ -46,7 +46,8 @@ DOWNLOAD_PAGE = "https://www.manba.cc/pages/manba-one-connection-of-switch2"
 DOWNLOAD_FOLDER = "https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu"
 GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba's page "
           f"{DOWNLOAD_PAGE} or their download folder {DOWNLOAD_FOLDER}")
-START = {"macro_passthrough": True}     # the window opens with what is on the controller now
+START = {"macro_passthrough": True}
+PREVIEW_CONFIG = Path(os.environ.get("APPDATA", str(Path.home()))) / "ManbaModder" / "preview.json"     # the window opens with what is on the controller now
 
 
 def build(source_path, settings):
@@ -203,7 +204,7 @@ def run_gui():
     bar_bg, bar_fg = "#ffd43b", "#3a2c00"
     warn = tk.Frame(root, bg=bar_bg, padx=12, pady=7)
     warn.pack(fill="x")
-    tk.Label(warn, text="EXPERIMENTAL: flashing can leave the controller unusable. Use at your own risk.",
+    tk.Label(warn, text="EXPERIMENTAL: use at your own risk.",
              bg=bar_bg, fg=bar_fg, font=("Segoe UI", 9, "bold")).pack(side="left")
     link = tk.Label(warn, text="Feedback and bugs", bg=bar_bg, fg="#003f9e", cursor="hand2",
                     font=("Segoe UI", 9, "underline"))
@@ -478,34 +479,143 @@ def run_gui():
                     ("Stock", lambda m=mod: set_animation([list(f) for f in m.default]))):
                 ttk.Button(anim, text=text, command=command).pack(side="left", padx=(0, 6))
 
-            # preview: plays the frames at the frame time on a drawing of the controller
+            # preview: plays the frames on a drawing of the controller, or on your own photo
             prev = ttk.Frame(item)
             prev.pack(anchor="w", padx=(22, 0), pady=(10, 2))
-            W, H = 440, 230
+            W, H = 440, 330
             pv = tk.Canvas(prev, width=W, height=H, bg="#16181d", highlightthickness=0)
             pv.pack(side="left")
-            body = "#3a3d45"
-            half = [(220, 42), (110, 42), (62, 52), (36, 80), (22, 130), (18, 180), (34, 212), (70, 218),
-                    (100, 196), (130, 166), (170, 156), (220, 156)]
-            outline = half + [(W - x, y) for x, y in reversed(half)]
-            pv.create_polygon([c for pt in outline for c in pt], smooth=True, fill=body, outline="")
-            pv.create_rectangle(W / 2 - 44, 58, W / 2 + 44, 112, fill="#0d0e11", outline="")  # screen
-            pv.create_text(W / 2, 85, text="MANBA", fill="#555", font=("Segoe UI", 8, "bold"))
-            for cx in (110, W - 110):                                                        # sticks
-                pv.create_oval(cx - 16, 92, cx + 16, 124, fill="#555a64", outline="")
-            dots = [None] * 10
-            edge = [(40, 102), (34, 126), (32, 150), (35, 174), (44, 196)]
-            for k, (x, y) in enumerate(edge):  # outer edge of each grip, top to bottom
-                dots[k] = pv.create_oval(x - 8, y - 8, x + 8, y + 8, outline="")
-                dots[9 - k] = pv.create_oval(W - x - 8, y - 8, W - x + 8, y + 8, outline="")
+            cfg_path = PREVIEW_CONFIG
+            dots = [[] for _ in range(10)]      # canvas items per LED (a LED can show in two places)
+            photo_ref, geo = [], []
+            placing = {"on": False, "points": None, "i": 0, "strip": 1}
+
+            def load_cfg():
+                try:
+                    return json.loads(cfg_path.read_text(encoding="utf-8"))
+                except Exception:
+                    return {}
+
+            def save_cfg(cfg):
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+            def dot(x, y, r=8):
+                return pv.create_oval(x - r, y - r, x + r, y + r, outline="", fill="#000000")
+
+            def draw_drawing():
+                oy = 50
+                half = [(220, 42), (110, 42), (62, 52), (36, 80), (22, 130), (18, 180), (34, 212),
+                        (70, 218), (100, 196), (130, 166), (170, 156), (220, 156)]
+                outline = [(x, y + oy) for x, y in half + [(W - x, y) for x, y in reversed(half)]]
+                pv.create_polygon([c for pt in outline for c in pt], smooth=True, fill="#3a3d45", outline="")
+                pv.create_rectangle(W / 2 - 44, 58 + oy, W / 2 + 44, 112 + oy, fill="#0d0e11", outline="")
+                pv.create_text(W / 2, 85 + oy, text="MANBA", fill="#555", font=("Segoe UI", 8, "bold"))
+                for cx in (110, W - 110):
+                    pv.create_oval(cx - 16, 92 + oy, cx + 16, 124 + oy, fill="#555a64", outline="")
+                edge = [(40, 102), (34, 126), (32, 150), (35, 174), (44, 196)]
+                for k, (x, y) in enumerate(edge):   # 5 per grip, top to bottom: 1-5 and 10-6
+                    dots[k].append(dot(x, y + oy))
+                    dots[9 - k].append(dot(W - x, y + oy))
+
+            def draw_photo(path):
+                from PIL import Image, ImageEnhance, ImageOps, ImageTk
+                im = Image.open(path).convert("RGB")
+                im.thumbnail((W, H))
+                gray = ImageEnhance.Brightness(ImageOps.grayscale(im)).enhance(0.6).convert("RGB")
+                photo_ref[:] = [ImageTk.PhotoImage(gray)]
+                pv.create_image(W / 2, H / 2, image=photo_ref[0])
+                w_, h_ = im.size
+                geo[:] = [(W - w_) / 2, (H - h_) / 2, w_, h_]
+
+            def redraw():
+                pv.delete("all")
+                for items in dots:
+                    items.clear()
+                geo.clear()
+                cfg = load_cfg()
+                if cfg.get("image"):
+                    try:
+                        draw_photo(cfg["image"])
+                        ox, oy, w_, h_ = geo
+                        for i, pts in enumerate(cfg.get("points") or []):
+                            for nx, ny in pts:
+                                dots[i].append(dot(ox + nx * w_, oy + ny * h_))
+                        if not any(cfg.get("points") or []):
+                            hint.configure(text="Click Place LEDs to mark where the lights are.")
+                        return
+                    except Exception as error:
+                        hint.configure(text=f"Photo not shown: {error}")
+                draw_drawing()
+
+            def choose_photo():
+                path = filedialog.askopenfilename(
+                    title="Controller photo", filetypes=[("Pictures", "*.png *.jpg *.jpeg *.webp *.bmp")])
+                if path:
+                    save_cfg({"image": path, "points": [[] for _ in range(10)]})
+                    redraw()
+                    start_placing()
+
+            def start_placing():
+                if not geo:
+                    hint.configure(text="Load a photo first.")
+                    return
+                cfg = load_cfg()
+                cfg["points"] = [[] for _ in range(10)]
+                save_cfg(cfg)
+                redraw()
+                placing.update(on=True, points=[[] for _ in range(10)], i=0, strip=1)
+                hint.configure(text="Click where LED 1 is.")
+
+            def on_click(e):
+                if not placing["on"] or not geo:
+                    return
+                ox, oy, w_, h_ = geo
+                nx, ny = (e.x - ox) / w_, (e.y - oy) / h_
+                if not (0 <= nx <= 1 and 0 <= ny <= 1):
+                    return
+                i = placing["i"]
+                placing["points"][i].append([round(nx, 4), round(ny, 4)])
+                dots[i].append(dot(e.x, e.y))
+                pv.itemconfigure(dots[i][-1], fill=frames[cur[0]][i])
+                placing["i"] += 1
+                if placing["i"] < 10:
+                    hint.configure(text=f"Click where LED {placing['i'] + 1} is"
+                                        + (" on the second grip." if placing["strip"] == 2 else "."))
+                    return
+                if placing["strip"] == 1 and messagebox.askyesno(
+                        "Second grip", "Does the other grip show the same 10 colors on its own lights?\n\n"
+                        "Yes: click them too, LED 1 first.", parent=root):
+                    placing.update(i=0, strip=2)
+                    hint.configure(text="Click where LED 1 is on the second grip.")
+                    return
+                cfg = load_cfg()
+                cfg["points"] = placing["points"]
+                save_cfg(cfg)
+                placing["on"] = False
+                hint.configure(text="Saved. Place LEDs again to change it.")
+            pv.bind("<Button-1>", on_click)
+
+            def use_drawing():
+                placing["on"] = False
+                save_cfg({})
+                hint.configure(text="")
+                redraw()
+
             side = ttk.Frame(prev)
             side.pack(side="left", padx=12, anchor="n")
             pv_label = ttk.Label(side, foreground="#888", width=12)
             pv_label.pack(anchor="w")
             playing = tk.BooleanVar(value=True)
-            ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w", pady=(6, 0))
-            ttk.Label(side, text="Which grip has LEDs 1-5\nis not confirmed yet.",
-                      foreground="#999").pack(anchor="w", pady=(12, 0))
+            ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w", pady=(6, 12))
+            for text, command in (("Photo...", choose_photo), ("Place LEDs", start_placing),
+                                  ("Drawing", use_drawing)):
+                ttk.Button(side, text=text, command=command, width=14).pack(anchor="w", pady=2)
+            hint = ttk.Label(side, foreground="#666", wraplength=200, justify="left")
+            hint.pack(anchor="w", pady=(10, 0))
+            ttk.Label(side, text="Your photo stays on this PC.", foreground="#999").pack(
+                anchor="w", pady=(10, 0))
+            redraw()
             step = [0]
 
             def tick():
@@ -515,8 +625,9 @@ def run_gui():
                 else:
                     step[0] = cur[0]
                 f = frames[step[0] % n]
-                for d, c in zip(dots, f):
-                    pv.itemconfigure(d, fill=c)
+                for items, c in zip(dots, f):
+                    for d in items:
+                        pv.itemconfigure(d, fill=c)
                 pv_label.configure(text=f"frame {step[0] % n + 1}/{n}")
                 ms = widgets["led_frame_ms"]["get"]() if "led_frame_ms" in widgets else 200
                 root.after(max(20, int(ms)) if n > 1 and playing.get() else 150, tick)
