@@ -29,9 +29,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
+import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -558,8 +559,28 @@ def run_gui():
                   "or customize the animation.", foreground="#555", wraplength=wrap,
                   justify="left").grid(row=0, column=0, sticky="w")
 
+        theme_row = ttk.Frame(parent)
+        theme_row.grid(row=1, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(theme_row, text="Theme").pack(side="left")
+        theme_box = ttk.Combobox(theme_row, values=list(fx.THEMES), width=18, state="readonly")
+        theme_box.pack(side="left", padx=8)
+        theme_box.set("Pick one")
+
+        def apply_theme():
+            name = theme_box.get()
+            if name not in fx.THEMES:
+                return
+            for s_, a_ in zip(slots, fx.THEMES[name]()):
+                anims[mods.ANIM_OF[s_]] = a_
+                custom[s_].set(True)
+            cur[0] = 0
+            place_editor()
+        ttk.Button(theme_row, text="Apply to all four", command=apply_theme).pack(side="left")
+        ttk.Label(theme_row, text="Sets every light mode; edit any of them after.", foreground="#888").pack(
+            side="left", padx=10)
+
         tabs = ttk.Notebook(parent)
-        tabs.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        tabs.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         pages = {}
         checks = {}
         speeds = mods.RAINBOW_SPEEDS
@@ -738,39 +759,35 @@ def run_gui():
                 ttk.Label(cell, text=str(i + 1), foreground="#999").pack()
                 swatches[i] = b
 
-        # helpers for the tools: LEDs 0-4 are the right grip (height = i), 5-9 the left (height 9 - i)
-        def hexc(r, g, b):
-            return f"#{max(0, min(255, round(r))):02x}{max(0, min(255, round(g))):02x}{max(0, min(255, round(b))):02x}"
-
-        def hue(h, v=1.0, sat=1.0):
-            return hexc(*(255 * c for c in colorsys.hsv_to_rgb(h % 1, sat, v)))
-
-        def rgb(c):
-            return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
-
-        def dim(c, v):
-            return hexc(*(k * v for k in rgb(c)))
-
-        def blend(a, b, t):
-            ra, rb = rgb(a), rgb(b)
-            return hexc(*(ra[k] + (rb[k] - ra[k]) * t for k in range(3)))
-
-        def height(i):
-            return i if i < 5 else 9 - i
-
-        def by_height(levels):
-            return [levels[height(i)] for i in range(10)]
-
+        # tools: LEDs 0-4 are the right grip (bottom to top), 5-9 the left grip (top to bottom)
         def two(t1, t2, c1, c2):
             a = ask(c1, t1)
             b = a and ask(c2, t2)
             return (a, b) if a and b else None
 
+        def put_effect(effect):
+            frames_, ms, fade = effect
+            set_animation(frames_, ms=ms, fade=fade)
+
+        def with_color(fn, title_, initial):
+            def run():
+                c = ask(initial, title_)
+                if c:
+                    put_effect(fn(c))
+            return run
+
+        def with_two(fn, t1, t2, c1, c2):
+            def run():
+                ab = two(t1, t2, c1, c2)
+                if ab:
+                    put_effect(fn(*ab))
+            return run
+
         # fill this frame
         def gradient():
             ab = two("Gradient: LED 1", "Gradient: LED 10", frames()[cur[0]][0], frames()[cur[0]][-1])
             if ab:
-                edit_frame([blend(ab[0], ab[1], i / 9) for i in range(10)])
+                edit_frame([fx.blend(ab[0], ab[1], i / 9) for i in range(10)])
 
         def one_color():
             c = ask(frames()[cur[0]][0], "All LEDs")
@@ -780,12 +797,12 @@ def run_gui():
         def grip_colors():
             ab = two("Left grip", "Right grip", "#ff0040", "#0080ff")
             if ab:
-                edit_frame([ab[1]] * 5 + [ab[0]] * 5)
+                edit_frame(fx.grips(*ab)[0][0])
 
         def height_gradient():
             ab = two("Bottom", "Top", "#ff2000", "#ffd000")
             if ab:
-                edit_frame(by_height([blend(ab[0], ab[1], h / 4) for h in range(5)]))
+                edit_frame(fx.height_gradient(*ab)[0][0])
 
         def mirror():
             f = list(frames()[cur[0]])
@@ -796,117 +813,7 @@ def run_gui():
             edit_frame(f[-1:] + f[:-1])
 
         def scale(k):
-            edit_frame([dim(c, k) for c in frames()[cur[0]]])
-
-        def random_colors():
-            r = random.Random()
-            edit_frame([hue(r.random()) for _ in range(10)])
-
-        # effects: the 10 LEDs form a loop (1-5 up the right grip, 6-10 down the left one)
-        def comet():
-            c = ask("#00a0ff", "Comet color")
-            if c:
-                tail = [1.0, 0.45, 0.18, 0.06]
-                set_animation([[dim(c, tail[(p - i) % 10]) if (p - i) % 10 < 4 else "#000000"
-                                for i in range(10)] for p in range(10)], ms=90, fade=True)
-
-        def meteor():
-            c = ask("#ffffff", "Meteor color")
-            if c:
-                tail = [1.0, 0.4, 0.12]
-                set_animation([by_height([dim(c, tail[p - h]) if 0 <= p - h < 3 else "#000000" for h in range(5)])
-                               for p in range(8)], ms=90, fade=True)
-
-        def chase():
-            c = ask("#00a0ff", "Chase color")
-            if c:
-                set_animation([[c if i == p else "#000000" for i in range(10)] for p in range(10)],
-                              ms=120, fade=False)
-
-        def bounce():
-            c = ask("#ff2040", "Bounce color")
-            if c:
-                path = [0, 1, 2, 3, 4, 3, 2, 1]
-                set_animation([by_height([dim(c, max(0, 1 - abs(h - p) * 0.6)) for h in range(5)])
-                               for p in path], ms=110, fade=True)
-
-        def fill_up():
-            c = ask("#40ff60", "Fill color")
-            if c:
-                steps = [[c if h < n else "#000000" for h in range(5)] for n in range(6)]
-                steps += [[c if h >= n else "#000000" for h in range(5)] for n in range(1, 5)]
-                set_animation([by_height(s) for s in steps], ms=120, fade=True)
-
-        def wipe():
-            ab = two("First color", "Second color", "#ff0060", "#00c0ff")
-            if ab:
-                a, b = ab
-                out = [[a if i <= p else b for i in range(10)] for p in range(10)]
-                out += [[b if i <= p else a for i in range(10)] for p in range(10)]
-                set_animation(out, ms=70, fade=False)
-
-        def breathe():
-            c = ask("#ff0040", "Breathe color")
-            if c:
-                set_animation([[c] * 10, [dim(c, 0.05)] * 10], ms=1200, fade=True)
-
-        def heartbeat():
-            c = ask("#ff0020", "Heartbeat color")
-            if c:
-                set_animation([[dim(c, v)] * 10 for v in (1.0, 0.15, 0.8, 0.04, 0.04, 0.04)], ms=140, fade=True)
-
-        def strobe():
-            c = ask("#ffffff", "Strobe color")
-            if c:
-                set_animation([[c] * 10, ["#000000"] * 10], ms=50, fade=False)
-
-        def twinkle():
-            c = ask("#ffffff", "Twinkle color")
-            if c:
-                r = random.Random(5)
-                set_animation([[dim(c, r.choice([0, 0, 0, 0.15, 1.0])) for _ in range(10)] for _ in range(16)],
-                              ms=160, fade=True)
-
-        def sparkle():
-            c = ask("#0040ff", "Background color")
-            if c:
-                r = random.Random(3)
-                set_animation([["#ffffff" if r.random() < 0.15 else dim(c, 0.35) for _ in range(10)]
-                               for _ in range(16)], ms=110, fade=True)
-
-        def alternate():
-            ab = two("First color", "Second color", "#ff0000", "#0000ff")
-            if ab:
-                a, b = ab
-                set_animation([[a if i % 2 else b for i in range(10)], [b if i % 2 else a for i in range(10)]],
-                              ms=400, fade=True)
-
-        def fire():
-            r = random.Random(9)
-            set_animation([[hexc(255 * v, 70 * v * r.random() + 20 * v, 0)
-                            for v in (r.uniform(0.35, 1.0) for _ in range(10))] for _ in range(16)],
-                          ms=90, fade=True)
-
-        def candle():
-            r = random.Random(4)
-            set_animation([[dim("#ff9329", r.uniform(0.55, 1.0)) for _ in range(10)] for _ in range(16)],
-                          ms=130, fade=True)
-
-        def waves(h1, h2):
-            return [[hue(h1 + (h2 - h1) * (0.5 + 0.5 * math.sin(f / 16 * 2 * math.pi + height(i) * 0.9)),
-                         0.4 + 0.6 * (0.5 + 0.5 * math.sin(f / 16 * 4 * math.pi + i)))
-                     for i in range(10)] for f in range(16)]
-
-        def police():
-            red, blue, off = "#ff0000", "#0030ff", "#000000"
-            left, right = [off] * 5 + [red] * 5, [blue] * 5 + [off] * 5
-            set_animation([left, [off] * 10, left, [off] * 10, right, [off] * 10, right, [off] * 10],
-                          ms=70, fade=False)
-
-        def blink():
-            c = ask("#ffffff", "Blink color")
-            if c:
-                set_animation([[c] * 10, ["#000000"] * 10], ms=400, fade=False)
+            edit_frame([fx.dim(c, k) for c in frames()[cur[0]]])
 
         def buttons(r, title_, items, cols=5, width=13):
             ttk.Label(editor, text=title_, foreground="#555").grid(row=r, column=0, sticky="w", pady=(12, 3))
@@ -917,26 +824,34 @@ def run_gui():
                     row=n // cols, column=n % cols, padx=(0, 4), pady=(0, 4), sticky="w")
 
         buttons(2, "Fill this frame", [
-            ("Rainbow", lambda: edit_frame([hue(i / 10) for i in range(10)])),
+            ("Rainbow", lambda: edit_frame([fx.hue(i / 10) for i in range(10)])),
             ("Gradient...", gradient), ("One color...", one_color), ("Grip colors...", grip_colors),
             ("Bottom to top...", height_gradient), ("Mirror grips", mirror), ("Shift one", shift),
-            ("Random", random_colors), ("Brighter", lambda: scale(1.4)), ("Darker", lambda: scale(0.6)),
-            ("Off", lambda: edit_frame(["#000000"] * 10))])
+            ("Random", lambda: edit_frame([fx.hue(random.random()) for _ in range(10)])),
+            ("Brighter", lambda: scale(1.4)), ("Darker", lambda: scale(0.6)),
+            ("Off", lambda: edit_frame([fx.OFF] * 10))])
         buttons(4, "Effects", [
-            ("Rainbow cycle", lambda: set_animation(
-                [[hue(i / 10 + f / 10) for i in range(10)] for f in range(10)], ms=150, fade=True)),
-            ("Rainbow rise", lambda: set_animation(
-                [by_height([hue(h / 5 - f / 10) for h in range(5)]) for f in range(10)], ms=120, fade=True)),
-            ("Comet...", comet), ("Meteor...", meteor), ("Chase...", chase),
-            ("Bounce...", bounce), ("Fill up...", fill_up), ("Color wipe...", wipe),
-            ("Breathe...", breathe), ("Heartbeat...", heartbeat),
-            ("Twinkle...", twinkle), ("Sparkle...", sparkle), ("Alternate...", alternate),
-            ("Strobe...", strobe), ("Blink...", blink),
-            ("Fire", fire), ("Candle", candle), ("Aurora", lambda: set_animation(waves(0.33, 0.8), ms=220, fade=True)),
-            ("Ocean", lambda: set_animation(waves(0.5, 0.66), ms=200, fade=True)), ("Police", police),
+            ("Rainbow cycle", lambda: put_effect(fx.rainbow_cycle())),
+            ("Rainbow rise", lambda: put_effect(fx.rainbow_rise())),
+            ("Comet...", with_color(fx.comet, "Comet color", "#00a0ff")),
+            ("Meteor...", with_color(fx.meteor, "Meteor color", "#ffffff")),
+            ("Chase...", with_color(fx.chase, "Chase color", "#00a0ff")),
+            ("Bounce...", with_color(fx.bounce, "Bounce color", "#ff2040")),
+            ("Fill up...", with_color(fx.fill_up, "Fill color", "#40ff60")),
+            ("Color wipe...", with_two(fx.wipe, "First color", "Second color", "#ff0060", "#00c0ff")),
+            ("Breathe...", with_color(fx.breathe, "Breathe color", "#ff0040")),
+            ("Heartbeat...", with_color(fx.heartbeat, "Heartbeat color", "#ff0020")),
+            ("Twinkle...", with_color(lambda c: fx.twinkle(c, random.randrange(1000)), "Twinkle color", "#ffffff")),
+            ("Sparkle...", with_color(lambda c: fx.sparkle(c, random.randrange(1000)), "Background color", "#0040ff")),
+            ("Alternate...", with_two(fx.alternate, "First color", "Second color", "#ff0000", "#0000ff")),
+            ("Strobe...", with_color(fx.strobe, "Strobe color", "#ffffff")),
+            ("Blink...", with_color(fx.blink, "Blink color", "#ffffff")),
+            ("Fire", lambda: put_effect(fx.fire(random.randrange(1000)))),
+            ("Candle", lambda: put_effect(fx.candle(random.randrange(1000)))),
+            ("Aurora", lambda: put_effect(fx.aurora())), ("Ocean", lambda: put_effect(fx.ocean())),
+            ("Police", lambda: put_effect(fx.police())),
             # LED n alone for 1 s, each in its own color: shows the order on the controller
-            ("Order test", lambda: set_animation(
-                [[hue(i / 10) if j == i else "#000000" for j in range(10)] for i in range(10)], ms=1000, fade=False)),
+            ("Order test", lambda: put_effect(fx.order_test())),
             ("Stock colors", lambda: set_animation([list(mods.STOCK_PATTERN)]))])
 
         # options
