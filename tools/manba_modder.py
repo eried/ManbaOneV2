@@ -538,10 +538,11 @@ def run_gui():
                     d = ImageDraw.Draw(core)
                     for nx, ny in pts:
                         x, y = nx * w_, ny * h_
-                        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=255)
-                    glow = core.filter(ImageFilter.GaussianBlur(9)).point(lambda v: min(255, v * 3))
-                    masks.append(ImageChops.lighter(core.filter(ImageFilter.GaussianBlur(2)), glow)
-                                 if pts else None)
+                        d.ellipse([x - 4, y - 4, x + 4, y + 4], fill=255)
+                    # soft center, wide halo
+                    center = core.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.85))
+                    halo = core.filter(ImageFilter.GaussianBlur(16)).point(lambda v: min(255, int(v * 7)))
+                    masks.append(ImageChops.lighter(center, halo) if pts else None)
                 photo["masks"] = masks
 
             def render_photo(colors):
