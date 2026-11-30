@@ -85,11 +85,51 @@ How to flash it:
 2. Follow the [Usage](#usage) steps with
    `ManbaOne_V2.21_macro_passthrough.exe`. Do not unplug or close the updater
    until it reports that it is done.
-3. Check in a gamepad tester that presses are sent while recording a macro,
-   that the menu still works, and whether the back buttons fire old macros.
+3. Check that presses are sent while recording a macro (a gamepad tester, or
+   `tools\pad_logger.py` below), that the menu still works, and whether the
+   back buttons fire old macros.
 
 To go back, run `ManbaOne_V2.21_modded_to_update_already_updated.exe`, which
 installs the stock V2.21 image (details below).
+
+### Measuring it: record and replay timing
+
+`tools\pad_logger.py` logs every input change with a timestamp (about 1 ms
+resolution) and compares two takes step by step. It only reads the
+controller; it never writes to it. It uses XInput, or the Windows joystick API
+for HID controllers. Standard library only.
+
+```powershell
+python tools\pad_logger.py list                                    # is the controller seen?
+python tools\pad_logger.py record test.jsonl --note "passthrough"  # Ctrl+C to stop
+python tools\pad_logger.py bursts test.jsonl                       # numbered runs of activity
+python tools\pad_logger.py compare test.jsonl#2 test.jsonl#4 --html report.html
+```
+
+While `record` runs:
+
+1. open the menu and start recording a macro;
+2. wait 3 s, play a short sequence, wait 3 s;
+3. finish the recording;
+4. wait 3 s, then trigger the macro.
+
+The 3-second pauses split the log into bursts (`--gap`, default 2 s). With
+the patch, menu navigation shows up as bursts of its own; on stock V2.21
+nothing at all should be logged while the menu is open.
+
+`compare` reports:
+
+* whether the replay has the same steps in the same order;
+* its speed against the original (from a straight-line fit over the step
+  start times);
+* how far each step start and step length differs, in ms.
+
+A step is what a macro step can hold: buttons, an 8-way direction per stick,
+and triggers past 50%. Steps shorter than 4 ms are ignored (`--min-ms`), and
+`--ignore INPUT` leaves out an input such as the button that starts the
+macro. `--html` adds a timeline and `--json` the raw numbers. A take can also
+be a time window (`test.jsonl@12.5:30`) or the span between marks (press M
+while recording; `test.jsonl@m1:m2`).
 
 ## Build the macro pass-through updater
 

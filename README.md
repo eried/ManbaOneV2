@@ -28,6 +28,10 @@ Use `python tools\firmware_tool.py --help` to:
 * extract or replace screen images with `screen-unpack` and `screen-replace`
   (see [screen/README.md](screen/README.md)).
 
+To test a controller, `python tools\pad_logger.py` records every input with
+timestamps and compares a macro's recording with its replay (see
+[Measuring it](updater/README.md#measuring-it-record-and-replay-timing)).
+
 To read either firmware as C, see [tools/ghidra/README.md](tools/ghidra/README.md).
 Nothing here flashes a controller by itself.
 
