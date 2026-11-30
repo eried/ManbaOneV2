@@ -29,11 +29,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import firmware_tool  # noqa: E402
 import mods  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
-STOCK_UPDATER = ROOT / "updater" / "ManbaOne_V2.21.exe"
+FROZEN = getattr(sys, "frozen", False)          # the release .exe (PyInstaller)
+if FROZEN:
+    ROOT = Path(sys.executable).resolve().parent
+    OUT_DIR = ROOT                              # builds go next to the .exe
+    STOCK_UPDATER = Path(sys._MEIPASS) / "ManbaOne_V2.21.exe"    # bundled stock updater
+else:
+    ROOT = Path(__file__).resolve().parent.parent
+    OUT_DIR = ROOT / "updater"
+    STOCK_UPDATER = OUT_DIR / "ManbaOne_V2.21.exe"
 STOCK_SHA256 = "8ee648c9d5edbc34632089fef045205fa88e7ad1cae28e077c879b54e1f59f84"
 RECOVERY = "ManbaOne_V2.21_modded_to_update_already_updated.exe"
 PROTECTED = {"ManbaOne_V2.21.exe", "ManbaOne_V2.21_macro_passthrough.exe", RECOVERY}
+ISSUES = "https://github.com/eried/ManbaOneV2/issues"
 DOWNLOAD_PAGE = "https://www.manba.cc/pages/manba-one-connection-of-switch2"
 DOWNLOAD_FOLDER = "https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu"
 GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba's page "
@@ -98,7 +106,7 @@ def changed(settings):
 
 def write_output(out, exe, overwrite=False):
     out = Path(out)
-    if out.name in PROTECTED and out.resolve().parent == (ROOT / "updater").resolve():
+    if out.name in PROTECTED and out.resolve().parent in (OUT_DIR.resolve(), (ROOT / "updater").resolve()):
         raise FileExistsError(f"{out.name} is one of the original updaters; pick another name")
     if out.exists() and not overwrite:
         raise FileExistsError(f"{out} already exists; pick a new name")
@@ -128,8 +136,13 @@ def run_gui():
     import tkinter as tk
     from tkinter import colorchooser, filedialog, messagebox, ttk
 
+    try:                                   # sharp text on scaled screens (the .exe has no manifest for it)
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
     root = tk.Tk()
-    root.title("Manba One V2 modder (firmware V2.21)")
+    root.title("Manba One V2 modder (EXPERIMENTAL) - firmware V2.21")
     root.geometry(f"880x{min(980, root.winfo_screenheight() - 120)}")
     root.minsize(700, 500)
     style = ttk.Style()
@@ -140,17 +153,31 @@ def run_gui():
     style.configure("Changed.TLabel", foreground="#0050c0")
     style.configure("Changed.TCheckbutton", foreground="#0050c0")
 
+    import webbrowser
+    warn = ttk.Frame(root, padding=(8, 6, 8, 0))
+    warn.pack(fill="x")
+    ttk.Label(warn, text="EXPERIMENTAL: flashing can leave the controller unusable; use at your own risk. "
+              "Report results in", foreground="#b00000").pack(side="left")
+    issues = ttk.Label(warn, text="GitHub issues", foreground="#0050c0", cursor="hand2",
+                       font=("Segoe UI", 9, "underline"))
+    issues.pack(side="left", padx=(4, 0))
+    issues.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
+
     top = ttk.Frame(root, padding=8)
     top.pack(fill="x")
     ttk.Label(top, text="Stock updater:").pack(side="left")
     src = tk.StringVar(value=str(STOCK_UPDATER))
     ttk.Button(top, text="...", width=3, command=lambda: src.set(
         filedialog.askopenfilename(filetypes=[("Updater", "*.exe")]) or src.get())).pack(side="right")
-    ttk.Entry(top, textvariable=src, width=20).pack(side="left", padx=4, fill="x", expand=True)
+    if FROZEN:
+        ttk.Label(top, text="built in (ManbaOne_V2.21.exe); choose another with ...",
+                  foreground="#555").pack(side="left", padx=4)
+    else:
+        ttk.Entry(top, textvariable=src, width=20).pack(side="left", padx=4, fill="x", expand=True)
     links = ttk.Frame(root, padding=(8, 0, 8, 4))
-    links.pack(fill="x")
+    if not FROZEN:
+        links.pack(fill="x")
     ttk.Label(links, text="Don't have it? Download from", foreground="#555").pack(side="left")
-    import webbrowser
     for text, url in (("Manba's page", DOWNLOAD_PAGE), ("their Google Drive folder", DOWNLOAD_FOLDER)):
         link = ttk.Label(links, text=text, foreground="#0050c0", cursor="hand2",
                          font=("Segoe UI", 9, "underline"))
@@ -332,7 +359,7 @@ def run_gui():
 
     def do_load():
         path = filedialog.askopenfilename(
-            title="Load settings", initialdir=str(ROOT / "updater"),
+            title="Load settings", initialdir=str(OUT_DIR),
             filetypes=[("Updater or settings", "*.exe *.json"), ("All files", "*.*")])
         if not path:
             return
@@ -349,7 +376,7 @@ def run_gui():
 
     def do_save():
         path = filedialog.asksaveasfilename(
-            title="Save settings", initialdir=str(ROOT / "updater"), initialfile="my_manba.json",
+            title="Save settings", initialdir=str(OUT_DIR), initialfile="my_manba.json",
             defaultextension=".json", filetypes=[("Settings", "*.json")])
         if path:
             save_settings(path, get_values())
@@ -370,7 +397,7 @@ def run_gui():
             say("Nothing to change: everything is stock. Use the original updater for that.\n")
             return
         out = filedialog.asksaveasfilename(
-            title="Save the new updater", initialdir=str(ROOT / "updater"),
+            title="Save the new updater", initialdir=str(OUT_DIR),
             initialfile="ManbaOne_V2.21_custom.exe", defaultextension=".exe",
             filetypes=[("Updater", "*.exe")])
         if not out:

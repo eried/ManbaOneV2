@@ -146,6 +146,10 @@ python tools\manba_modder.py --read some_updater.exe           # print its setti
 python tools\manba_modder.py --list                            # settings keys
 ```
 
+The release has it as `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe` (no Python
+needed; the stock updater is built in). Report results in
+[Issues](https://github.com/eried/ManbaOneV2/issues).
+
 Pick the settings in the window and **Build updater** writes a new updater
 `.exe`, then offers to start it. It also shows whether the controller is in update mode
 (the `8087:1024` disk). The updater flashes as usual and you click through it
