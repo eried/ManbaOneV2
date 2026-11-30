@@ -156,9 +156,9 @@ def run_gui():
     import webbrowser
     warn = ttk.Frame(root, padding=(8, 6, 8, 0))
     warn.pack(fill="x")
-    ttk.Label(warn, text="EXPERIMENTAL: flashing can leave the controller unusable; use at your own risk. "
-              "Report results in", foreground="#b00000").pack(side="left")
-    issues = ttk.Label(warn, text="GitHub issues", foreground="#0050c0", cursor="hand2",
+    ttk.Label(warn, text="EXPERIMENTAL: use at your own risk. Report results in",
+              foreground="#b00000").pack(side="left")
+    issues = ttk.Label(warn, text="Issues", foreground="#0050c0", cursor="hand2",
                        font=("Segoe UI", 9, "underline"))
     issues.pack(side="left", padx=(4, 0))
     issues.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
@@ -243,8 +243,15 @@ def run_gui():
         group_items[group] = []
 
     adv_row = len(mods.GROUPS)
-    ttk.Checkbutton(body, text="Show advanced options", variable=show_adv,
-                    command=refresh).grid(row=adv_row, column=0, sticky="w", pady=(6, 10))
+    def toggle_advanced():
+        refresh()
+        if show_adv.get():
+            body.update_idletasks()
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            canvas.yview_moveto(adv_toggle.winfo_y() / max(1, body.winfo_height()))
+    adv_toggle = ttk.Checkbutton(body, text="Show advanced options", variable=show_adv,
+                                 command=toggle_advanced)
+    adv_toggle.grid(row=adv_row, column=0, sticky="w", pady=(6, 10))
     # advanced-only groups go below the toggle
     for group in mods.GROUPS:
         if all(m.advanced for m in mods.MODS if m.group == group):
@@ -311,29 +318,80 @@ def run_gui():
         elif mod.kind == "leds":
             colours = list(mod.default)
             buttons = []
+
+            def use_pattern():
+                # editing colours only matters with a pattern mode on
+                if widgets["led_mode"]["get"]() == "off":
+                    widgets["led_mode"]["set"]("every colour")
+                refresh()
+            strip = ttk.Frame(row)
+            strip.pack(side="left", padx=6)
             for i in range(10):
-                button = tk.Button(row, width=3, relief="groove")
+                cell = ttk.Frame(strip)
+                cell.pack(side="left", padx=2)
+                button = tk.Button(cell, width=3, height=2, relief="groove")
+                button.pack()
+                ttk.Label(cell, text=str(i + 1), foreground="#888").pack()
 
                 def pick(i=i):
                     chosen = colorchooser.askcolor(colours[i], title=f"LED {i + 1}")[1]
                     if chosen:
                         colours[i] = chosen
                         buttons[i].configure(bg=chosen)
-                        refresh()
+                        use_pattern()
                 button.configure(command=pick)
-                button.pack(side="left", padx=2)
                 buttons.append(button)
 
             def set_leds(v, colours=colours, buttons=buttons):
                 colours[:] = list(v)
                 for b, c in zip(buttons, colours):
                     b.configure(bg=c)
+                refresh()
             set_leds(mod.default)
             w.update(get=lambda colours=colours: list(colours), set=set_leds)
 
+            def hexc(r, g, b):
+                return f"#{round(r):02x}{round(g):02x}{round(b):02x}"
+
+            def rainbow(set_leds=set_leds):
+                import colorsys
+                set_leds([hexc(*(255 * c for c in colorsys.hsv_to_rgb(i / 10, 1, 1))) for i in range(10)])
+
+            def gradient(set_leds=set_leds, colours=colours):
+                a = colorchooser.askcolor(colours[0], title="Gradient: first LED")[0]
+                b = a and colorchooser.askcolor(colours[-1], title="Gradient: last LED")[0]
+                if a and b:
+                    set_leds([hexc(*(a[k] + (b[k] - a[k]) * i / 9 for k in range(3))) for i in range(10)])
+
+            def single(set_leds=set_leds, colours=colours):
+                c = colorchooser.askcolor(colours[0], title="All LEDs")[1]
+                if c:
+                    set_leds([c] * 10)
+
+            def mirror(set_leds=set_leds, colours=colours):
+                set_leds(colours[:5] + colours[:5][::-1])
+
+            tools = ttk.Frame(item)
+            tools.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+            for text, command in (("Rainbow", rainbow), ("Gradient...", gradient),
+                                  ("All one colour...", single), ("Mirror 1-5", mirror)):
+                ttk.Button(tools, text=text, command=lambda c=command: (c(), use_pattern())).pack(
+                    side="left", padx=(0, 6))
+            ttk.Button(tools, text="Stock pattern",
+                       command=lambda m=mod, s=set_leds: s(m.default)).pack(side="left")
+
         if mod.kind != "leds":
-            ttk.Label(row, text=f"stock: {mod.label(mod.default)}", foreground="#888").pack(
-                side="left", padx=10)
+            stock = ttk.Label(row, text=f"stock: {mod.label(mod.default)}", foreground="#888",
+                              cursor="hand2")
+            stock.pack(side="left", padx=10)
+
+            def restore(e, w=w, m=mod):
+                w["set"](m.default)
+                refresh()
+            stock.bind("<Button-1>", restore)
+            stock.bind("<Enter>", lambda e: e.widget.configure(foreground="#0050c0",
+                                                               font=("Segoe UI", 9, "underline")))
+            stock.bind("<Leave>", lambda e: e.widget.configure(foreground="#888", font=("Segoe UI", 9)))
         if mod.help:
             ttk.Label(item, text=mod.help, foreground="#555", wraplength=wrap, justify="left").pack(
                 anchor="w", padx=(22, 0))
