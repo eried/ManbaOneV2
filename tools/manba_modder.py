@@ -582,7 +582,7 @@ def run_gui():
                         if any(points):
                             make_masks(points)
                         else:
-                            hint.configure(text="Click Place LEDs to mark where the lights are.")
+                            hint.configure(text="Click Mark the lights, then click each light on the photo.")
                         render_photo(frames[cur[0]])
                         return
                     except Exception as error:
@@ -600,7 +600,7 @@ def run_gui():
 
             def start_placing():
                 if "base" not in photo:
-                    hint.configure(text="Load a photo first.")
+                    hint.configure(text="Pick a photo first.")
                     return
                 photo["masks"] = None
                 render_photo(frames[cur[0]])
@@ -648,9 +648,9 @@ def run_gui():
             ttk.Checkbutton(side, text="Play", variable=playing).pack(anchor="w")
             pv_label = ttk.Label(side, foreground="#888", width=12)
             pv_label.pack(anchor="w", pady=(2, 12))
-            for text, command in (("Photo...", choose_photo), ("Place LEDs", start_placing),
-                                  ("Drawing", use_drawing)):
-                ttk.Button(side, text=text, command=command, width=12).pack(anchor="w", pady=2)
+            for text, command in (("Use my photo...", choose_photo), ("Mark the lights", start_placing),
+                                  ("Use the sketch", use_drawing)):
+                ttk.Button(side, text=text, command=command, width=16).pack(anchor="w", pady=2)
             hint = ttk.Label(side, foreground="#666", wraplength=160, justify="left")
             hint.pack(anchor="w", pady=(10, 0))
             redraw()
