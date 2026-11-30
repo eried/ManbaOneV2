@@ -106,6 +106,26 @@ Checked and ruled out (2026-12-01):
 * Manba publishes only `ManbaOne_V2.21.exe` (Google Drive folder and support
   page): no screen firmware, no PC app.
 
+### Listening to the screen link (read only)
+
+1. Controller on its own battery, cable unplugged.
+2. Adapter set to 3.3 V. Adapter GND to the screen board's GND pad, adapter RX
+   to TX1. Leave the adapter's TX and VCC unconnected.
+3. `python tools\serial_listen.py --list`, then
+   `python tools\serial_listen.py COM5` (your port), and turn the controller on.
+4. Expect `55 AA` status frames (main to screen) or `A5 5A` commands (screen to
+   main), decoded on screen, plus any boot text. Then move RX to RX1 and repeat.
+5. No frames or text at 115200: try `--baud 1000000` and `--baud 2000000` (JieLi
+   debug logs often use those). Send the `serial_*.log` files here.
+
+### When the test unit arrives (black Manba V2)
+
+1. Photos of both sides of both boards, sharp enough to read every chip marking.
+2. The screen chip's marking (AC69xx / BR23 / BR25) decides its USB pins:
+   USBDP/USBDM are fixed pins, so they can be followed to a pad or a via.
+3. Only then: jl-uboot-tool `read` (never write/erase), and `tools/jieli.py`
+   on the dump.
+
 What is left needs the hardware, best first:
 
 1. Listen: RX of a 3.3 V USB-serial adapter on TX1, then RX1, at 115200

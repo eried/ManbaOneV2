@@ -45,6 +45,9 @@ python tools\firmware_tool.py screen-unpack lcd193.ufw lcd_out               # s
   recording with its replay (`list`, `record`, `bursts`, `compare`).
 * `usb_watch.py`: goes button by button and shows which USB device the
   controller presents (read only).
+* `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter and
+  decodes its frames (read only, see [screen/README.md](../screen/README.md)).
+* `light_fx.py`: the Light Show effects and themes.
 
 ## Decompiling
 
