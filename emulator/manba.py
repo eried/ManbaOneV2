@@ -74,6 +74,7 @@ class Manba:
         self._booted = False
         self._stock_registers()
         self.crashed = None
+        self.off = False             # the firmware switched the controller off (power switch, idle, menu)
         self.monitor = Monitor(self)
         m = self.m
         self.fast = FastPath(m, self.sfr, self.board) if fast else None    # Python for the I2C bit-banging
@@ -168,7 +169,7 @@ class Manba:
         """Let ``ms`` milliseconds pass: the main thread runs a slice, then the 1 ms timer fires."""
         m = self.m
         for _ in range(ms):
-            if self.crashed:                 # a crashed CPU stays stopped; time does not move
+            if self.crashed or self.off:     # a crashed or switched-off CPU stays stopped; time does not move
                 return
             try:
                 m.run(self._pc, count=self.slice)
@@ -176,10 +177,22 @@ class Manba:
                 self.irq(IRQ_TIMER)
                 self.irq(IRQ_ADC)           # a conversion of the channel list is always ready
             except Halt as error:
-                self.crashed = str(error)
-                self.monitor.add("crash", f"the CPU stopped: {error}")
+                self._halted(error)
                 return
             self.monitor.tick()
+
+    def power_off(self):
+        """The firmware wrote the hard power-off: the real controller loses power here (the firmware
+        then waits in a loop for that). The emulator stops; a restart is switching it on again."""
+        if not self.off:
+            self.off = True
+            self.m.uc.emu_stop()
+
+    def _halted(self, error):
+        if self.off:                         # stopped at the power-off, inside an interrupt: not a crash
+            return
+        self.crashed = str(error)
+        self.monitor.add("crash", f"the CPU stopped: {error}")
 
     @property
     def events(self):
@@ -196,10 +209,15 @@ class Manba:
         DMA buffer, then the receive interrupt fires (firmware/MAP.md 2)."""
         body = bytes((0xA5, 0x5A, seq & 0xFF, cmd & 0xFF, len(payload))) + bytes(payload)
         frame = body + bytes((sum(body) & 0xFF,))
+        if self.crashed or self.off:
+            return frame
         self.m.write(SCREEN_RX, frame)
         self.monitor.screen_command(cmd, bytes(payload))
-        if not self.irq(IRQ_SCREEN_RX):
-            self.monitor.add("screen", "the main chip is not listening: frame dropped")
+        try:
+            if not self.irq(IRQ_SCREEN_RX):
+                self.monitor.add("screen", "the main chip is not listening: frame dropped")
+        except Halt as error:                # the receive handler crashed
+            self._halted(error)
         return frame
 
     # ------------------------------------------------------------------ inputs

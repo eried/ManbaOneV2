@@ -129,13 +129,19 @@ const KEY_HELP = [["Arrows", "D-pad"], ["Z X C V", "A B X Y"], ["Q E", "LB RB"],
   ["Backspace", "- (Back)"], ["Enter", "+ (Start)"], ["H", "Home (hold 3 s: menu)"], ["F", "Capture"], ["1 2 3 4", "M1 M2 M3 M4"]];
 $("keys").innerHTML = KEY_HELP.map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join("");
 const held = new Set();
+const heldBy = new Map();           // physical key -> the name it went down as (Shift can change ev.key before keyup)
+const keyName = (ev) => (ev.key.length === 1 ? ev.key.toLowerCase() : ev.key);
 window.addEventListener("keydown", (ev) => {
   if (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT") return;
-  held.add(ev.key.length === 1 ? ev.key.toLowerCase() : ev.key);
+  if (!heldBy.has(ev.code)) heldBy.set(ev.code, keyName(ev));
+  held.add(heldBy.get(ev.code));
   if (ev.key === "Backspace" || ev.key.startsWith("Arrow")) ev.preventDefault();
 });
-window.addEventListener("keyup", (ev) => held.delete(ev.key.length === 1 ? ev.key.toLowerCase() : ev.key));
-window.addEventListener("blur", () => held.clear());
+window.addEventListener("keyup", (ev) => {
+  held.delete(heldBy.has(ev.code) ? heldBy.get(ev.code) : keyName(ev));
+  heldBy.delete(ev.code);
+});
+window.addEventListener("blur", () => { held.clear(); heldBy.clear(); });
 
 const AXES = [["lx", "Left X", -1, 1], ["ly", "Left Y", -1, 1], ["rx", "Right X", -1, 1], ["ry", "Right Y", -1, 1], ["lt", "LT", 0, 1], ["rt", "RT", 0, 1]];
 const axisVal = {};
@@ -218,12 +224,14 @@ setInterval(() => {
 let padName = null;
 
 // ------------------------------------------------------------------ frames from the emulator
-let lastId = -1;
+let lastId = -1, lastNew = performance.now(), lastOk = performance.now();
 async function poll() {
   try {
     const f = await (await fetch("frame")).json();
+    lastOk = performance.now();
     if (f.id !== lastId && f.id !== undefined) {
       lastId = f.id;
+      lastNew = performance.now();
       restarted(f.t);
       screenImg.src = f.screen;
       f.leds.forEach((c, i) => {
@@ -236,15 +244,21 @@ async function poll() {
         leds[i].dot.visible = lvl > 0.03;                 // an LED that is off is just the clear bar
       });
       $("status").textContent = (f.crashed ? "CRASHED: " + f.crashed + "\n" : "")
+        + (f.off ? "OFF: the firmware switched the controller off (Restart switches it on)\n" : "")
+        + (f.error ? "ERROR: " + f.error + "\n" : "")
         + `${(f.t / 1000).toFixed(1)} s   x${f.speed}   ${f.page}   battery ${f.status.battery}%`
         + `${f.status.menu_open ? "   menu open" : ""}\n${padName ? "Pad: " + padName : "Keyboard / panel input"}`;
       $("fw").textContent = "Firmware: " + f.updater;
       $("pc").textContent = f.pc ? `PC sees: ${f.pc.buttons.join(", ") || "no buttons"}\nLX ${f.pc.lx} LY ${f.pc.ly} RX ${f.pc.rx} RY ${f.pc.ry} LT ${f.pc.lt} RT ${f.pc.rt}` : "";
     }
   } catch (e) { /* the emulator is restarting */ }
+  const now = performance.now();
+  if (now - lastOk > 3000) $("status").textContent = "DISCONNECTED: the emulator is not answering (closed or stopped)";
+  else if (now - lastNew > 3000) $("status").textContent = "NOT RESPONDING: the emulator sends no new frames";
   setTimeout(poll, 30);
 }
 poll();
+window.addEventListener("pagehide", () => navigator.sendBeacon("bye"));   // closing, or a reload
 
 // ------------------------------------------------------------------ the console: the event log
 let since = 0, lastT = 0;
@@ -274,7 +288,10 @@ function restarted(t) {              // a restart starts the log over
 }
 
 // ------------------------------------------------------------------ firmware
-$("restart").onclick = () => fetch("restart", { method: "POST" });
+$("restart").onclick = async () => {
+  const r = await fetch("restart", { method: "POST" });
+  if (!r.ok) alert((await r.json()).error);
+};
 $("quit").onclick = async () => {
   await fetch("quit", { method: "POST" });
   document.body.innerHTML = '<p style="padding:20px;color:#8a909a">The emulator stopped. You can close this tab.</p>';
@@ -283,7 +300,7 @@ $("load").onclick = () => $("file").click();
 $("file").onchange = async () => {
   const f = $("file").files[0];
   if (!f) return;
-  const r = await fetch("load", { method: "POST", body: await f.arrayBuffer(), headers: { "X-Name": f.name } });
+  const r = await fetch("load", { method: "POST", body: await f.arrayBuffer(), headers: { "X-Name": encodeURIComponent(f.name) } });
   if (!r.ok) alert((await r.json()).error);
 };
 

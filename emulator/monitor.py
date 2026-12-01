@@ -27,7 +27,7 @@ class Monitor:
         self.limit = limit
         self.seq = 0
         self.last = {}
-        self.last_kick = 0
+        self.last_kick = None            # emulated ms of the last main loop pass (None: not running yet)
         self.stuck = False
         manba.sfr.writers[WATCHDOG] = self._watchdog
 
@@ -44,7 +44,8 @@ class Monitor:
                 self.stuck = False
                 self.add("stuck", "the main loop runs again")
         elif value == POWER_OFF:
-            self.add("power", "the firmware switched the controller off")
+            self.add("power", "the firmware switched the controller off (restart to switch it on)")
+            self.e.power_off()
 
     def screen_command(self, cmd, payload):
         name = CMD.get(cmd, f"cmd {cmd:02x}")
@@ -66,8 +67,10 @@ class Monitor:
     def tick(self):
         e, m, last = self.e, self.e.m, self.last
         now = e.now
-        # the PC: what it gets, and what is held but not sent
-        if m.u8(0x1101B) == 4:
+        if self.last_kick is None:            # the first millisecond after boot
+            self.last_kick = now
+        # the PC: what it gets, and what is held but not sent (the XInput report: XInput mode only)
+        if m.u8(0x1101B) == 4 and m.u8(0x11026) == 0x5B:
             x = e.xinput()
             sent = x["buttons"]
             if sent != last.get("sent"):
@@ -133,7 +136,7 @@ class Monitor:
                     self.add("macro", f"M{k + 1} macro ends")
             last["playing"] = playing
         # a stuck main loop (the firmware kicks its watchdog once per pass)
-        if not self.stuck and self.last_kick and now - self.last_kick > STUCK_MS:
+        if not self.stuck and now - self.last_kick > STUCK_MS:
             self.stuck = True
             self.add("stuck", f"no main loop pass for {STUCK_MS} ms (pc {m.reg('pc'):#x}): the real chip's "
                               "watchdog would reset it")
