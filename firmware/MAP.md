@@ -329,6 +329,11 @@ cfg 0x500.
   active (`turbo()` 0x1001619c), bit 3 set and cleared by the macro code (0x1001415c, 0x100142fa),
   bit 4 macro playing (from `0x10fdd`, 0x1001714e), bit 5 low battery (cleared at 0x10004002).
   Engine v4 (v0.8.0) reacts to bits 2 and 4.
+* Engine v5 (v0.9.0): the button reaction moved to `0x1000ff54` (no longer a frame gap). In front
+  of each frame table: low, high, 0, 0, then a button mask per grip (left, right). Each grip's raw
+  level r becomes `low + (r + (r >> 7)) * (high - low) >> 8`, so a reaction can have a floor, a
+  ceiling, or go darker when on. Buttons by side: left LB, Back, LS, D-pad, Capture; right A, B,
+  X, Y, RB, Start, RS, Home; M1-M4 both.
 
 ## 4. Changeable strings and identities
 

@@ -61,7 +61,7 @@ def run(flash, ram, pc, regs, stop, limit=200000):
                 else: raise AssertionError(("muldiv", f3))
             elif f7 == 0x20 and f3 == 0: v = a - b
             elif f7 == 0:
-                v = {0: a + b, 4: a ^ b, 6: a | b, 7: a & b}[f3]
+                v = {0: a + b, 3: int(a < b), 4: a ^ b, 6: a | b, 7: a & b}[f3]
             else: raise AssertionError(f7)
         elif op == 0x03:
             n = {2: 4, 4: 1, 5: 2}[f3]
@@ -100,25 +100,7 @@ def model(anim, t, report, color, brightness, battery, flags=0):
     idx = (t // ms) % n
     frac = ((t % ms) << 8) // ms if anim["fade"] else 0
     cur, nxt = frames[idx], frames[(idx + 1) % n]
-    react = anim["react"]
-    left = right = 255
-    fill = False
-    if react in ("triggers", "triggers_glow"):
-        left, right, fill = report[8], report[9], react == "triggers"
-    elif react in mods.BUTTON_MASK:
-        m = mods.BUTTON_MASK[react]
-        hit = (report[0] & m[0]) | (report[1] & m[1]) | (report[2] & m[2]) | (report[10] & m[3])
-        left = right = 255 if hit else 48
-    elif react == "sticks":
-        def dev(x, y):
-            return min(255, 2 * max(abs(report[x] - 128), abs(report[y] - 128)))
-        left, right = dev(4, 5), dev(6, 7)
-    elif react in ("turbo", "macro"):
-        bit = 4 if react == "turbo" else 16
-        left = right = 255 if flags & bit else 48
-    elif react == "battery":
-        left = right = min(battery, 100) * 255 // 100
-        fill = True
+    left, right, fill = mods.react_levels(anim, report, battery, flags)
     out = []
     for k in range(30):
         j = k // 3 if anim["menu_color"] else k

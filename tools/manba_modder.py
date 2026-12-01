@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import subprocess
+import math
 import sys
 import threading
 from pathlib import Path
@@ -32,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -133,27 +134,20 @@ def _mix(a, b, frac):
     return out
 
 
-def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, held=False, battery=60):
+def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0, 0), battery=60, flags=0):
     """The 10 colors the firmware shows ``t`` ms into ``anim`` (same math as the engine).
 
-    lt, rt: triggers 0..255; ls, rs: how far each stick is pushed 0..255.
+    lt, rt: triggers 0..255; ls, rs: how far each stick is pushed 0..255; buttons: report bytes
+    0, 1, 2 and 10; flags: 4 turbo on, 16 macro playing.
     """
     frames, ms = anim["frames"], anim["ms"]
     n = len(frames)
     idx = (t // ms) % n
     frac = ((t % ms) << 8) // ms if anim["fade"] else 0
     tr, tg, tb = int(tint[1:3], 16), int(tint[3:5], 16), int(tint[5:7], 16)
-    react = anim["react"]
-    left = right = 255
-    fill = react in ("triggers", "battery")
-    if react in ("triggers", "triggers_glow"):
-        left, right = lt, rt
-    elif react == "sticks":
-        left, right = ls, rs
-    elif react in mods.BUTTON_MASK or react in ("turbo", "macro"):
-        left = right = 255 if held else 48
-    elif react == "battery":
-        left = right = min(battery, 100) * 255 // 100
+    report = [buttons[0], buttons[1], buttons[2], 0, min(255, 128 + (ls + 1) // 2), 128,
+              min(255, 128 + (rs + 1) // 2), 128, lt, rt, buttons[3]]
+    left, right, fill = mods.react_levels(anim, report, battery, flags)
     out = []
     for i in range(10):
         rgb = _mix(frames[idx][i], frames[(idx + 1) % n][i], frac)
@@ -164,6 +158,18 @@ def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, held=False, batt
         f = max(0, min(255, level * 5 - height * 255)) if fill else level
         out.append("#%02x%02x%02x" % tuple(c * f // 255 for c in rgb))
     return out
+
+
+def simulated_inputs(t):
+    """Inputs that move by themselves, for previews: triggers and sticks swing, buttons go none,
+    left side, right side, both; turbo and macro blink; the battery counts up."""
+    lt = int(255 * (0.5 + 0.5 * math.sin(t / 700)))
+    ls = int(255 * abs(math.sin(t / 900)))
+    phase = (t // 800) % 4
+    left, right = mods.BUTTON_SIDES
+    buttons = tuple((left[k] if phase & 1 else 0) | (right[k] if phase & 2 else 0) for k in range(4))
+    return dict(lt=lt, rt=255 - lt, ls=ls, rs=255 - ls, buttons=buttons, battery=(t // 60) % 101,
+                flags=20 if phase & 1 else 0)
 
 
 def stock_colors(slot, t, tint="#ff8000", speed=1.0):
@@ -364,6 +370,7 @@ def wait_for(handle):
 # ----------------------------------------------------------------------------- window
 def run_gui():
     import tkinter as tk
+    from tkinter import font as tkfont
     from tkinter import colorchooser, filedialog, messagebox, ttk
 
     try:                                   # sharp text on scaled screens (the .exe has no manifest for it)
@@ -580,9 +587,13 @@ def run_gui():
             canvases[notebook.index("current")].yview_scroll(int(-e.delta / 120), "units")
         root.bind_all("<MouseWheel>", wheel)
 
+        tile_font = tkfont.Font(root=root, family="Segoe UI", size=7)
+        tile_w = max(68, round(68 * root.winfo_fpixels("1i") / 96))
+        tile_h = 50 + 2 * tile_font.metrics("linespace") + 6
+
         def strip(master):
             outer = ttk.Frame(master)
-            cv = tk.Canvas(outer, height=90, highlightthickness=0, bg=ttk.Style().lookup("TFrame", "background"))
+            cv = tk.Canvas(outer, height=tile_h + 2, highlightthickness=0, bg=ttk.Style().lookup("TFrame", "background"))
             bar = ttk.Scrollbar(outer, orient="horizontal", command=cv.xview)
             inner = ttk.Frame(cv)
             inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
@@ -594,7 +605,7 @@ def run_gui():
             return outer, inner
 
         def add_tile(inner, column, name, anim_, on_click):
-            cell = ttk.Frame(inner, width=68, height=88)
+            cell = ttk.Frame(inner, width=tile_w, height=tile_h)
             cell.grid(row=0, column=column, padx=(0, 4))
             cell.pack_propagate(False)
             c = tk.Canvas(cell, width=56, height=44, bg="#16181d", highlightthickness=2,
@@ -605,7 +616,7 @@ def run_gui():
                 x, row = (20, i - 5) if i >= 5 else (40, 4 - i)
                 y = 7 + row * 8
                 dots[i] = c.create_oval(x - 3, y - 3, x + 3, y + 3, outline="", fill="#000000")
-            ttk.Label(cell, text=name, font=("Segoe UI", 7), wraplength=64, justify="center",
+            ttk.Label(cell, text=name, font=tile_font, wraplength=tile_w - 4, justify="center",
                       anchor="n").pack(fill="x")
             for w in (c, cell):
                 w.bind("<Button-1>", lambda e: on_click(name))
@@ -762,9 +773,7 @@ def run_gui():
 
         def animate_tiles():
             t = int(time.monotonic() * 1000)
-            lt = int(255 * (0.5 + 0.5 * math.sin(t / 700)))
-            ls = int(255 * abs(math.sin(t / 900)))
-            sim = dict(lt=lt, rt=255 - lt, ls=ls, rs=255 - ls, held=(t // 900) % 2 == 0, battery=(t // 60) % 101)
+            sim = simulated_inputs(t)
             for c, dots, a in tiles:
                 if c.winfo_exists() and c.winfo_ismapped():
                     for d, col in zip(dots, led_colors(a, t, **sim)):
@@ -866,6 +875,8 @@ def run_gui():
             else:
                 menu_row.grid_remove()
             react_box.current(mods.REACT.index(a["react"]))
+            show_react()
+            show_fill_tiles()
             if ready:
                 s = dict(mods.stock_settings(), **get_values())
                 used, room = mods.led_used(s), mods.led_space()
@@ -930,12 +941,12 @@ def run_gui():
         space.pack(side="right")
 
         # the 10 colors of this frame, as they sit on the grips
-        strip = ttk.Frame(editor)
-        strip.grid(row=1, column=0, sticky="w", pady=(10, 0))
+        colors_row = ttk.Frame(editor)
+        colors_row.grid(row=1, column=0, sticky="w", pady=(10, 0))
         swatches = [None] * 10
         for g, (label, order) in enumerate((("Left grip, top to bottom", range(5, 10)),
                                             ("Right grip, bottom to top", range(0, 5)))):
-            grip = ttk.Frame(strip)
+            grip = ttk.Frame(colors_row)
             grip.pack(side="left", padx=(0 if g == 0 else 24, 0))
             ttk.Label(grip, text=label, foreground="#555").pack(anchor="w")
             cells = ttk.Frame(grip)
@@ -1001,21 +1012,33 @@ def run_gui():
         def scale(k):
             edit_frame([fx.dim(c, k) for c in frames()[cur[0]]])
 
-        def buttons(r, title_, items, cols=5, width=13):
-            ttk.Label(editor, text=title_, foreground="#555").grid(row=r, column=0, sticky="w", pady=(12, 3))
-            box = ttk.Frame(editor)
-            box.grid(row=r + 1, column=0, sticky="w")
-            for n, (text, command) in enumerate(items):
-                ttk.Button(box, text=text, width=width, command=command).grid(
-                    row=n // cols, column=n % cols, padx=(0, 4), pady=(0, 4), sticky="w")
+        rainbow = [fx.hue(i / 10) for i in range(10)]
+        random_frame = [fx.hue(random.random()) for _ in range(10)]
+        fill_tools = [   # name, what it does, a picture of the result from this frame
+            ("Rainbow", lambda: edit_frame(rainbow), lambda f: rainbow),
+            ("Gradient...", gradient, lambda f: [fx.blend("#ff0040", "#0080ff", i / 9) for i in range(10)]),
+            ("One color...", one_color, lambda f: ["#ff8000"] * 10),
+            ("Grip colors...", grip_colors, lambda f: fx.grips("#ff0040", "#0080ff")[0][0]),
+            ("Bottom to top...", height_gradient, lambda f: fx.height_gradient("#ff2000", "#ffd000")[0][0]),
+            ("Mirror grips", mirror, lambda f: f[:5] + f[:5][::-1]),
+            ("Shift one", shift, lambda f: f[-1:] + f[:-1]),
+            ("Random", lambda: edit_frame([fx.hue(random.random()) for _ in range(10)]), lambda f: random_frame),
+            ("Brighter", lambda: scale(1.4), lambda f: [fx.dim(c, 1.4) for c in f]),
+            ("Darker", lambda: scale(0.6), lambda f: [fx.dim(c, 0.6) for c in f]),
+            ("Off", lambda: edit_frame([fx.OFF] * 10), lambda f: [fx.OFF] * 10)]
+        ttk.Label(editor, text="Fill this frame", foreground="#555").grid(row=2, column=0, sticky="w", pady=(12, 3))
+        fill_strip, fill_inner = strip(editor)
+        fill_strip.grid(row=3, column=0, sticky="ew")
+        fill_tiles = []
+        for k, (name, command, _) in enumerate(fill_tools):
+            fill_tiles.append(add_tile(fill_inner, k, name, {"frames": [[fx.OFF] * 10], "ms": 200, "fade": False,
+                                                            "menu_color": False, "react": "none"},
+                                       lambda n_, command=command: command()))
 
-        buttons(2, "Fill this frame", [
-            ("Rainbow", lambda: edit_frame([fx.hue(i / 10) for i in range(10)])),
-            ("Gradient...", gradient), ("One color...", one_color), ("Grip colors...", grip_colors),
-            ("Bottom to top...", height_gradient), ("Mirror grips", mirror), ("Shift one", shift),
-            ("Random", lambda: edit_frame([fx.hue(random.random()) for _ in range(10)])),
-            ("Brighter", lambda: scale(1.4)), ("Darker", lambda: scale(0.6)),
-            ("Off", lambda: edit_frame([fx.OFF] * 10))])
+        def show_fill_tiles():
+            f = list(frames()[cur[0]])
+            for entry, (_, _, picture) in zip(fill_tiles, fill_tools):
+                entry[2] = {"frames": [picture(f)], "ms": 200, "fade": False, "menu_color": False, "react": "none"}
         # options
         opts = ttk.Frame(editor)
         opts.grid(row=6, column=0, sticky="w", pady=(12, 0))
@@ -1057,26 +1080,98 @@ def run_gui():
         react_row = ttk.Frame(opts)
         react_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(react_row, text="React to").pack(side="left")
+        button_names = {"buttons": "Any button", "button_a": "A", "button_b": "B", "button_x": "X",
+                        "button_y": "Y", "button_lb": "LB", "button_rb": "RB", "button_back": "Back",
+                        "button_start": "Start", "button_ls": "LS click", "button_rs": "RS click",
+                        "button_dpad": "D-pad", "button_home": "Home", "button_capture": "Capture",
+                        "button_paddles": "Back buttons M1-M4"}
         react_names = {"none": "Nothing", "triggers": "Triggers: LT and RT fill their grip from the bottom",
-                       "triggers_glow": "Triggers: each grip lights up as its trigger is pulled",
-                       "sticks": "Sticks: each grip lights up as its stick moves",
-                       "buttons": "Any button: brighter while one is held",
+                       "triggers_glow": "Triggers: each grip follows its trigger",
+                       "sticks": "Sticks: each grip follows its stick",
+                       "buttons_sides": "Buttons: each grip the buttons on its side",
                        "battery": "Battery: both grips fill to the charge level",
-                       "turbo": "Turbo: brighter while turbo is on",
-                       "macro": "Macro: brighter while a macro plays"}
-        for key, name in (("a", "A"), ("b", "B"), ("x", "X"), ("y", "Y"), ("lb", "LB"), ("rb", "RB"),
-                          ("back", "Back"), ("start", "Start"), ("ls", "LS click"), ("rs", "RS click"),
-                          ("dpad", "D-pad"), ("home", "Home"), ("capture", "Capture"),
-                          ("paddles", "Back buttons M1-M4")):
-            react_names[f"button_{key}"] = f"{name}: brighter while held"
-        react_box = ttk.Combobox(react_row, values=[react_names[k] for k in mods.REACT], width=50,
-                                 state="readonly")
+                       "turbo": "Turbo", "macro": "Macro playing",
+                       **{k: v if k == "buttons" else f"Button: {v}" for k, v in button_names.items()}}
+        react_box = ttk.Combobox(react_row, values=[react_names[k] for k in mods.REACT], width=44,
+                                 state="readonly", height=24)
         react_box.pack(side="left", padx=8)
+        # the right grip can follow another button
+        right_row = ttk.Frame(opts)
+        ttk.Label(right_row, text="Right grip").pack(side="left")
+        right_keys = list(mods.BUTTON_MASK)
+        right_box = ttk.Combobox(right_row, values=["Same button"] + [button_names[k] for k in right_keys],
+                                 width=22, state="readonly", height=16)
+        right_box.pack(side="left", padx=8)
+        ttk.Label(right_row, text="The left grip follows the button above.", foreground="#888").pack(side="left")
+        # how bright a grip is when the reaction is off and when it is fully on
+        level_row = ttk.Frame(opts)
+        level_words = {"triggers": ("Released", "Pulled"), "triggers_glow": ("Released", "Pulled"),
+                       "sticks": ("Centered", "Pushed"), "battery": ("Empty", "Full"),
+                       "turbo": ("Off", "On"), "macro": ("Not playing", "Playing")}
+        level_vars, level_labels, level_values = {}, {}, {}
+        for col, key in enumerate(("low", "high")):
+            level_labels[key] = ttk.Label(level_row, width=11)
+            level_labels[key].grid(row=0, column=col * 3, sticky="w")
+            level_vars[key] = tk.IntVar()
+            ttk.Scale(level_row, from_=0, to=255, length=140, variable=level_vars[key],
+                      command=lambda v, key=key: level_moved(key)).grid(row=0, column=col * 3 + 1, padx=4)
+            level_values[key] = ttk.Label(level_row, width=5)
+            level_values[key].grid(row=0, column=col * 3 + 2, sticky="w", padx=(0, 12))
+        ttk.Button(level_row, text="Swap", width=6, command=lambda: swap_levels()).grid(row=0, column=6)
+        ttk.Label(level_row, text="How bright each grip is. Swap them to go darker when it happens.",
+                  foreground="#888").grid(row=1, column=0, columnspan=7, sticky="w")
+        react_quiet = [False]
+
+        def show_react():
+            a = anim()
+            react_quiet[0] = True
+            if a["react"] in mods.BUTTON_MASK:
+                right_row.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+                right = a.get("react_right", a["react"])
+                right_box.current(0 if right == a["react"] else right_keys.index(right) + 1)
+            else:
+                right_row.grid_forget()
+            if a["react"] == "none":
+                level_row.grid_forget()
+            else:
+                level_row.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+                words = level_words.get(a["react"], ("Released", "Held"))
+                for key, value, word in zip(("low", "high"), mods.react_range(a), words):
+                    level_vars[key].set(value)
+                    level_labels[key].configure(text=word)
+                    level_values[key].configure(text=f"{round(value * 100 / 255)}%")
+            react_quiet[0] = False
+
+        def level_moved(key):
+            if react_quiet[0]:
+                return
+            v = int(level_vars[key].get())
+            anim()[key] = v
+            level_values[key].configure(text=f"{round(v * 100 / 255)}%")
+            refresh()
+
+        def swap_levels():
+            a = anim()
+            a["low"], a["high"] = mods.react_range(a)[::-1]
+            edited()
 
         def react_changed(e):
-            anim()["react"] = mods.REACT[react_box.current()]
+            a = anim()
+            a["react"] = mods.REACT[react_box.current()]
+            for k in ("low", "high", "react_right"):
+                a.pop(k, None)
             edited()
         react_box.bind("<<ComboboxSelected>>", react_changed)
+
+        def right_changed(e):
+            a = anim()
+            k = right_box.current()
+            if k == 0 or right_keys[k - 1] == a["react"]:
+                a.pop("react_right", None)
+            else:
+                a["react_right"] = right_keys[k - 1]
+            edited()
+        right_box.bind("<<ComboboxSelected>>", right_changed)
 
         # floating preview, shown while this tab is open
         pw = tk.Toplevel(root)
@@ -1131,25 +1226,44 @@ def run_gui():
 
         # inputs: simulated until More is opened, then set by hand
         level = {k: tk.IntVar(value=v) for k, v in (("lt", 0), ("rt", 0), ("ls", 0), ("rs", 0), ("battery", 60))}
-        held = [False]
         for r, (key, text, top) in enumerate((("lt", "LT", 255), ("rt", "RT", 255), ("ls", "Left stick", 255),
                                               ("rs", "Right stick", 255), ("battery", "Battery %", 100))):
             ttk.Label(inputs, text=text, foreground="#555").grid(row=r + 1, column=0, sticky="w")
             ttk.Scale(inputs, from_=0, to=top, length=190,
                       command=lambda v, key=key: level[key].set(round(float(v)))).grid(row=r + 1, column=1, padx=6)
-        press = ttk.Button(inputs, text="Hold to press a button")
-        press.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        press.bind("<ButtonPress-1>", lambda e: held.__setitem__(0, True))
-        press.bind("<ButtonRelease-1>", lambda e: held.__setitem__(0, False))
+        # buttons: click to hold one, click again to let go (several at once is fine)
+        held = {}
+        pads = ttk.Frame(inputs)
+        pads.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        for r, (side, keys) in enumerate((("Left", ("lb", "back", "ls", "dpad", "capture")),
+                                          ("Right", ("a", "b", "x", "y", "rb", "start", "rs", "home")),
+                                          ("Back", ("paddles",)))):
+            ttk.Label(pads, text=side, foreground="#555", width=6).grid(row=r, column=0, sticky="w")
+            for c, key in enumerate(keys):
+                held[key] = tk.BooleanVar(value=False)
+                ttk.Checkbutton(pads, text=button_names[f"button_{key}"].replace("Back buttons ", ""),
+                                variable=held[key], style="Toolbutton").grid(row=r, column=c + 1, padx=1, pady=1)
+        flag_vars = {4: tk.BooleanVar(value=False), 16: tk.BooleanVar(value=False)}
+        flag_row = ttk.Frame(inputs)
+        flag_row.grid(row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(flag_row, text="Turbo on", variable=flag_vars[4]).pack(side="left")
+        ttk.Checkbutton(flag_row, text="Macro playing", variable=flag_vars[16]).pack(side="left", padx=(10, 0))
+
+        def held_bytes():
+            out = [0, 0, 0, 0]
+            for key, var in held.items():
+                if var.get():
+                    out = [x | m for x, m in zip(out, mods.BUTTON_MASK[f"button_{key}"])]
+            return tuple(out)
 
         def toggle_inputs(e=None):
             if e is not None:
                 inputs_open.set(not inputs_open.get())
             if inputs_open.get():
-                inputs_toggle.configure(text="▾ More: menu color and inputs")
+                inputs_toggle.configure(text="▾ More")
                 inputs.pack(anchor="w", pady=(4, 0), after=inputs_toggle)
             else:
-                inputs_toggle.configure(text="▸ More: menu color and inputs")
+                inputs_toggle.configure(text="▸ More")
                 inputs.pack_forget()
         inputs_toggle.bind("<Button-1>", toggle_inputs)
         toggle_inputs()
@@ -1182,15 +1296,12 @@ def run_gui():
                 if not playing.get():
                     t = cur[0] * a["ms"]
                 if inputs_open.get():
-                    lt, rt, ls, rs = (level[k].get() for k in ("lt", "rt", "ls", "rs"))
-                    pressed, battery = held[0], level["battery"].get()
+                    sim = {k: level[k].get() for k in ("lt", "rt", "ls", "rs", "battery")}
+                    sim["buttons"] = held_bytes()
+                    sim["flags"] = sum(bit for bit, var in flag_vars.items() if var.get())
                 else:
-                    now = int(time.monotonic() * 1000)
-                    lt = int(255 * (0.5 + 0.5 * math.sin(now / 700)))
-                    ls = int(255 * abs(math.sin(now / 900)))
-                    rt, rs = 255 - lt, 255 - ls
-                    pressed, battery = (now // 900) % 2 == 0, (now // 60) % 101
-                colors = led_colors(a, t, tint[0], lt=lt, rt=rt, ls=ls, rs=rs, held=pressed, battery=battery)
+                    sim = simulated_inputs(int(time.monotonic() * 1000))
+                colors = led_colors(a, t, tint[0], **sim)
                 pv_title.configure(text=f"{tab_names[s]}: custom")
             else:
                 colors = stock_colors(s, t, tint[0], speeds[speed_box.current()])

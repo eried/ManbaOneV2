@@ -15,9 +15,9 @@ From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
   PC/console while the menu is open, so macros play while you record them.
 * `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`: builds your own updater:
   * Light Show: an animation per LED mode and color, 50 effects, 16 themes,
-    lights that react to triggers, sticks, buttons or the battery;
+    lights that react to triggers, sticks, buttons (a different one per grip, or
+    each grip its side), the battery, turbo or macro, with their own brightness levels;
   * buttons, sticks, rumble, power, polling and names;
-  * Screen: themes for a screen firmware file (the Manba's needs a dump first).
 * `ManbaOne_V2.21_modded_to_update_already_updated.exe`: back to stock.
 
 ## Flash

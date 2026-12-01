@@ -57,8 +57,15 @@ def random_anim(r, key):
     frames = [["#%06x" % r.randrange(1 << 24) for _ in range(10)] for _ in range(r.randint(1, 8))]
     if menu:
         frames = [[light_fx.grey(c) for c in f] for f in frames]
-    return {"frames": frames, "ms": r.choice([20, 37, 100, 200, 999, 2000]), "fade": r.random() < 0.5,
-            "menu_color": menu, "react": r.choice(mods.REACT)}
+    a = {"frames": frames, "ms": r.choice([20, 37, 100, 200, 999, 2000]), "fade": r.random() < 0.5,
+         "menu_color": menu, "react": r.choice(mods.REACT)}
+    if a["react"] != "none":
+        for k in ("low", "high"):
+            if r.random() < 0.5:
+                a[k] = r.choice([0, 1, 48, 127, 128, 254, 255, r.randrange(256)])
+    if a["react"] in mods.BUTTON_MASK and r.random() < 0.5:
+        a["react_right"] = r.choice(list(mods.BUTTON_MASK))
+    return a
 
 
 def normalized(s):
@@ -68,6 +75,14 @@ def normalized(s):
     for slot, key in mods.ANIM_OF.items():
         if not s[slot]:
             s[key] = mods.BY_KEY[key].default
+        elif s[key]:                     # levels equal to the defaults and a same right button read back absent
+            a = dict(s[key])
+            for k, d in zip(("low", "high"), mods.react_range({"react": a["react"]})):
+                if a.get(k) == d:
+                    del a[k]
+            if a.get("react_right") == a["react"]:
+                del a["react_right"]
+            s[key] = a
     return s
 
 
@@ -92,6 +107,35 @@ class RoundTrip(unittest.TestCase):
             s = random_settings(r)
             y, _ = mods.apply(XCOD, s)
             self.assertEqual(normalized(mods.read(y)), normalized(s), i)
+
+    def test_older_engines_still_read(self):
+        r = random.Random(5)
+        for version in (3, 4):
+            for i in range(15):
+                s = mods.stock_settings()
+                for slot, key in mods.ANIM_OF.items():
+                    if r.random() < 0.7:
+                        a = random_anim(r, key)
+                        for k in ("low", "high", "react_right"):
+                            a.pop(k, None)
+                        if a["react"] == "buttons_sides" or (version == 3 and a["react"] in ("turbo", "macro")):
+                            a["react"] = "none"
+                        s[slot], s[key] = True, a
+                y = bytearray(XCOD)
+                layout = mods._led_layout(s, version)
+                for site, rel, data in mods._gap_writes(layout):
+                    at = mods.SITES[site].find(y) + rel
+                    y[at:at + len(data)] = data
+                task = mods.SITES["ledtask"].find(y)
+                for k, slot in enumerate(mods.LED_SLOTS):
+                    if s[slot]:
+                        jump = mods._stub_jump(k, slot)
+                        y[task + mods.LED_SLOTS[slot]:task + mods.LED_SLOTS[slot] + 4] = jump
+                got = mods.read(bytes(y))
+                for slot, key in mods.ANIM_OF.items():
+                    self.assertEqual(got[slot], s[slot], (version, i))
+                    if s[slot]:
+                        self.assertEqual(got[key], s[key], (version, i))
 
     def test_foreign_bytes_are_refused(self):
         y = bytearray(mods.apply(XCOD, dict(mods.stock_settings(), led_on_multi=True))[0])
