@@ -111,6 +111,10 @@ def andi(rd, rs1, imm):
     return _i(0x13, 7, rd, rs1, imm)
 
 
+def sltu(rd, rs1, rs2):
+    return _r(0, 3, rd, rs1, rs2)
+
+
 def sltiu(rd, rs1, imm):
     return _i(0x13, 3, rd, rs1, imm)
 
@@ -481,10 +485,57 @@ BUTTON_MASK = {"buttons": (0xFF, 0xFF, 0x1F, 0x00), "button_a": (0x01, 0, 0, 0),
                "button_ls": (0, 0x20, 0, 0), "button_rs": (0, 0x40, 0, 0), "button_dpad": (0, 0, 0x0F, 0),
                "button_home": (0, 0, 0x10, 0), "button_capture": (0, 0, 0x20, 0),
                "button_paddles": (0, 0, 0, 0x1E)}
-REACT_ID = {"none": 0, "triggers": 1, "triggers_glow": 3, "sticks": 4, **{k: 2 for k in BUTTON_MASK},
-            "battery": 5, "turbo": 6, "macro": 7}
+# v5: "buttons_sides" lights each grip for the buttons on its side (paddles light both)
+BUTTON_SIDES = ((0x40, 0x24, 0x2F, 0x1E),       # left: LB, Back, LS, D-pad, Capture
+                (0x9B, 0x48, 0x10, 0x1E))       # right: A, B, X, Y, RB, Start, RS, Home
+REACT_ID = {"none": 0, "triggers": 1, "triggers_glow": 3, "sticks": 4, "buttons": 2, "buttons_sides": 2,
+            **{k: 2 for k in BUTTON_MASK}, "battery": 5, "turbo": 6, "macro": 7}
+BUTTON_REACTS = ("buttons_sides", *BUTTON_MASK)
 STATUS_FLAGS = 0x113AB       # screen_buttons[3]: bit 2 turbo active, bit 4 macro playing (v4 reactions)
 REACT = list(REACT_ID)
+BUTTONS_AT = GAPS[3][0]      # v5: the button reaction (both grips), out of the first part
+
+
+def react_range(a):
+    """(level when idle, level when fully on) of a reaction, 0..255 (v5; v4 had 48/0 and 255)."""
+    low = 48 if a["react"] in BUTTON_REACTS or a["react"] in ("turbo", "macro") else 0
+    return a.get("low", low), a.get("high", 255)
+
+
+def react_masks(a):
+    """(left grip mask, right grip mask) for report bytes 0, 1, 2 and 10."""
+    if a["react"] == "buttons_sides":
+        return BUTTON_SIDES
+    if a["react"] in BUTTON_MASK:
+        return BUTTON_MASK[a["react"]], BUTTON_MASK[a.get("react_right", a["react"])]
+    return (0, 0, 0, 0), (0, 0, 0, 0)
+
+
+def react_levels(a, report, battery=60, flags=0):
+    """(left level, right level, fill) the v5 engine computes: report = the 11 input report bytes."""
+    react = a["react"]
+    raw_l = raw_r = 255
+    fill = react in ("triggers", "battery")
+    if react in ("triggers", "triggers_glow"):
+        raw_l, raw_r = report[8], report[9]
+    elif react in BUTTON_REACTS:
+        def hit(m):
+            return 255 if (report[0] & m[0]) | (report[1] & m[1]) | (report[2] & m[2]) | (report[10] & m[3]) else 0
+        ml, mr = react_masks(a)
+        raw_l, raw_r = hit(ml), hit(mr)
+    elif react == "sticks":
+        def dev(x, y):
+            return min(255, 2 * max(abs(report[x] - 128), abs(report[y] - 128)))
+        raw_l, raw_r = dev(4, 5), dev(6, 7)
+    elif react in ("turbo", "macro"):
+        raw_l = raw_r = 255 if flags & (4 if react == "turbo" else 16) else 0
+    elif react == "battery":
+        raw_l = raw_r = min(battery, 100) * 255 // 100
+    low, high = react_range(a)
+
+    def level(r):
+        return low + ((r + (r >> 7)) * (high - low) >> 8)
+    return level(raw_l), level(raw_r), fill
 BATTERY = 0x17E56            # battery percent from the screen chip (cmd 0C)
 REPORT = 0x112C4             # internal input report: [0] [1] buttons, [2] d-pad + Home, [8] LT, [9] RT
 LED_COLOR = 0x1136D          # menu color R, G, B (cmd 01)
@@ -877,10 +928,15 @@ def _engine_v2():
     return first, loop
 
 
-def _engine(version=4):
-    """The LED engine (v4; ``version=3`` gives the v0.5.1-v0.7.1 one, to read its builds): part one
-    in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and in v4 the turbo and
-    macro reactions) after the loop; a2 = light mode 0..3.
+def _engine(version=5, labels_out=None):
+    """The LED engine (v5; 3 and 4 give the v0.5.1-v0.7.1 and v0.8 ones, to read their builds): part
+    one in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and from v4 the
+    turbo and macro reactions) after the loop; in v5 the button reaction is at BUTTONS_AT.
+    a2 = light mode 0..3.
+
+    v5: a7 holds the frame table, which has in front of it: low, high, 0, 0, the left grip's button
+    mask, the right grip's. Each grip's raw level r (0..255) becomes low + (r + r >> 7) x (high - low)
+    >> 8 at "levels", so a reaction can have a floor, a ceiling, or go darker when on.
 
     Part one: this frame and the next (blend 0..255 when fading), the button mask in front of the
     frame table, then the reaction as a level per grip and fill or glow, packed with the menu
@@ -922,7 +978,7 @@ def _engine(version=4):
             addi("a5", "zero", 4), ("b", "beq", "a0", "zero", "pick"), addi("a5", "zero", 16),
             "pick:",
             and_("a1", "a1", "a5"),
-            addi("a5", "zero", 255), ("b", "bne", "a1", "zero", "lit"), addi("a5", "zero", 48),
+            addi("a5", "zero", 255), ("b", "bne", "a1", "zero", "lit"), addi("a5", "zero", 48 if version < 5 else 0),
             "lit:",
             addi("a1", "a5", 0), ("j", levels)]
     tail_labels = {}
@@ -946,25 +1002,27 @@ def _engine(version=4):
         addi("a1", "zero", 0),
         "next:",
         lw("a5", 0, "a2"),                                                       # frame table
-        lw("a7", -4, "a5"),                                                      # a7 = button mask
+        lw("a7", -4, "a5") if version < 5 else addi("a7", "a5", 0),            # a7 = mask (v5: table)
         slli("a4", "a4", 2), add("a4", "a4", "a5"), lw("a3", 0, "a4"),           # a3 = this frame
         slli("a1", "a1", 2), add("a1", "a1", "a5"), lw("a2", 0, "a1"),           # a2 = next frame
         # reaction: a1 = left grip level, a5 = right grip level, t0 = fill; a0 counts down the kind
         lui("a4", r_hi),
         addi("a1", "zero", 255), addi("a5", "zero", 255), addi("t0", "zero", 0),
         srli("a0", "t1", 4),
+        *([] if version < 5 else [("b", "beq", "a0", "zero", "levels")]),         # 0: none
         addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "not1"),                # 1: triggers fill
         addi("t0", "zero", 1), ("j", "triggers"),
         "not1:",
         addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "not2"),                # 2: a button
-        lbu("a1", r0, "a4"), and_("a1", "a1", "a7"),
-        lbu("a5", r0 + 1, "a4"), srli("a0", "a7", 8), and_("a5", "a5", "a0"), or_("a1", "a1", "a5"),
-        lbu("a5", r0 + 2, "a4"), srli("a0", "a7", 16), and_("a5", "a5", "a0"), or_("a1", "a1", "a5"),
-        lbu("a5", r0 + 10, "a4"), srli("a0", "a7", 24), and_("a5", "a5", "a0"), or_("a1", "a1", "a5"),
-        addi("a5", "zero", 255), ("b", "bne", "a1", "zero", "held"),
-        addi("a5", "zero", 48),
-        "held:",
-        addi("a1", "a5", 0), ("j", "levels"),
+        *([("j", BUTTONS_AT)] if version >= 5 else [
+            lbu("a1", r0, "a4"), and_("a1", "a1", "a7"),
+            lbu("a5", r0 + 1, "a4"), srli("a0", "a7", 8), and_("a5", "a5", "a0"), or_("a1", "a1", "a5"),
+            lbu("a5", r0 + 2, "a4"), srli("a0", "a7", 16), and_("a5", "a5", "a0"), or_("a1", "a1", "a5"),
+            lbu("a5", r0 + 10, "a4"), srli("a0", "a7", 24), and_("a5", "a5", "a0"), or_("a1", "a1", "a5"),
+            addi("a5", "zero", 255), ("b", "bne", "a1", "zero", "held"),
+            addi("a5", "zero", 48),
+            "held:",
+            addi("a1", "a5", 0), ("j", "levels")]),
         "not2:",
         addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "not3"),                # 3: triggers glow
         "triggers:",
@@ -980,6 +1038,12 @@ def _engine(version=4):
         addi("a0", "zero", 255), mul("a1", "a1", "a0"), addi("a0", "zero", 100), divu("a1", "a1", "a0"),
         addi("a5", "a1", 0), addi("t0", "zero", 1),
         "levels:",
+        *([] if version < 5 else [                                               # low + r' x (high - low)
+            lbu("a0", -12, "a7"), lbu("a4", -11, "a7"), sub("a4", "a4", "a0"),
+            srli("a7", "a1", 7), add("a1", "a1", "a7"), mul("a1", "a1", "a4"), srai("a1", "a1", 8),
+            add("a1", "a1", "a0"),
+            srli("a7", "a5", 7), add("a5", "a5", "a7"), mul("a5", "a5", "a4"), srai("a5", "a5", 8),
+            add("a5", "a5", "a0")]),
         slli("a1", "a1", 8), slli("a5", "a5", 16), or_("a1", "a1", "a5"),
         slli("t0", "t0", 24), or_("a1", "a1", "t0"),
         lui("a5", c_hi), lbu("a7", br_lo, "a5"), or_("a7", "a7", "a1"),         # a7 = packed levels
@@ -987,12 +1051,33 @@ def _engine(version=4):
         ("j", loop_at),
         *([] if version == 3 else [                                              # 6 turbo, 7 macro
             "not5:", addi("a0", "a0", -1),
-            addi("a7", "zero", 2), ("b", "bgeu", "a0", "a7", "levels"),           # 0 (none) or unknown: no change
+            *([] if version >= 5 else [
+                addi("a7", "zero", 2), ("b", "bgeu", "a0", "a7", "levels")]),     # 0 (none) or unknown: no change
             ("j", flag_at)]),
     ], first_at, labels)
+    if labels_out is not None:
+        labels_out.update(labels)
     tail = _asm(tail_items(labels["levels"]), tail_at)
     assert len(first) <= GAPS[FIRST_GAP][1] and len(loop) + len(tail) <= GAPS[0][1], (len(first), len(loop + tail))
     return first, loop + tail
+
+
+def _buttons_v5():
+    """The v5 button reaction at BUTTONS_AT: each grip 255 while a button of its mask is held, else 0."""
+    labels = {}
+    _engine(5, labels)
+    r0 = REPORT - (_hi_lo(REPORT)[0] << 12)
+
+    def any_held(off, out):          # out = 255 if (report & mask at a7 + off) != 0, else 0
+        return [lw("t0", off, "a7"),
+                lbu("a5", r0, "a4"), and_("a5", "a5", "t0"),
+                *[x for k in (1, 2, 10) for x in (srli("t0", "t0", 8), lbu("a0", r0 + k, "a4"),
+                                                   and_("a0", "a0", "t0"), or_("a5", "a5", "a0"))],
+                sltu(out, "zero", "a5"), sub(out, "zero", out), andi(out, out, 255)]
+    code = _asm([*any_held(-8, "a1"), *any_held(-4, "a5"), addi("t0", "zero", 0), ("j", labels["levels"])],
+                BUTTONS_AT)
+    assert len(code) <= GAPS[3][1], len(code)
+    return code
 
 
 def _stubs(version=2):
@@ -1007,10 +1092,11 @@ def _frame_bytes(frame, menu_color):
 
 
 def _data_gaps(version):
-    return [g for n, g in enumerate(GAPS) if n and not (version >= 2 and n == FIRST_GAP)]
+    return [g for n, g in enumerate(GAPS) if n and not (version >= 2 and n == FIRST_GAP)
+            and not (version >= 5 and GAPS[n][0] == BUTTONS_AT)]
 
 
-def led_space(version=4):
+def led_space(version=5):
     """Bytes available for animations (frames, frame tables)."""
     return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
@@ -1021,7 +1107,7 @@ def led_used(s):
     for slot, key in ANIM_OF.items():
         if s.get(slot):
             a = s[key]
-            used += 4 * len(a["frames"]) + 4
+            used += 4 * len(a["frames"]) + 12
             for f in a["frames"]:
                 fb = _frame_bytes(f, a["menu_color"])
                 if fb not in seen:
@@ -1030,7 +1116,7 @@ def led_used(s):
     return used
 
 
-def _led_layout(s, version=4):
+def _led_layout(s, version=5):
     """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
 
     ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3), 2 what
@@ -1043,6 +1129,8 @@ def _led_layout(s, version=4):
     else:
         first, loop = _engine_v2() if version == 2 else _engine(version)
         out = {GAPS[FIRST_GAP][0]: first, ENGINE_AT: loop, STUBS_AT: _stubs()}
+        if version >= 5:
+            out[BUTTONS_AT] = _buttons_v5()
     free = [[a, a + size] for a, size, _, _ in _data_gaps(version)]
     free[0][0] += 32
     free[1][0] += 24
@@ -1062,7 +1150,13 @@ def _led_layout(s, version=4):
             continue
         a = s[ANIM_OF[slot]]
         frames = [_frame_bytes(f, a["menu_color"]) for f in a["frames"]]
-        if version >= 3:              # the button mask sits in front of the frame table
+        if version >= 5:              # low, high, 0, 0, left and right masks before the frame table
+            table = alloc(12 + 4 * len(frames), 4) + 12
+            left, right = react_masks(a)
+            out[table - 12] = bytes((*react_range(a), 0, 0, *left, *right))
+        elif version >= 3:            # the button mask sits in front of the frame table
+            if set(a) - {"frames", "ms", "fade", "menu_color", "react"} or a["react"] == "buttons_sides":
+                raise ModError("v0.8.1 and older builds had no reaction levels or buttons per grip")
             table = alloc(4 + 4 * len(frames), 4) + 4
             out[table - 4] = bytes(BUTTON_MASK.get(a["react"], (0, 0, 0, 0)))
         else:
@@ -1112,7 +1206,10 @@ def _anim_label(a):
     words = [f"{n} frames x {a['ms']} ms" if n > 1 else "1 frame"]
     words += [w for w, on in (("fade", a["fade"]), ("menu color", a["menu_color"])) if on]
     if a["react"] != "none":
-        words.append(a["react"])
+        words.append(a["react"] + (f"/{a['react_right']}" if "react_right" in a else ""))
+        low, high = react_range(a)
+        if (low, high) != react_range({"react": a["react"]}):
+            words.append(f"levels {low}-{high}")
     return ", ".join(words)
 
 
@@ -1142,8 +1239,10 @@ def _check(mod, value):
         def color(c):
             return (isinstance(c, str) and len(c) == 7 and c[0] == "#"
                     and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]))
-        if not (isinstance(value, dict) and set(value) == {"frames", "ms", "fade", "menu_color", "react"}):
-            raise ModError(f"{mod.title}: need frames, ms, fade, menu_color and react")
+        need = {"frames", "ms", "fade", "menu_color", "react"}
+        if not (isinstance(value, dict) and need <= set(value) <= need | {"low", "high", "react_right"}):
+            raise ModError(f"{mod.title}: need frames, ms, fade, menu_color and react "
+                           "(and maybe low, high, react_right)")
         frames = value["frames"]
         if not (isinstance(frames, list) and 1 <= len(frames) <= MAX_FRAMES and all(
                 isinstance(f, list) and len(f) == 10 and all(color(c) for c in f) for f in frames)):
@@ -1157,6 +1256,14 @@ def _check(mod, value):
             raise ModError(f"{mod.title}: Multicolor modes have no menu color")
         if value["react"] not in REACT:
             raise ModError(f"{mod.title}: react is one of {REACT}")
+        for k in ("low", "high"):
+            if k in value and not (isinstance(value[k], int) and not isinstance(value[k], bool)
+                                   and 0 <= value[k] <= 255):
+                raise ModError(f"{mod.title}: {k} {value[k]!r} is outside 0-255")
+        if value["react"] == "none" and {"low", "high"} & set(value):
+            raise ModError(f"{mod.title}: low and high need a reaction")
+        if "react_right" in value and not (value["react"] in BUTTON_MASK and value["react_right"] in BUTTON_MASK):
+            raise ModError(f"{mod.title}: react_right is a button, with a button reaction")
     return value
 
 
@@ -1375,8 +1482,10 @@ def _read_leds(r, s):
             version = 2
         elif r[f"gap{FIRST_GAP}"][:len(_engine(3)[0])] == _engine(3)[0]:
             version = 3
-        else:
+        elif r[f"gap{FIRST_GAP}"][:len(_engine(4)[0])] == _engine(4)[0]:
             version = 4
+        else:
+            version = 5
         try:
             for i, slot in enumerate(LED_SLOTS):
                 if task[LED_SLOTS[slot]:][:4] != _stub_jump(i, slot):
@@ -1397,12 +1506,27 @@ def _read_leds(r, s):
                 else:
                     react = {0: "none", 1: "triggers", 2: "buttons", 3: "triggers_glow", 4: "sticks",
                              5: "battery", 6: "turbo", 7: "macro"}[flags >> 4]
-                    if version >= 3 and react == "buttons":
-                        mask = tuple(_gap_at(r, table - 4, 4))
-                        react = next(k for k, v in BUTTON_MASK.items() if v == mask)
+                extra = {}
+                if version >= 5:
+                    low, high, _, _, *masks = _gap_at(r, table - 12, 12)
+                    left, right = tuple(masks[:4]), tuple(masks[4:])
+                    if react == "buttons":
+                        if (left, right) == BUTTON_SIDES:
+                            react = "buttons_sides"
+                        else:
+                            react = next(k for k, v in BUTTON_MASK.items() if v == left)
+                            other = next(k for k, v in BUTTON_MASK.items() if v == right)
+                            if other != react:
+                                extra["react_right"] = other
+                    d_low, d_high = react_range({"react": react})
+                    if react != "none":
+                        extra.update({k: v for k, v, d in (("low", low, d_low), ("high", high, d_high)) if v != d})
+                elif version >= 3 and react == "buttons":
+                    mask = tuple(_gap_at(r, table - 4, 4))
+                    react = next(k for k, v in BUTTON_MASK.items() if v == mask)
                 s[slot] = True
                 s[ANIM_OF[slot]] = {"frames": frames, "ms": ms, "fade": bool(flags & F_FADE),
-                                    "menu_color": menu, "react": react}
+                                    "menu_color": menu, "react": react, **extra}
                 _check(BY_KEY[ANIM_OF[slot]], s[ANIM_OF[slot]])
             want = {f"gap{k}": bytearray(size) for k, (_, size, _, _) in enumerate(GAPS)}
             for site, rel, new in _gap_writes(_led_layout(s, version)):
