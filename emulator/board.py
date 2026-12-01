@@ -17,9 +17,13 @@ Wiring (firmware/MAP.md 1.3):
 * Power switch PA0 [I]: high when off; 2 s off without USB power turns the controller off.
 * Home: analog, ADC channel 12 (8-bit value 22..79 = released, outside = held).
 * USB power (VBUS): SFR 0x6c bit 20.
+* Motion sensor: I2C on PA2 (SDA) and PA4 (SCL), the same pins as LB and RB (i2c.py).
 """
 
+from i2c import I2cBus, Lsm6  # noqa: E402
+
 PORTS = {"A": 0x600, "B": 0x640, "E": 0x680, "F": 0x6C0}
+I2C_SDA, I2C_SCL = 2, 4          # PA2 / PA4: the motion sensor's I2C bus (shared with LB / RB)
 DATA, DIR, PU, PD, PU_WEAK = 0x08, 0x0C, 0x1C, 0x20, 0x24
 
 ADC_RESULT = 0x580               # SFR: 10-bit result of ADC channel n at 0x580 + 4n
@@ -47,6 +51,8 @@ class Board:
         self.last_load = 1
         self.vbus = True            # USB power present (plugged in)
         self.power_on = True        # the power switch
+        self.imu = Lsm6()
+        self.i2c = I2cBus(self.imu)
         # analog: sticks -1..1 (+x right, +y up), triggers 0..1
         self.analog = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0, "lt": 0.0, "rt": 0.0}
         for ch in range(16):
@@ -97,7 +103,8 @@ class Board:
             return 0 if "rt_stop" in p else None
         return None
 
-    def level(self, port, bit):
+    def master_level(self, port, bit):
+        """The pin as the chip and the board drive it, without the motion sensor."""
         if not self.is_input(port, bit):
             return self.reg(port, DATA) >> bit & 1
         ext = self.external(port, bit)
@@ -107,8 +114,29 @@ class Board:
             return 1
         return 0 if self.reg(port, PD) >> bit & 1 else 1     # floating: read high [I]
 
-    def read_port(self, port):
-        return sum(self.level(port, b) << b for b in range(16))
+    def level(self, port, bit):
+        v = self.master_level(port, bit)
+        if port == "A" and bit == I2C_SDA:                   # open drain: the sensor can pull it low
+            v &= self.i2c.out
+        return v
+
+    EXTERNAL_PINS = {"A": (0, 1, 2, 3, 4), "B": (0,), "E": (1, 3, 4), "F": (0, 2, 3, 5)}
+
+    def read_port(self, port, sensor=True):
+        """All pins of a port at once (outputs from the latch, inputs from the board or the pulls)."""
+        base = PORTS[port]
+        regs = self.sfr.regs
+        d, dirs = regs.get(base + DATA, 0), regs.get(base + DIR, 0)
+        pulled = (regs.get(base + PU, 0) | regs.get(base + PU_WEAK, 0) | ~regs.get(base + PD, 0)) & 0xFFFF
+        v = (d & ~dirs | pulled & dirs) & 0xFFFF
+        for bit in self.EXTERNAL_PINS[port]:
+            if dirs >> bit & 1:
+                ext = self.external(port, bit)
+                if ext is not None:
+                    v = v | (1 << bit) if ext else v & ~(1 << bit)
+        if sensor and port == "A" and not self.i2c.out:
+            v &= ~(1 << I2C_SDA)
+        return v
 
     # ------------------------------------------------------------------ analog
     def adc(self, ch):
@@ -132,8 +160,11 @@ class Board:
         return v
 
     def wrote(self, port):
-        load = self.level("E", 3)
-        clk = self.level("A", 1)
+        a = self.read_port("A", sensor=False)
+        if port == "A":
+            self.i2c.update(a >> I2C_SCL & 1, a >> I2C_SDA & 1)
+        load = self.read_port("E") >> 3 & 1 if port == "E" else self.last_load
+        clk = a >> 1 & 1
         if load == 0:
             self.shift = self.parallel()
         elif clk == 1 and self.last_clk == 0:

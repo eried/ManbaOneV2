@@ -110,11 +110,15 @@ class Machine:
 
     # ------------------------------------------------------------------ SFRs
     def _sfr_read(self, uc, offset, size, user):
-        return self.sfr.read(offset, size, self.reg("pc")) if self.sfr else 0
+        sfr = self.sfr
+        if sfr is None:
+            return 0
+        return sfr.read(offset, size, uc.reg_read(REG["pc"]) if sfr.trace else 0)
 
     def _sfr_write(self, uc, offset, size, value, user):
-        if self.sfr:
-            self.sfr.write(offset, size, value, self.reg("pc"))
+        sfr = self.sfr
+        if sfr is not None:
+            sfr.write(offset, size, value, uc.reg_read(REG["pc"]) if sfr.trace else 0)
 
     # ------------------------------------------------------------------ the mask ROM
     def _rom_hook(self, uc, addr, size, user):
