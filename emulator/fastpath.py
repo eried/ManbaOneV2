@@ -6,13 +6,17 @@ These stand-ins set the port registers the same way, in the same order, without 
 each change of the lines to the I2C model (i2c.py), so it sees the same bus. START, STOP and the
 transaction logic still run as firmware.
 
+The input routine also switches LB / RB (the same two pins) between reading the buttons and the bus
+on every pass of the main loop, through two small helpers: 16 register accesses a pass. Their
+stand-ins make the same accesses through the register models directly.
+
 Each stand-in checks on its first call that the code at its address is the stock routine (a hash of
 its bytes, in RAM once the firmware has booted); if not, the firmware's own code runs.
 """
 
 import hashlib
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_BLOCK
 
 import core
 
@@ -23,7 +27,11 @@ ACK_RESULT = 0x1175A             # the write routine leaves the sensor's ACK bit
 # address -> (bytes hashed, sha1 prefix)
 READ_BYTE = 0x14E7E              # i2c_read_byte(nack): 8 bits in, then ACK (0) or NACK (1); returns the byte
 WRITE_BYTE = 0x14FB2             # i2c_write_byte(b): 8 bits out, then samples the ACK into ACK_RESULT
-STOCK = {READ_BYTE: (0x112, "59611a573e2b838d"), WRITE_BYTE: (0xF4, "b644dd4ece5c8e2c")}
+PINS_READ = 0x10016C1A           # LB / RB pins as inputs with the pull-downs on, to read the buttons
+PINS_BUS = 0x10016C48            # back to outputs, high, with the pull-ups: an idle I2C bus
+STOCK = {READ_BYTE: (0x112, "59611a573e2b838d"), WRITE_BYTE: (0xF4, "b644dd4ece5c8e2c"),
+         PINS_READ: (0x2E, "92b74303fa08ea2a"), PINS_BUS: (0x2E, "d3d7bb86f6db3e6e")}
+PA_PU, PA_PD = 0x61C, 0x620
 
 
 class FastPath:
@@ -33,7 +41,8 @@ class FastPath:
         self.lines = None                # (SCL, SDA) as last handed to the I2C model
         self.ok = {}                     # address -> True (stand-in) / False (firmware code)
         self.calls = 0
-        for addr, fn in ((READ_BYTE, self.read_byte), (WRITE_BYTE, self.write_byte)):
+        for addr, fn in ((READ_BYTE, self.read_byte), (WRITE_BYTE, self.write_byte),
+                         (PINS_READ, self.pins_read), (PINS_BUS, self.pins_bus)):
             self._install(addr, fn)
 
     def _install(self, addr, fn):
@@ -46,7 +55,7 @@ class FastPath:
                 self.calls += 1
                 fn()
                 uc.reg_write(core.REG["pc"], self.m.reg("ra"))
-        self.m.uc.hook_add(UC_HOOK_CODE, hook, begin=addr, end=addr)
+        self.m.uc.hook_add(UC_HOOK_BLOCK, hook, begin=addr, end=addr)     # function entries
 
     # a read-modify-write of a port A register as the firmware does it; the I2C model sees the lines
     def _set(self, reg, bits):
@@ -116,3 +125,23 @@ class FastPath:
         self._set(PA_DATA, SDA)
         self._clear(PA_DIR, SDA)
         self.m.reg("a0", 0)
+
+    # lw / andi or ori / sw on each register, as the firmware does: through the register models, so
+    # a read of the data register gives the pin levels and every write reaches the board
+    def _rmw(self, reg, set_=0, clear=0):
+        sfr = self.sfr
+        sfr.write(reg, 4, (sfr.read(reg, 4, 0) | set_) & ~clear, 0)
+
+    def pins_read(self):
+        both = SDA | SCL
+        self._rmw(PA_DATA, clear=both)
+        self._rmw(PA_PU, clear=both)
+        self._rmw(PA_PD, set_=both)
+        self._rmw(PA_DIR, set_=both)
+
+    def pins_bus(self):
+        both = SDA | SCL
+        self._rmw(PA_DATA, set_=both)
+        self._rmw(PA_PU, set_=both)
+        self._rmw(PA_PD, clear=both)
+        self._rmw(PA_DIR, clear=both)

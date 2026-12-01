@@ -69,22 +69,19 @@ class Manba:
         self.leds = ["#000000"] * 10
         self.led_frames = 0
         self.screen_frames = []
-        self.recording = None        # a list to collect every LED frame with its inputs (see record())
+        self._recording = None       # a list to collect every LED frame with its inputs (see recording)
+        self._tick_watch = None
         self._booted = False
-        self._loop_passes = 0
         self._stock_registers()
         self.crashed = None
         self.monitor = Monitor(self)
         m = self.m
         self.fast = FastPath(m, self.sfr, self.board) if fast else None    # Python for the I2C bit-banging
-        m.watch(CHIP_CHECK, lambda m: m.w32(0x17EE0, m.u32(0x17EDC)))
+        m.watch(CHIP_CHECK, lambda m: m.w32(0x17EE0, m.u32(0x17EDC)))     # return points
         m.watch(BT_WAIT, lambda m: m.w8(0x119B8, 2))
-        m.watch(APP_LOOP, self._at_loop)
+        self._loop_watch = m.watch(APP_LOOP, self._at_loop)              # until boot is done
         m.watch(WS2812_SEND, self._leds_sent)
-        # the modder's LED engine reads the clock once per frame; keep that value for the record (the
-        # timer can tick between the engine and the send). Never reached in stock firmware.
         self._engine_tick = None
-        m.watch(ENGINE_TICK_READ, lambda m: setattr(self, "_engine_tick", m.reg("a0")))
         m.watch(SCREEN_TX, self._screen_sent)
         self._xinput = bytes(20)
         m.watch(XINPUT_BUILD, lambda m: setattr(self, "_xinput", m.read(XINPUT_REPORT, 20)))
@@ -102,8 +99,22 @@ class Manba:
         r[0x244] = lambda s, pc: s.regs.get(0x244, 0) & ~1           # USB endpoint: never busy
 
     # ------------------------------------------------------------------ observers
+    @property
+    def recording(self):
+        return self._recording
+
+    @recording.setter
+    def recording(self, frames):
+        """A list to collect every LED frame with its inputs, or None."""
+        self._recording = frames
+        if frames is not None and self._tick_watch is None:
+            # the modder's LED engine reads the clock once per frame; keep that value for the record
+            # (the timer can tick between the engine and the send). Mid-block, so a code hook, added
+            # only while recording. Never reached in stock firmware.
+            self._tick_watch = self.m.watch(ENGINE_TICK_READ, lambda m: setattr(self, "_engine_tick", m.reg("a0")),
+                                            mid_block=True)
+
     def _at_loop(self, m):
-        self._loop_passes += 1
         if not self._booted:
             self._booted = True
             m.uc.emu_stop()
@@ -137,6 +148,7 @@ class Manba:
         if not self._booted:
             raise Halt(f"did not reach the main loop (pc {self.m.reg('pc'):#x})")
         self._pc = self.m.reg("pc")
+        self.m.unwatch(self._loop_watch)
         self.sfr.regs[IRQ_GLOBAL] = self.sfr.regs.get(IRQ_GLOBAL, 0) | 1   # the ROM scheduler turns them on
 
     def irq(self, n):
