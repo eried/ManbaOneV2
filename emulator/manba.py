@@ -39,7 +39,10 @@ IRQ_SCREEN_RX = 15
 IRQ_ADC = 19
 USB_MODE = 0x11026               # 0x59 Switch, 0x5A HID, 0x5B XInput
 LINK_STATE = 0x1101B             # 4 = USB configured
+IMU_RAW = 0x11790                # 12 bytes read from the motion sensor
+IMU_ADDR = 0x11759               # its I2C address byte once found (0xd4 = LSM6DS3 at 0x6A)
 XINPUT_REPORT = 0x11308          # 20 bytes, built by usb_xinput_report 0x1000ccac
+XINPUT_BUILD = 0x1000CCAC        # on entry the buffer still holds the last complete report
 SYS_TICK_HOOK = 0x16000
 CHIP_CHECK = 0x1004CFA2          # after the chip ID mix: expected value at 0x17edc, ours at 0x17ee0
 BT_WAIT = 0x1003C944             # boot waits for the Bluetooth state at 0x119b8 to pass 1
@@ -67,6 +70,8 @@ class Manba:
         m.watch(APP_LOOP, self._at_loop)
         m.watch(WS2812_SEND, self._leds_sent)
         m.watch(SCREEN_TX, self._screen_sent)
+        self._xinput = bytes(20)
+        m.watch(XINPUT_BUILD, lambda m: setattr(self, "_xinput", m.read(XINPUT_REPORT, 20)))
         m.rom_funcs[0x84114] = lambda m: None          # delay(ms): time passes through the timer
         # the ROM's RTOS tick (every 5 ms, from the timer interrupt) goes on into the firmware's
         # 0x16000, which runs the screen link tick 0x14958 while 0x11824 bit 1 is set [I: the only
@@ -169,6 +174,18 @@ class Manba:
                 raise ValueError(f"unknown axis {k!r}")
             self.board.analog[k] = float(v)
 
+    def set_motion(self, accel=None, gyro=None):
+        """The motion sensor: accel in g (x, y, z), gyro in degrees per second (x, y, z)."""
+        if accel is not None:
+            self.board.imu.accel = tuple(float(v) for v in accel)
+        if gyro is not None:
+            self.board.imu.gyro = tuple(float(v) for v in gyro)
+
+    @property
+    def motion_raw(self):
+        """The 12 bytes the firmware last read from the sensor (0x11790)."""
+        return self.m.read(IMU_RAW, 12)
+
     # ------------------------------------------------------------------ outputs to a host
     def usb_connect(self, mode="xinput"):
         """As if a PC had configured the controller over USB (no USB traffic is emulated)."""
@@ -178,7 +195,7 @@ class Manba:
     def xinput(self):
         """The last XInput report: dict of buttons (set of names), lt, rt, lx, ly, rx, ry."""
         import struct
-        r = self.m.read(XINPUT_REPORT, 20)
+        r = self._xinput
         names = {0: "up", 1: "down", 2: "left", 3: "right", 4: "start", 5: "back", 6: "ls", 7: "rs",
                  8: "lb", 9: "rb", 10: "home", 12: "a", 13: "b", 14: "x", 15: "y"}
         bits = r[2] | r[3] << 8

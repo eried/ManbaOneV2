@@ -72,6 +72,17 @@ class Firmware(unittest.TestCase):
         e.set_axes(lt=0)
         e.run_ms(80)
 
+    def test_motion_sensor_is_found_and_read(self):
+        e = self.Manba(xcod=self.stock)            # its own: in XInput mode the sensor is not polled
+        e.boot()
+        e.run_ms(300)
+        self.assertEqual(e.m.u8(0x11759), 0xD4)                      # LSM6DS3 at 0x6A, as the probe finds it
+        self.assertEqual(bytes(e.board.imu.regs[0x10:0x13]), bytes((0x6C, 0x6C, 0x46)))
+        e.set_motion(accel=(0.5, -0.25, 1.0))
+        e.run_ms(20)
+        self.assertEqual(e.motion_raw[:6], bytes.fromhex("0108fffb0210"))   # accel X Y Z, 0.244 mg/LSB
+        e.set_motion(accel=(0, 0, 1))
+
     def test_screen_sets_a_static_led_color(self):
         e = self.e
         e.send_screen(0x01, bytes([1, 0, 255, 0, 0, 0, 255]))        # static green, full brightness
