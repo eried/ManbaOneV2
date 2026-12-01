@@ -94,14 +94,14 @@ def run(flash, ram, pc, regs, stop, limit=200000):
     return R
 
 
-def model(anim, t, report, color, brightness, battery, flags=0, menu_colors=None):
+def model(anim, t, report, color, brightness, battery, flags=0, menu_colors=None, progress=0):
     color = mods.menu_remap(color, menu_colors)
     frames = [mods._frame_bytes(f, anim["menu_color"]) for f in anim["frames"]]
     n, ms = len(frames), anim["ms"]
     idx = (t // ms) % n
     frac = ((t % ms) << 8) // ms if anim["fade"] else 0
     cur, nxt = frames[idx], frames[(idx + 1) % n]
-    left, right, fill = mods.react_levels(anim, report, battery, flags)
+    left, right, fill = mods.react_levels(anim, report, battery, flags, progress)
     out = []
     for k in range(30):
         j = k // 3 if anim["menu_color"] else k

@@ -16,7 +16,7 @@ From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
 * `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`: builds your own updater:
   * Light Show: an animation per LED mode and color, 50 effects, 16 themes,
     lights that react to triggers, sticks, buttons (a different one per grip, or
-    each grip its side), the battery, turbo or macro, with their own brightness levels;
+    each grip its side), the battery, turbo, macro or how far a macro is, with their own brightness levels;
   * menu colors: pick what each color of the controller menu shows as on the LEDs;
   * buttons, sticks, rumble, power, polling and names;
 * `ManbaOne_V2.21_modded_to_update_already_updated.exe`: back to stock.

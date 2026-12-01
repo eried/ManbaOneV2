@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -134,11 +134,12 @@ def _mix(a, b, frac):
     return out
 
 
-def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0, 0), battery=60, flags=0):
+def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0, 0), battery=60, flags=0,
+               progress=0):
     """The 10 colors the firmware shows ``t`` ms into ``anim`` (same math as the engine).
 
     lt, rt: triggers 0..255; ls, rs: how far each stick is pushed 0..255; buttons: report bytes
-    0, 1, 2 and 10; flags: 4 turbo on, 16 macro playing.
+    0, 1, 2 and 10; flags: 4 turbo on, 16 macro playing; progress: how far the macro is, 0..255.
     """
     frames, ms = anim["frames"], anim["ms"]
     n = len(frames)
@@ -147,7 +148,7 @@ def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0
     tr, tg, tb = int(tint[1:3], 16), int(tint[3:5], 16), int(tint[5:7], 16)
     report = [buttons[0], buttons[1], buttons[2], 0, min(255, 128 + (ls + 1) // 2), 128,
               min(255, 128 + (rs + 1) // 2), 128, lt, rt, buttons[3]]
-    left, right, fill = mods.react_levels(anim, report, battery, flags)
+    left, right, fill = mods.react_levels(anim, report, battery, flags, progress)
     out = []
     for i in range(10):
         rgb = _mix(frames[idx][i], frames[(idx + 1) % n][i], frac)
@@ -162,14 +163,15 @@ def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0
 
 def simulated_inputs(t):
     """Inputs that move by themselves, for previews: triggers and sticks swing, buttons go none,
-    left side, right side, both; turbo and macro blink; the battery counts up."""
+    left side, right side, both; turbo and macro blink (the macro runs while on); the battery
+    counts up."""
     lt = int(255 * (0.5 + 0.5 * math.sin(t / 700)))
     ls = int(255 * abs(math.sin(t / 900)))
     phase = (t // 800) % 4
     left, right = mods.BUTTON_SIDES
     buttons = tuple((left[k] if phase & 1 else 0) | (right[k] if phase & 2 else 0) for k in range(4))
     return dict(lt=lt, rt=255 - lt, ls=ls, rs=255 - ls, buttons=buttons, battery=(t // 60) % 101,
-                flags=20 if phase & 1 else 0)
+                flags=20 if phase & 1 else 0, progress=(t % 800) * 255 // 800 if phase & 1 else 0)
 
 
 def stock_colors(slot, t, tint="#ff8000", speed=1.0):
@@ -417,6 +419,31 @@ def mnemonic(win, widget, text):
             return "break"
         for key in {text[i + 1].lower(), text[i + 1].upper()}:
             win.bind(f"<Alt-KeyPress-{key}>", fire, add="+")
+    return widget
+
+
+def tooltip(widget, text):
+    """A small note under ``widget`` while the mouse rests on it."""
+    import tkinter as tk
+    tip = {}
+
+    def show(e):
+        if tip:
+            return
+        w = tip["w"] = tk.Toplevel(widget)
+        w.wm_overrideredirect(True)
+        w.attributes("-topmost", True)
+        tk.Label(w, text=text, bg="#ffffe1", fg="#222", relief="solid", bd=1, padx=6, pady=2,
+                 font=("Segoe UI", 9)).pack()
+        w.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty() + widget.winfo_height() + 2}")
+
+    def hide(e=None):
+        if tip:
+            tip.pop("w").destroy()
+    widget.bind("<Enter>", lambda e: widget.after(400, lambda: widget.winfo_containing(
+        *widget.winfo_pointerxy()) is widget and show(e)), add="+")
+    widget.bind("<Leave>", hide, add="+")
+    widget.bind("<ButtonPress>", hide, add="+")
     return widget
 
 
@@ -1114,7 +1141,20 @@ def run_gui():
                                             ("Right grip, bottom to top", range(0, 5)))):
             grip = ttk.Frame(colors_row)
             grip.pack(side="left", padx=(0 if g == 0 else 24, 0))
-            ttk.Label(grip, text=label, foreground="#555").pack(anchor="w")
+            head_ = ttk.Frame(grip)
+            head_.pack(fill="x")
+            ttk.Label(head_, text=label, foreground="#555").pack(side="left")
+            side = "left" if g == 0 else "right"
+            for icon, tip, action in (("▲", "Move this grip's lights up one LED (all frames)", "up"),
+                                      ("▼", "Move this grip's lights down one LED (all frames)", "down"),
+                                      ("◀", "This grip one frame earlier than the other", "earlier"),
+                                      ("▶", "This grip one frame later than the other", "later"),
+                                      ("⇅", "Flip this grip top to bottom (all frames)", "flip"),
+                                      ("⧉", "Copy this grip to the other one (all frames)", "copy")):
+                tb = ttk.Button(head_, text=icon, width=2, style="Toolbutton",
+                                command=lambda side=side, action=action: grip_tool(side, action))
+                tb.pack(side="right")
+                tooltip(tb, tip)
             cells = ttk.Frame(grip)
             cells.pack(anchor="w")
             for i in order:
@@ -1138,6 +1178,30 @@ def run_gui():
                 b.pack()
                 ttk.Label(cell, text=str(i + 1), foreground="#999").pack()
                 swatches[i] = b
+
+        def grip_tool(side, action):
+            """Change one grip in every frame. By height, bottom first: right LEDs 0-4, left 9-5."""
+            leds = {"right": [0, 1, 2, 3, 4], "left": [9, 8, 7, 6, 5]}
+            mine, other = leds[side], leds["left" if side == "right" else "right"]
+            fs = [list(f) for f in frames()]
+            n = len(fs)
+            old = [[f[i] for i in mine] for f in fs]
+            for k, f in enumerate(fs):
+                col = old[k]
+                if action == "up":
+                    col = col[-1:] + col[:-1]
+                elif action == "down":
+                    col = col[1:] + col[:1]
+                elif action == "flip":
+                    col = col[::-1]
+                elif action == "earlier":
+                    col = old[(k + 1) % n]
+                elif action == "later":
+                    col = old[(k - 1) % n]
+                for i, c in zip(other if action == "copy" else mine, col):
+                    f[i] = c
+            anim()["frames"] = fs
+            edited()
 
         # tools: LEDs 0-4 are the right grip (bottom to top), 5-9 the left grip (top to bottom)
         def two(t1, t2, c1, c2):
@@ -1256,6 +1320,7 @@ def run_gui():
                        "buttons_sides": "Buttons: each grip the buttons on its side",
                        "battery": "Battery: both grips fill to the charge level",
                        "turbo": "Turbo", "macro": "Macro playing",
+                       "macro_progress": "Macro progress: both grips fill as the macro plays",
                        **{k: v if k == "buttons" else f"Button: {v}" for k, v in button_names.items()}}
         react_box = ttk.Combobox(react_row, values=[react_names[k] for k in mods.REACT], width=44,
                                  state="readonly", height=24)
@@ -1272,7 +1337,8 @@ def run_gui():
         level_row = ttk.Frame(opts)
         level_words = {"triggers": ("Released", "Pulled"), "triggers_glow": ("Released", "Pulled"),
                        "sticks": ("Centered", "Pushed"), "battery": ("Empty", "Full"),
-                       "turbo": ("Off", "On"), "macro": ("Not playing", "Playing")}
+                       "turbo": ("Off", "On"), "macro": ("Not playing", "Playing"),
+                       "macro_progress": ("Start", "End")}
         level_vars, level_labels, level_values = {}, {}, {}
         for col, key in enumerate(("low", "high")):
             level_labels[key] = ttk.Label(level_row, width=11)
@@ -1433,16 +1499,24 @@ def run_gui():
         compact.trace_add("write", lambda *_: root.after(150, fit_screen))
 
         # inputs: simulated until More is opened, then set by hand
-        level = {k: tk.IntVar(value=v) for k, v in (("lt", 0), ("rt", 0), ("ls", 0), ("rs", 0), ("battery", 60))}
-        for r, (key, text, top) in enumerate((("lt", "LT", 255), ("rt", "RT", 255), ("ls", "Left stick", 255),
-                                              ("rs", "Right stick", 255), ("battery", "Battery %", 100))):
+        sliders = (("lt", "LT", 0), ("rt", "RT", 0), ("ls", "Left stick", 0), ("rs", "Right stick", 0),
+                   ("battery", "Battery", 60), ("macro", "Macro progress", 0))     # all in %
+        level = {k: tk.IntVar(value=v) for k, _, v in sliders}
+        for r, (key, text, start) in enumerate(sliders):
             ttk.Label(inputs, text=text, foreground="#555").grid(row=r + 1, column=0, sticky="w")
-            ttk.Scale(inputs, from_=0, to=top, length=190,
-                      command=lambda v, key=key: level[key].set(round(float(v)))).grid(row=r + 1, column=1, padx=6)
+            shown = ttk.Label(inputs, text=f"{start}%", width=5, foreground="#555")
+            scale = ttk.Scale(inputs, from_=0, to=100, length=190,
+                              command=lambda v, key=key, shown=shown: (level[key].set(round(float(v))),
+                                                                       shown.configure(text=f"{level[key].get()}%")))
+            scale.set(start)
+            scale.grid(row=r + 1, column=1, padx=6)
+            shown.grid(row=r + 1, column=2, sticky="w")
+        ttk.Label(inputs, text="Macro progress counts while Macro playing is on.", foreground="#888").grid(
+            row=len(sliders) + 1, column=0, columnspan=3, sticky="w")
         # buttons: click to hold one, click again to let go (several at once is fine)
         held = {}
         pads = ttk.Frame(inputs)
-        pads.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        pads.grid(row=len(sliders) + 2, column=0, columnspan=3, sticky="w", pady=(6, 0))
         for r, (side, keys) in enumerate((("Left", ("lb", "back", "ls", "dpad", "capture")),
                                           ("Right", ("a", "b", "x", "y", "rb", "start", "rs", "home")),
                                           ("Back", ("paddles",)))):
@@ -1453,7 +1527,7 @@ def run_gui():
                                 variable=held[key], style="Toolbutton").grid(row=r, column=c + 1, padx=1, pady=1)
         flag_vars = {4: tk.BooleanVar(value=False), 16: tk.BooleanVar(value=False)}
         flag_row = ttk.Frame(inputs)
-        flag_row.grid(row=7, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        flag_row.grid(row=len(sliders) + 3, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Checkbutton(flag_row, text="Turbo on", variable=flag_vars[4]).pack(side="left")
         ttk.Checkbutton(flag_row, text="Macro playing", variable=flag_vars[16]).pack(side="left", padx=(10, 0))
 
@@ -1507,9 +1581,11 @@ def run_gui():
                 if not playing.get():
                     t = cur[0] * a["ms"]
                 if inputs_open.get():
-                    sim = {k: level[k].get() for k in ("lt", "rt", "ls", "rs", "battery")}
+                    sim = {k: level[k].get() * 255 // 100 for k in ("lt", "rt", "ls", "rs")}
+                    sim["battery"] = level["battery"].get()
                     sim["buttons"] = held_bytes()
                     sim["flags"] = sum(bit for bit, var in flag_vars.items() if var.get())
+                    sim["progress"] = level["macro"].get() * 255 // 100 if sim["flags"] & 16 else 0
                 else:
                     sim = simulated_inputs(int(time.monotonic() * 1000))
                 colors = led_colors(a, t, tint(), **sim)

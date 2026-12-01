@@ -495,11 +495,29 @@ BUTTON_MASK = {"buttons": (0xFF, 0xFF, 0x1F, 0x00), "button_a": (0x01, 0, 0, 0),
 BUTTON_SIDES = ((0x40, 0x24, 0x2F, 0x1E),       # left: LB, Back, LS, D-pad, Capture
                 (0x9B, 0x48, 0x10, 0x1E))       # right: A, B, X, Y, RB, Start, RS, Home
 REACT_ID = {"none": 0, "triggers": 1, "triggers_glow": 3, "sticks": 4, "buttons": 2, "buttons_sides": 2,
-            **{k: 2 for k in BUTTON_MASK}, "battery": 5, "turbo": 6, "macro": 7}
+            **{k: 2 for k in BUTTON_MASK}, "battery": 5, "turbo": 6, "macro": 7, "macro_progress": 8}
 BUTTON_REACTS = ("buttons_sides", *BUTTON_MASK)
 STATUS_FLAGS = 0x113AB       # screen_buttons[3]: bit 2 turbo active, bit 4 macro playing (v4 reactions)
 REACT = list(REACT_ID)
 BUTTONS_AT = GAPS[3][0]      # v5: the button reaction (both grips), out of the first part
+# the macro player (macro_play 0x10015b6e), one entry per back button M1-M4: playing bits, the step
+# it is on and how many it has (bytes), the ms into this step and the step's length (u16)
+MACRO_PLAYING = 0x10FDD
+MACRO_STEP, MACRO_COUNT = 0x11AB4, 0x11AD8
+MACRO_ELAPSED, MACRO_DURATION = 0x11AA8, 0x11A98
+PROGRESS_AT = GAPS[2][0] + 24  # v6: macro progress, after the stubs, when an animation uses it
+
+
+def macro_progress(playing, step, count, elapsed, duration):
+    """0..255: how far the first playing macro is (step + part of the step) / steps; 0 when none
+    plays. step, count, elapsed, duration: one entry per macro M1-M4 (what the engine reads)."""
+    bits = playing & 15
+    if not bits:
+        return 0
+    k = (bits & -bits).bit_length() - 1
+    part = min(elapsed[k] * 256 // (duration[k] + 1), 255)
+    d = count[k] * 256
+    return min((step[k] * 256 + part) * 255 // d if d else 255, 255)
 
 
 def react_range(a):
@@ -517,11 +535,12 @@ def react_masks(a):
     return (0, 0, 0, 0), (0, 0, 0, 0)
 
 
-def react_levels(a, report, battery=60, flags=0):
-    """(left level, right level, fill) the v5 engine computes: report = the 11 input report bytes."""
+def react_levels(a, report, battery=60, flags=0, progress=0):
+    """(left level, right level, fill) the engine computes: report = the 11 input report bytes,
+    progress = macro_progress() 0..255."""
     react = a["react"]
     raw_l = raw_r = 255
-    fill = react in ("triggers", "battery")
+    fill = react in ("triggers", "battery", "macro_progress")
     if react in ("triggers", "triggers_glow"):
         raw_l, raw_r = report[8], report[9]
     elif react in BUTTON_REACTS:
@@ -537,6 +556,8 @@ def react_levels(a, report, battery=60, flags=0):
         raw_l = raw_r = 255 if flags & (4 if react == "turbo" else 16) else 0
     elif react == "battery":
         raw_l = raw_r = min(battery, 100) * 255 // 100
+    elif react == "macro_progress":
+        raw_l = raw_r = progress
     low, high = react_range(a)
 
     def level(r):
@@ -981,7 +1002,7 @@ def _engine_v2(remap=False):
     return first, loop
 
 
-def _engine(version=5, labels_out=None, remap=False):
+def _engine(version=6, labels_out=None, remap=False):
     """The LED engine (v5; 3 and 4 give the v0.5.1-v0.7.1 and v0.8 ones, to read their builds): part
     one in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and from v4 the
     turbo and macro reactions) after the loop; in v5 the button reaction is at BUTTONS_AT.
@@ -1108,6 +1129,8 @@ def _engine(version=5, labels_out=None, remap=False):
             "not5:", addi("a0", "a0", -1),
             *([] if version >= 5 else [
                 addi("a7", "zero", 2), ("b", "bgeu", "a0", "a7", "levels")]),     # 0 (none) or unknown: no change
+            *([] if version < 6 else [                                           # v6: 8 macro progress
+                addi("a5", "zero", 2), ("b", "bne", "a0", "a5", "not8"), ("j", PROGRESS_AT), "not8:"]),
             ("j", flag_at)]),
     ], first_at, labels)
     if labels_out is not None:
@@ -1117,10 +1140,10 @@ def _engine(version=5, labels_out=None, remap=False):
     return first, loop + tail
 
 
-def _buttons_v5(remap=False):
+def _buttons_v5(remap=False, version=6):
     """The v5 button reaction at BUTTONS_AT: each grip 255 while a button of its mask is held, else 0."""
     labels = {}
-    _engine(5, labels, remap)
+    _engine(version, labels, remap)
     r0 = REPORT - (_hi_lo(REPORT)[0] << 12)
 
     def any_held(off, out):          # out = 255 if (report & mask at a7 + off) != 0, else 0
@@ -1133,6 +1156,34 @@ def _buttons_v5(remap=False):
                 BUTTONS_AT)
     assert len(code) <= GAPS[3][1], len(code)
     return code
+
+
+def _progress_code(levels_at):
+    """v6 macro progress at PROGRESS_AT: both grips get macro_progress() as a fill, then "levels"."""
+    p_hi, p_lo = _hi_lo(MACRO_PLAYING)
+    b_hi = _hi_lo(MACRO_STEP)[0]
+    base = b_hi << 12
+    return _asm([
+        lui("a0", p_hi), lbu("a1", p_lo, "a0"), andi("a1", "a1", 15),
+        addi("a5", "zero", 0), ("b", "beq", "a1", "zero", "done"),               # none plays: 0
+        addi("a4", "zero", 0),                                                   # a4 = the first playing
+        "find:",
+        andi("t0", "a1", 1), ("b", "bne", "t0", "zero", "got"),
+        srli("a1", "a1", 1), addi("a4", "a4", 1), ("j", "find"),
+        "got:",
+        lui("a0", b_hi), add("a0", "a0", "a4"),
+        lbu("a1", MACRO_STEP - base, "a0"), lbu("t0", MACRO_COUNT - base, "a0"),
+        add("a0", "a0", "a4"),
+        lhu("a5", MACRO_ELAPSED - base, "a0"), lhu("a0", MACRO_DURATION - base, "a0"),
+        addi("a0", "a0", 1), slli("a5", "a5", 8), divu("a5", "a5", "a0"),       # part of this step
+        addi("a0", "zero", 255), ("b", "bgeu", "a0", "a5", "part"), addi("a5", "a0", 0),
+        "part:",
+        slli("a1", "a1", 8), add("a1", "a1", "a5"), mul("a1", "a1", "a0"),
+        slli("t0", "t0", 8), divu("a5", "a1", "t0"),                             # x 255 / steps
+        ("b", "bgeu", "a0", "a5", "done"), addi("a5", "a0", 0),
+        "done:",
+        addi("a1", "a5", 0), addi("t0", "zero", 1), ("j", levels_at),
+    ], PROGRESS_AT)
 
 
 def _stubs(version=2, to=None):
@@ -1198,7 +1249,7 @@ def _data_gaps(version):
             and not (version >= 5 and GAPS[n][0] == BUTTONS_AT)]
 
 
-def led_space(version=5):
+def led_space(version=6):
     """Bytes available for animations (frames, frame tables) and menu colors."""
     return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
@@ -1207,6 +1258,8 @@ def led_used(s):
     """Bytes the custom animations and menu colors in ``s`` need (shared frames counted once)."""
     s = _effective(s)
     seen, used = set(), REMAP_LEN if s.get("menu_colors") else 0
+    if any(s[slot] and s[ANIM_OF[slot]]["react"] == "macro_progress" for slot in LED_SLOTS):
+        used += len(_progress_code(0x10000000))
     for slot, key in ANIM_OF.items():
         if s.get(slot):
             a = s[key]
@@ -1219,7 +1272,7 @@ def led_used(s):
     return used
 
 
-def _led_layout(s, version=5):
+def _led_layout(s, version=6):
     """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
 
     ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3), 2 what
@@ -1231,16 +1284,24 @@ def _led_layout(s, version=5):
     s = _effective(s)
     if not any(s[k] for k in LED_SLOTS):
         return {}
+    progress = any(s[slot] and s[ANIM_OF[slot]]["react"] == "macro_progress" for slot in LED_SLOTS)
+    if progress and version < 6:
+        raise ModError("v0.10.0 and older builds had no macro progress")
+    labels = {}
     if version == 1:
         out = {ENGINE_AT: _engine_v1(), STUBS_AT: _stubs(1)}
     else:
-        first, loop = _engine_v2() if version == 2 else _engine(version, remap=bool(remap))
+        first, loop = _engine_v2() if version == 2 else _engine(version, labels, remap=bool(remap))
         out = {GAPS[FIRST_GAP][0]: first, ENGINE_AT: loop, STUBS_AT: _stubs(to=REMAP_AT if remap else None)}
         if version >= 5:
-            out[BUTTONS_AT] = _buttons_v5(bool(remap))
+            out[BUTTONS_AT] = _buttons_v5(bool(remap), version)
     free = [[a, a + size] for a, size, _, _ in _data_gaps(version)]
     free[0][0] += 32
     free[1][0] += 24
+    if progress:                      # right after the stubs
+        assert free[1][0] == PROGRESS_AT
+        out[PROGRESS_AT] = _progress_code(labels["levels"])
+        free[1][0] += len(out[PROGRESS_AT])
     if remap:                         # the code and its table, right after the headers
         assert free[0][0] == REMAP_AT
         code = _remap_code(REMAP_AT + REMAP_LEN - 8 * len(MENU_COLORS))
@@ -1607,8 +1668,10 @@ def _read_leds(r, s):
             version = 3
         elif r[f"gap{FIRST_GAP}"][:len(_engine(4)[0])] == _engine(4)[0]:
             version = 4
-        else:
+        elif any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(5)[0], _engine(5, remap=True)[0])):
             version = 5
+        else:
+            version = 6
         try:
             if version >= 5 and r["gap2"][:24] == _stubs(to=REMAP_AT):     # menu colors
                 table = _gap_at(r, REMAP_AT + REMAP_LEN - 8 * len(MENU_COLORS), 8 * len(MENU_COLORS))
@@ -1634,7 +1697,7 @@ def _read_leds(r, s):
                     react = "triggers" if flags & F_TRIGGERS else "buttons" if flags & F_BUTTONS else "none"
                 else:
                     react = {0: "none", 1: "triggers", 2: "buttons", 3: "triggers_glow", 4: "sticks",
-                             5: "battery", 6: "turbo", 7: "macro"}[flags >> 4]
+                             5: "battery", 6: "turbo", 7: "macro", 8: "macro_progress"}[flags >> 4]
                 extra = {}
                 if version >= 5:
                     low, high, _, _, *masks = _gap_at(r, table - 12, 12)
