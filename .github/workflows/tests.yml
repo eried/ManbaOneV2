@@ -1,6 +1,6 @@
 name: Tests
 
-# Firmware mods, LED engine (RV32IM interpreter vs model) and screen themes.
+# Firmware mods, LED engine (RV32IM interpreter vs model), the firmware emulator and screen themes.
 
 on:
   push:
@@ -15,5 +15,5 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install pillow
+      - run: python -m pip install pillow unicorn
       - run: python -m unittest discover tests -v
