@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manba One V2 emulator (EXPERIMENTAL)</title>
+<style>
+  :root { --bg: #0f1114; --panel: #181b20; --line: #2a2e36; --fg: #e6e6e6; --dim: #8a909a; --gold: #e8b830; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #view { position: absolute; inset: 0 320px 0 0; }
+  #view canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #hint { position: absolute; left: 12px; bottom: 10px; color: var(--dim); pointer-events: none; }
+  #status { position: absolute; left: 12px; top: 10px; color: var(--dim); pointer-events: none; white-space: pre; }
+  #flat { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; }
+  #flat img { width: 640px; image-rendering: pixelated; border: 6px solid #000; border-radius: 10px; }
+  #panel { position: absolute; top: 0; right: 0; width: 320px; height: 100%; background: var(--panel); border-left: 1px solid var(--line);
+           overflow-y: auto; box-sizing: border-box; padding: 10px 14px 30px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--gold); margin: 16px 0 6px; }
+  .row { display: grid; grid-template-columns: 82px 1fr 44px; align-items: center; gap: 6px; margin: 3px 0; }
+  .row span:last-child { color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  label.check { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+  .btns { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  .btns button, .bar button { background: #22262d; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 0; cursor: pointer; font: inherit; }
+  .btns button.on { background: var(--gold); color: #111; border-color: var(--gold); }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; }
+  .bar button { padding: 4px 10px; }
+  .small { color: var(--dim); font-size: 12px; }
+  #pc { white-space: pre-wrap; color: var(--dim); font-size: 12px; min-height: 2.6em; }
+  kbd { background: #22262d; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  table.keys td { padding: 1px 6px 1px 0; color: var(--dim); }
+  select { background: #22262d; color: var(--fg); border: 1px solid var(--line); border-radius: 4px; }
+</style>
+<script type="importmap">
+{"imports": {"three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/"}}
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="flat"><img id="flatimg" alt="screen"></div>
+<div id="status"></div>
+<div id="hint">Drag to turn, wheel to zoom. Click the screen to look at it; click again to go back.</div>
+<div id="panel">
+  <div class="small" id="fw"></div>
+  <h2>Sticks and triggers</h2>
+  <div class="small">A pad (any gamepad the browser sees) takes over while it is moved.</div>
+  <div id="axes"></div>
+  <h2>Buttons</h2>
+  <div class="btns" id="btns"></div>
+  <h2>Motion</h2>
+  <div id="motion"></div>
+  <h2>Power</h2>
+  <div class="row"><span>Battery</span><input type="range" id="battery" min="0" max="100" value="100"><span id="batteryv">100%</span></div>
+  <label class="check"><input type="checkbox" id="vbus" checked> USB power (charging)</label>
+  <label class="check"><input type="checkbox" id="power" checked> Power switch on</label>
+  <h2>PC</h2>
+  <label class="check"><input type="checkbox" id="usb"> Plugged into a PC (XInput)</label>
+  <div id="pc"></div>
+  <h2>Firmware</h2>
+  <div class="bar"><button id="load">Load updater...</button><button id="restart">Restart</button><button id="quit">Quit</button></div>
+  <input type="file" id="file" accept=".exe" style="display:none">
+  <h2>Keys</h2>
+  <table class="keys" id="keys"></table>
+  <h2>Points on the model</h2>
+  <div class="small">Move a button or LED point: pick it, click the model where it is, then save.</div>
+  <div class="bar" style="margin-top:6px"><select id="anchor"></select><button id="place">Place</button><button id="saverig">Save</button></div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
