@@ -1,6 +1,6 @@
 # Manba One V2 Mod
 
-<img width="700" alt="Manba One V2 mod tool" src="https://github.com/user-attachments/assets/8cfd3f2a-763f-4c3c-8671-c62622aab984" />
+<img width="700" alt="Manba One V2 mod tool" src="https://github.com/user-attachments/assets/e03d0607-eeea-4e11-ab5c-7bdd3ff75b63" />
 
 Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oEKvolv) game controller.
 
