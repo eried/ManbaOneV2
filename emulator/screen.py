@@ -23,6 +23,7 @@ MENU_COLORS = [("Red", (255, 0, 0)), ("Orange", (255, 16, 0)), ("Yellow", (255, 
 SHOWN = {"Orange": "#ff8000", "Blue": "#0040ff", "Purple": "#d000ff", "Multicolor": None}
 LED_MODES = ["Off", "Always on", "Breathing"]          # cmd 01 p0: 0 off, 1 static, 2 effect
 HOLD_MS = 3000
+BOOT_MS, DOTS_MS = 800, 1200     # faint logo, then the dots before the big logo [I: guessed, not timed]
 SEND_GAP_MS = 10
 
 # status frame byte 14 (hat): up 02, down 01, left 08, right 04, home 10, capture 20; byte 13: back 04, start 08
@@ -101,7 +102,7 @@ class Screen:
         pressed = {k for k, (i, m) in KEYS.items() if self.frame[i] & m}
         new = pressed - self.held
         self.held = pressed
-        if self.page == "boot" and now - self.t0 > 1500:
+        if self.page == "boot" and now - self.t0 > BOOT_MS:
             self.page = "home"
             self.send_led()                                    # its saved LED settings, once booted
             self.send_rumble()
@@ -223,8 +224,8 @@ class Screen:
             return im
         self.header(d)
         if self.page == "home":
-            since = now - (self.t0 or now) - 1500
-            if since < 2500:                                     # the waiting dots
+            since = now - (self.t0 or now) - BOOT_MS
+            if since < DOTS_MS:                                  # the waiting dots
                 for k in range(5):
                     ph = (since / 300 + k * 0.6) % (2 * math.pi)
                     r = 6 + 3 * math.sin(ph)
