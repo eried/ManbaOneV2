@@ -92,6 +92,44 @@ class Firmware(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+class RebuiltScreen(unittest.TestCase):
+    def test_home_opens_the_menu_and_colors_reach_the_leds(self):
+        from manba import Manba
+        from screen import Screen
+        e = Manba(slice_instr=10000)
+        e.boot()
+        scr = Screen(e)
+
+        def run(ms):
+            for _ in range(ms // 10):
+                e.run_ms(10)
+                scr.update()
+
+        def tap(key):
+            e.press(key)
+            run(60)
+            e.release()
+            run(60)
+        run(2000)
+        self.assertEqual(scr.page, "home")
+        e.press("home")
+        run(3200)
+        e.release()
+        run(60)
+        self.assertEqual(scr.page, "menu")
+        self.assertEqual(e.screen_frames[-1][19] & 1, 1)        # the main chip has the menu open
+        for k in ("down", "down", "start", "down", "start", "right", "right"):   # Display, LED Colors, orange
+            tap(k)
+        self.assertEqual(scr.page, "LED Colors")
+        run(200)
+        self.assertEqual(e.m.read(0x1136D, 3), bytes((255, 16, 0)))   # orange, as the firmware's table has it
+        self.assertEqual(e.leds[4], "#ff1000")                      # LED 5 is at 100 %
+        tap("home")
+        self.assertEqual(scr.page, "home")
+        self.assertEqual(e.screen_frames[-1][19] & 1, 0)
+
+
+@unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
 class ModdedFirmware(unittest.TestCase):
     """The modder's LED engine inside the real firmware gives what the preview shows, times the
     stock per-LED scaling table (0x17da8)."""
