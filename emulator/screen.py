@@ -240,9 +240,6 @@ class Screen:
             x0 = (W - tw) // 2
             d.text((x0, 206), msg, fill=DIM, font=self.f_small)
             self.home_icon(d, x0 + d.textlength("Press ", font=self.f_small) + 9, 214)
-            if self.home_since is not None:
-                frac = min(1.0, (now - self.home_since) / HOLD_MS)
-                d.rectangle((60, 232, 60 + 200 * frac, 235), fill=ACCENT)
             return im
         self.menu_header(d, "Menu" if self.page == "menu" else self.page)
         if self.page == "menu":                                  # as in photos of the real menu
