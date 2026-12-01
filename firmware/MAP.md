@@ -334,6 +334,14 @@ cfg 0x500.
   level r becomes `low + (r + (r >> 7)) * (high - low) >> 8`, so a reaction can have a floor, a
   ceiling, or go darker when on. Buttons by side: left LB, Back, LS, D-pad, Capture; right A, B,
   X, Y, RB, Start, RS, Home; M1-M4 both.
+* Menu colors (v0.10.0): the menu sends one of 7 colors (red, orange, yellow, green, cyan, blue,
+  purple), the same values as entries 1-7 of the color table `0x1004e400` [I: not captured on the
+  wire yet]. With menu colors set, the stubs jump to remap code at `0x10010a30` (after the
+  headers) instead of part one. It takes the nearest of the 7 (squared distance under 128²) and
+  leaves the color to use in `t1` (R G B << 8); part one or-s the flags into `t1` and the loop
+  reads the color from there. Its table: 7 × (menu R G B 0, new R G B 0 or `80000000` = keep).
+  The stock color paths read `0x1136d` directly, so Always on and Breathing with a color get
+  engine stand-ins (solid, and a 2 × 1000 ms fade) when they are not customized.
 
 ## 4. Changeable strings and identities
 

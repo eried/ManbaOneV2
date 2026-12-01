@@ -47,9 +47,17 @@ def random_settings(r):
             s[m.key] = "".join(chr(r.randint(33, 126)) for _ in range(r.randint(1, m.hi)))
         elif m.kind == "anim":
             s[m.key] = random_anim(r, m.key)
+        elif m.kind == "remap":
+            s[m.key] = random_menu_colors(r)
     if s["rumble_min"] > s["rumble_max"]:
         s["rumble_min"], s["rumble_max"] = s["rumble_max"], s["rumble_min"]
     return s
+
+
+def random_menu_colors(r):
+    if r.random() < 0.5:
+        return {}
+    return {k: "#%06x" % r.randrange(1 << 24) for k in mods.MENU_COLORS if r.random() < 0.5}
 
 
 def random_anim(r, key):
@@ -94,6 +102,10 @@ class Sites(unittest.TestCase):
     def test_stock_reads_as_stock(self):
         self.assertEqual(mods.read(XCOD), mods.stock_settings())
 
+    def test_menu_colors_are_the_firmware_table(self):
+        at = mods.MENU_TABLE - 0x10000000
+        self.assertEqual(bytes(XCOD[at:at + 21]), b"".join(bytes(mods._rgb3(c)) for c in mods.MENU_COLORS.values()))
+
     def test_passthrough_build_is_byte_for_byte(self):
         import manba_modder
         exe, _ = manba_modder.build(str(STOCK), {"macro_passthrough": True})
@@ -137,6 +149,13 @@ class RoundTrip(unittest.TestCase):
                     if s[slot]:
                         self.assertEqual(got[key], s[key], (version, i))
 
+    def test_menu_colors_alone(self):
+        for colors in ({"red": "#8000ff"}, {k: "#123456" for k in mods.MENU_COLORS}):
+            s = dict(mods.stock_settings(), menu_colors=colors)
+            y, changes = mods.apply(XCOD, s)
+            self.assertEqual(mods.read(y), s)
+            self.assertTrue(any("menu colors" in c[0] for c in changes))
+
     def test_foreign_bytes_are_refused(self):
         y = bytearray(mods.apply(XCOD, dict(mods.stock_settings(), led_on_multi=True))[0])
         at = mods.SITES["gap7"].find(y)
@@ -163,21 +182,25 @@ class LedEngine(unittest.TestCase):
     def test_engine_matches_the_model(self):
         r = random.Random(7)
         runs = 0
-        for trial in range(25):
+        for trial in range(40):
             s = mods.stock_settings()
             for slot, key in mods.ANIM_OF.items():
                 if r.random() < 0.7:
                     s[slot], s[key] = True, random_anim(r, key)
-            if not any(s[k] for k in mods.LED_SLOTS):
+            s["menu_colors"] = random_menu_colors(r)
+            eff = mods._effective(s)
+            if not any(eff[k] for k in mods.LED_SLOTS):
                 continue
             y, _ = mods.apply(XCOD, s)
             for slot in mods.LED_SLOTS:
-                if not s[slot]:
+                if not eff[slot]:
                     continue
                 for _ in range(4):
                     t = r.randrange(1 << 31)
                     report = [r.choice([0, 0, 128, 255, r.randrange(256), 1 << r.randrange(8)]) for _ in range(11)]
-                    color = [r.randrange(256) for _ in range(3)]
+                    near = mods._rgb3(r.choice(list(mods.MENU_COLORS.values())))
+                    color = r.choice([[r.randrange(256) for _ in range(3)], list(near),
+                                      [max(0, min(255, c + r.randrange(-90, 91))) for c in near]])
                     bright = r.randrange(256)
                     battery = r.choice([0, 5, 50, 100, 101, 255])
                     flags = r.choice([0, 4, 16, 20, r.randrange(256)])
@@ -190,7 +213,8 @@ class LedEngine(unittest.TestCase):
                         ram[mods.LED_COLOR + k] = v
                     riscv_emu.run(y, ram, mods.LEDTASK_AT + mods.LED_SLOTS[slot], {"s0": 0x11388}, mods.LED_RETURN)
                     got = bytes(ram.get(0x11388 + k, 0) for k in range(30))
-                    want = riscv_emu.model(s[mods.ANIM_OF[slot]], t, report, color, bright, battery, flags)
+                    want = riscv_emu.model(eff[mods.ANIM_OF[slot]], t, report, color, bright, battery, flags,
+                                           s["menu_colors"])
                     self.assertEqual(got, want, (trial, slot, t))
                     runs += 1
         self.assertGreater(runs, 100)

@@ -134,6 +134,10 @@ def srli(rd, rs1, shamt):
     return _i(0x13, 5, rd, rs1, shamt)
 
 
+def srl(rd, rs1, rs2):
+    return _r(0, 5, rd, rs1, rs2)
+
+
 def lhu(rd, imm, rs1):
     return _i(0x03, 5, rd, rs1, imm)
 
@@ -451,6 +455,8 @@ MODS = [
     Mod("anim_on_color", "Light Show", "Custom animation: Always on + any other color", "", "anim", None),
     Mod("anim_breathe_multi", "Light Show", "Custom animation: Breathing + Multicolor", "", "anim", None),
     Mod("anim_breathe_color", "Light Show", "Custom animation: Breathing + any other color", "", "anim", None),
+    Mod("menu_colors", "Light Show", "Menu colors",
+        "The color each menu color shows as, e.g. {\"red\": \"#8000ff\"}.", "remap", {}),
 ]
 for _m in MODS:
     if _m.kind == "anim":
@@ -536,6 +542,51 @@ def react_levels(a, report, battery=60, flags=0):
     def level(r):
         return low + ((r + (r >> 7)) * (high - low) >> 8)
     return level(raw_l), level(raw_r), fill
+
+
+# The seven colors of the controller menu, as the firmware's own color table holds them (0x1004e403).
+# With menu colors set, the engine first finds the nearest of these to the color the screen sent
+# and, if it is one the user changed, uses the new color instead.
+MENU_COLORS = {"red": "#ff0000", "orange": "#ff1000", "yellow": "#ffff00", "green": "#00ff00",
+               "cyan": "#00ffff", "blue": "#0001ff", "purple": "#ff00ff"}
+MENU_TABLE = 0x1004E403
+REMAP_LIMIT = 128 * 128      # squared distance: farther than this from all seven, nothing changes
+REMAP_KEEP = 0x80000000      # table word of a menu color left as it is
+# what the color light modes show when menu colors are set and they are not customized (the stock
+# paths read the menu color directly, so the engine stands in for them)
+STOCK_LIKE = {"led_on_color": {"frames": [["#ffffff"] * 10], "ms": 200, "fade": False, "menu_color": True,
+                               "react": "none"},
+              "led_breathe_color": {"frames": [["#ffffff"] * 10, ["#000000"] * 10], "ms": 1000, "fade": True,
+                                    "menu_color": True, "react": "none"}}
+
+
+def _rgb3(c):
+    return tuple(int(c[k:k + 2], 16) for k in (1, 3, 5))
+
+
+def menu_remap(rgb, colors):
+    """The (r, g, b) the engine uses for menu color ``rgb`` with ``colors`` {menu color: "#rrggbb"}."""
+    if not colors:
+        return tuple(rgb)
+    best, pick = REMAP_LIMIT, None
+    for name, ref in MENU_COLORS.items():
+        d = sum((a - b) ** 2 for a, b in zip(_rgb3(ref), rgb))
+        if d < best:
+            best, pick = d, name
+    return _rgb3(colors[pick]) if pick in colors else tuple(rgb)
+
+
+def _effective(s):
+    """``s`` plus the stand-ins for uncustomized color light modes when menu colors are set."""
+    if not s.get("menu_colors"):
+        return s
+    s = dict(s)
+    for slot, a in STOCK_LIKE.items():
+        if not s[slot]:
+            s[slot], s[ANIM_OF[slot]] = True, a
+    return s
+
+
 BATTERY = 0x17E56            # battery percent from the screen chip (cmd 0C)
 REPORT = 0x112C4             # internal input report: [0] [1] buttons, [2] d-pad + Home, [8] LT, [9] RT
 LED_COLOR = 0x1136D          # menu color R, G, B (cmd 01)
@@ -803,7 +854,7 @@ def _engine_v1():
     return code
 
 
-def _engine_v2():
+def _engine_v2(remap=False):
     """The v0.4.1 engine, kept to read its builds: part one in gap FIRST_GAP, loop at ENGINE_AT.
 
     Before the loop: this frame and the next (blend 0..255 when fading), then the reaction as a
@@ -900,7 +951,9 @@ def _engine_v2():
         andi("a5", "t1", F_MENU), ("b", "beq", "a5", "zero", "colored"),
         addi("a5", "zero", 3), remu("t0", "a4", "a5"),                           # 0 G, 1 R, 2 B
         sltiu("a5", "t0", 2), xor("t0", "t0", "a5"),                             # -> R G B offset 1 0 2
-        lui("a5", c_hi), add("a5", "a5", "t0"), lbu("a5", c_lo, "a5"),
+        *([lui("a5", c_hi), add("a5", "a5", "t0"), lbu("a5", c_lo, "a5")] if not remap else [
+            addi("a5", "t0", 1), slli("a5", "a5", 3), srl("a5", "t1", "a5"),     # menu colors: t1 holds
+            andi("a5", "a5", 255)]),                                             # the color R G B << 8
         mul("a0", "a0", "a5"), addi("a5", "zero", 255), divu("a0", "a0", "a5"),
         "colored:",
         addi("a5", "zero", 3), divu("a1", "a4", "a5"),                           # a1 = LED 0..9
@@ -928,7 +981,7 @@ def _engine_v2():
     return first, loop
 
 
-def _engine(version=5, labels_out=None):
+def _engine(version=5, labels_out=None, remap=False):
     """The LED engine (v5; 3 and 4 give the v0.5.1-v0.7.1 and v0.8 ones, to read their builds): part
     one in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and from v4 the
     turbo and macro reactions) after the loop; in v5 the button reaction is at BUTTONS_AT.
@@ -954,7 +1007,7 @@ def _engine(version=5, labels_out=None):
     br_lo = LED_BRIGHTNESS - (c_hi << 12)
     b_hi, b_lo = _hi_lo(BATTERY)
     first_at, loop_at = GAPS[FIRST_GAP][0], ENGINE_AT
-    _, loop = _engine_v2()                       # the per-LED loop is unchanged
+    _, loop = _engine_v2(remap)                  # the per-LED loop (with menu colors: color from t1)
     tail_at = loop_at + len(loop)
 
     def stick(x, y, rd):
@@ -992,7 +1045,8 @@ def _engine(version=5, labels_out=None):
         lhu("a5", 4, "a2"),
         divu("a4", "a0", "a5"),
         remu("a6", "a0", "a5"), slli("a6", "a6", 8), divu("a6", "a6", "a5"),    # a6 = blend 0..255
-        lbu("t1", 7, "a2"),                                                      # t1 = flags
+        *([lbu("t1", 7, "a2")] if not remap else [                               # t1 = flags
+            lbu("a5", 7, "a2"), or_("t1", "t1", "a5")]),                         # (| color << 8)
         andi("a5", "t1", F_FADE), ("b", "bne", "a5", "zero", "fade"),
         addi("a6", "zero", 0),
         "fade:",
@@ -1009,6 +1063,7 @@ def _engine(version=5, labels_out=None):
         lui("a4", r_hi),
         addi("a1", "zero", 255), addi("a5", "zero", 255), addi("t0", "zero", 0),
         srli("a0", "t1", 4),
+        *([] if not remap else [andi("a0", "a0", 15)]),
         *([] if version < 5 else [("b", "beq", "a0", "zero", "levels")]),         # 0: none
         addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "not1"),                # 1: triggers fill
         addi("t0", "zero", 1), ("j", "triggers"),
@@ -1062,10 +1117,10 @@ def _engine(version=5, labels_out=None):
     return first, loop + tail
 
 
-def _buttons_v5():
+def _buttons_v5(remap=False):
     """The v5 button reaction at BUTTONS_AT: each grip 255 while a button of its mask is held, else 0."""
     labels = {}
-    _engine(5, labels)
+    _engine(5, labels, remap)
     r0 = REPORT - (_hi_lo(REPORT)[0] << 12)
 
     def any_held(off, out):          # out = 255 if (report & mask at a7 + off) != 0, else 0
@@ -1080,9 +1135,56 @@ def _buttons_v5():
     return code
 
 
-def _stubs(version=2):
-    to = ENGINE_AT if version == 1 else GAPS[FIRST_GAP][0]
+def _stubs(version=2, to=None):
+    to = to if to is not None else ENGINE_AT if version == 1 else GAPS[FIRST_GAP][0]
     return b"".join(c_li("a2", i) + jal("zero", to - (STUBS_AT + 6 * i + 2)) for i in range(4))
+
+
+REMAP_AT = GAPS[1][0] + 32   # the first free bytes after the headers, where menu colors go
+
+
+def _remap_code(table):
+    """Menu colors, at REMAP_AT (a2 = light mode, kept): t1 = the color to use << 8, then part one.
+
+    The table holds 7 entries of 8 bytes: a menu color R G B 0, then the new color R G B 0 or
+    REMAP_KEEP. The nearest entry within REMAP_LIMIT (squared distance) wins; the first on a tie.
+    """
+    c_hi, c_lo = _hi_lo(LED_COLOR)
+    t_hi, t_lo = _hi_lo(table)
+    e_hi, e_lo = _hi_lo(table + 8 * len(MENU_COLORS))
+    l_hi, l_lo = _hi_lo(REMAP_LIMIT)
+    channel = [x for k in (1, 2) for x in (lbu("a4", k, "a7"), sub("a4", "a4", ("a1", "a3")[k - 1]),
+                                           mul("a4", "a4", "a4"), add("a5", "a5", "a4"))]
+    return _asm([
+        lui("a5", c_hi), lbu("a0", c_lo, "a5"), lbu("a1", c_lo + 1, "a5"), lbu("a3", c_lo + 2, "a5"),
+        lui("a7", t_hi), addi("a7", "a7", t_lo), lui("t0", e_hi), addi("t0", "t0", e_lo),
+        lui("a6", l_hi), addi("a6", "a6", l_lo),                                 # a6 = best distance
+        addi("t1", "zero", 0),                                                   # t1 = best entry
+        "near:",
+        lbu("a5", 0, "a7"), sub("a5", "a5", "a0"), mul("a5", "a5", "a5"), *channel,
+        ("b", "bgeu", "a5", "a6", "far"),
+        addi("a6", "a5", 0), addi("t1", "a7", 0),
+        "far:",
+        addi("a7", "a7", 8), ("b", "bne", "a7", "t0", "near"),
+        ("b", "beq", "t1", "zero", "keep"),
+        lw("t1", 4, "t1"), ("b", "bge", "t1", "zero", "done"),
+        "keep:",                                                                 # the color as picked
+        slli("t1", "a1", 8), or_("t1", "t1", "a0"), slli("a5", "a3", 16), or_("t1", "t1", "a5"),
+        "done:",
+        slli("t1", "t1", 8),
+        ("j", GAPS[FIRST_GAP][0]),
+    ], REMAP_AT)
+
+
+def _remap_table(colors):
+    out = b""
+    for name, ref in MENU_COLORS.items():
+        new = (bytes(_rgb3(colors[name])) + b"\0") if name in colors else REMAP_KEEP.to_bytes(4, "little")
+        out += bytes(_rgb3(ref)) + b"\0" + new
+    return out
+
+
+REMAP_LEN = len(_remap_code(REMAP_AT)) + 8 * len(MENU_COLORS)
 
 
 def _frame_bytes(frame, menu_color):
@@ -1097,13 +1199,14 @@ def _data_gaps(version):
 
 
 def led_space(version=5):
-    """Bytes available for animations (frames, frame tables)."""
+    """Bytes available for animations (frames, frame tables) and menu colors."""
     return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
 
 def led_used(s):
-    """Bytes the custom animations in ``s`` need (shared frames counted once)."""
-    seen, used = set(), 0
+    """Bytes the custom animations and menu colors in ``s`` need (shared frames counted once)."""
+    s = _effective(s)
+    seen, used = set(), REMAP_LEN if s.get("menu_colors") else 0
     for slot, key in ANIM_OF.items():
         if s.get(slot):
             a = s[key]
@@ -1122,18 +1225,27 @@ def _led_layout(s, version=5):
     ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3), 2 what
     v0.4.1 wrote (two-part engine, no button masks).
     """
+    remap = s.get("menu_colors") or {}
+    if remap and version < 5:
+        raise ModError("v0.9.0 and older builds had no menu colors")
+    s = _effective(s)
     if not any(s[k] for k in LED_SLOTS):
         return {}
     if version == 1:
         out = {ENGINE_AT: _engine_v1(), STUBS_AT: _stubs(1)}
     else:
-        first, loop = _engine_v2() if version == 2 else _engine(version)
-        out = {GAPS[FIRST_GAP][0]: first, ENGINE_AT: loop, STUBS_AT: _stubs()}
+        first, loop = _engine_v2() if version == 2 else _engine(version, remap=bool(remap))
+        out = {GAPS[FIRST_GAP][0]: first, ENGINE_AT: loop, STUBS_AT: _stubs(to=REMAP_AT if remap else None)}
         if version >= 5:
-            out[BUTTONS_AT] = _buttons_v5()
+            out[BUTTONS_AT] = _buttons_v5(bool(remap))
     free = [[a, a + size] for a, size, _, _ in _data_gaps(version)]
     free[0][0] += 32
     free[1][0] += 24
+    if remap:                         # the code and its table, right after the headers
+        assert free[0][0] == REMAP_AT
+        code = _remap_code(REMAP_AT + REMAP_LEN - 8 * len(MENU_COLORS))
+        out[REMAP_AT] = code + _remap_table(remap)
+        free[0][0] += REMAP_LEN
 
     def alloc(size, align):
         for f in free:
@@ -1223,6 +1335,10 @@ def _check_name(value, limit, label):
     return value.rstrip()
 
 
+def _color_ok(c):
+    return isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:])
+
+
 def _check(mod, value):
     if mod.kind == "bool":
         if not isinstance(value, bool):
@@ -1235,10 +1351,12 @@ def _check(mod, value):
             raise ModError(f"{mod.title}: {value!r} is outside {mod.lo}-{mod.hi}")
     elif mod.kind == "text":
         _check_name(value, mod.hi, mod.title)
+    elif mod.kind == "remap":
+        if not (isinstance(value, dict) and set(value) <= set(MENU_COLORS) and all(_color_ok(c) for c in value.values())):
+            raise ModError(f"{mod.title}: need {{menu color: \"#rrggbb\"}}, menu colors {', '.join(MENU_COLORS)}")
+        return {k: value[k].lower() for k in MENU_COLORS if k in value}
     elif mod.kind == "anim":
-        def color(c):
-            return (isinstance(c, str) and len(c) == 7 and c[0] == "#"
-                    and all(ch in "0123456789abcdefABCDEF" for ch in c[1:]))
+        color = _color_ok
         need = {"frames", "ms", "fade", "menu_color", "react"}
         if not (isinstance(value, dict) and need <= set(value) <= need | {"low", "high", "react_right"}):
             raise ModError(f"{mod.title}: need frames, ms, fade, menu_color and react "
@@ -1402,10 +1520,14 @@ def apply(xcod, settings):
 
     for site, rel, new in _gap_writes(_led_layout(s)):
         put(site, rel, new, "")
+    eff = _effective(s)
     for i, slot in enumerate(LED_SLOTS):
-        if s[slot]:
+        if eff[slot]:
             put("ledtask", LED_SLOTS[slot], _stub_jump(i, slot),
-                f"LEDs: {BY_KEY[slot].title}: {_anim_label(s[ANIM_OF[slot]])}")
+                f"LEDs: {BY_KEY[slot].title}: " + (_anim_label(s[ANIM_OF[slot]]) if s[slot] else "stock look"))
+    if s["menu_colors"]:
+        changes.append(("LEDs: menu colors " + ", ".join(f"{k} as {v}" for k, v in s["menu_colors"].items()),
+                        REMAP_AT, b"", b""))
     return bytes(data), [c for c in changes if c[0]]
 
 
@@ -1468,6 +1590,7 @@ def _read_leds(r, s):
     for slot in LED_SLOTS:
         s[slot] = False
         s[ANIM_OF[slot]] = BY_KEY[ANIM_OF[slot]].default
+    s["menu_colors"] = {}
     task, stock = r["ledtask"], bytes.fromhex(SITES["ledtask"].stock)
     gaps_empty = all(not any(r[f"gap{k}"]) for k in range(len(GAPS)))
     if task == stock:
@@ -1487,6 +1610,12 @@ def _read_leds(r, s):
         else:
             version = 5
         try:
+            if version >= 5 and r["gap2"][:24] == _stubs(to=REMAP_AT):     # menu colors
+                table = _gap_at(r, REMAP_AT + REMAP_LEN - 8 * len(MENU_COLORS), 8 * len(MENU_COLORS))
+                for k, name in enumerate(MENU_COLORS):
+                    new = table[8 * k + 4:8 * k + 8]
+                    if int.from_bytes(new, "little") != REMAP_KEEP:
+                        s["menu_colors"][name] = "#%02x%02x%02x" % tuple(new[:3])
             for i, slot in enumerate(LED_SLOTS):
                 if task[LED_SLOTS[slot]:][:4] != _stub_jump(i, slot):
                     continue
@@ -1528,12 +1657,16 @@ def _read_leds(r, s):
                 s[ANIM_OF[slot]] = {"frames": frames, "ms": ms, "fade": bool(flags & F_FADE),
                                     "menu_color": menu, "react": react, **extra}
                 _check(BY_KEY[ANIM_OF[slot]], s[ANIM_OF[slot]])
+            for slot, a in STOCK_LIKE.items():          # the stand-ins menu colors put in stock modes
+                if s["menu_colors"] and s[slot] and s[ANIM_OF[slot]] == a:
+                    s[slot], s[ANIM_OF[slot]] = False, BY_KEY[ANIM_OF[slot]].default
             want = {f"gap{k}": bytearray(size) for k, (_, size, _, _) in enumerate(GAPS)}
             for site, rel, new in _gap_writes(_led_layout(s, version)):
                 want[site][rel:rel + len(new)] = new
             expected = bytearray(stock)
+            eff = _effective(s)
             for i, slot in enumerate(LED_SLOTS):
-                if s[slot]:
+                if eff[slot]:
                     expected[LED_SLOTS[slot]:LED_SLOTS[slot] + 4] = _stub_jump(i, slot)
             if bytes(expected) == task and all(bytes(want[k]) == r[k] for k in want):
                 return
