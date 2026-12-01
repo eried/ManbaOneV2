@@ -32,7 +32,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -1130,6 +1130,137 @@ def run_gui():
         return place_editor
 
     led_refresh = build_lights(group_frames["Light Show"])
+
+    # ------------------------------------------------------------------ Screen tab
+    def build_screen(parent):
+        import screen_theme
+        bold = ("Segoe UI", 10, "bold")
+        ttk.Label(parent, text="Screen themes recolor every picture of a screen firmware, or swap in your own. "
+                  "They need the screen firmware file: the Manba's is not available yet (it needs a dump "
+                  "from the screen chip, see screen/README.md); the Anbernic RG G01's public .ufw works.",
+                  foreground="#555", wraplength=wrap, justify="left").grid(row=0, column=0, sticky="w")
+        ttk.Label(parent, text="Never flash a G01 screen firmware to a Manba. Nothing here is sent to a device.",
+                  foreground="#b00020", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=(4, 10))
+        form = ttk.Frame(parent)
+        form.grid(row=2, column=0, sticky="w")
+        source = tk.StringVar()
+        ttk.Label(form, text="Screen firmware").grid(row=0, column=0, sticky="w")
+        ttk.Entry(form, textvariable=source, width=62).grid(row=0, column=1, sticky="w", padx=6)
+        ttk.Button(form, text="...", width=3, command=lambda: source.set(filedialog.askopenfilename(
+            title="Screen firmware (.ufw or flash dump)", filetypes=[("Screen firmware", "*.ufw *.bin"),
+                                                                     ("All files", "*.*")]) or source.get())).grid(
+            row=0, column=2)
+        themes = list(screen_theme.THEMES) + ["hue"]
+        labels = [f"{n}: {screen_theme.THEMES[n][0]}" for n in screen_theme.THEMES] + ["hue: rotate every color"]
+        ttk.Label(form, text="Theme").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        theme_box = ttk.Combobox(form, values=labels, width=40, state="readonly")
+        theme_box.grid(row=1, column=1, sticky="w", padx=6, pady=(8, 0))
+        theme_box.current(0)
+        hue = tk.IntVar(value=120)
+        hue_row = ttk.Frame(form)
+        hue_row.grid(row=2, column=1, sticky="w", padx=6, pady=(4, 0))
+        ttk.Label(hue_row, text="Hue rotation").pack(side="left")
+        ttk.Scale(hue_row, from_=0, to=359, length=200, variable=hue,
+                  command=lambda v: hue_lbl.configure(text=f"{int(float(v))} deg")).pack(side="left", padx=6)
+        hue_lbl = ttk.Label(hue_row, text="120 deg", width=8)
+        hue_lbl.pack(side="left")
+        pictures = tk.StringVar()
+        ttk.Label(form, text="Own pictures").grid(row=3, column=0, sticky="w", pady=(8, 0))
+        ttk.Entry(form, textvariable=pictures, width=62).grid(row=3, column=1, sticky="w", padx=6, pady=(8, 0))
+        ttk.Button(form, text="...", width=3, command=lambda: pictures.set(filedialog.askdirectory(
+            title="Folder of NUMBER.png pictures") or pictures.get())).grid(row=3, column=2, pady=(8, 0))
+        ttk.Label(form, text="Optional: NUMBER.png replaces picture NUMBER (numbers from screen-unpack).",
+                  foreground="#888").grid(row=4, column=1, sticky="w", padx=6)
+        actions = ttk.Frame(parent)
+        actions.grid(row=3, column=0, sticky="w", pady=(10, 0))
+        preview = ttk.Frame(parent)
+        preview.grid(row=4, column=0, sticky="w", pady=(10, 0))
+        state = {"images": None, "app_of": None, "photos": []}
+
+        def choice():
+            name = themes[theme_box.current()]
+            return (None, hue.get()) if name == "hue" else (name, None)
+
+        def load_images(path):
+            import screen_images
+            import screen_tool
+            if state["app_of"] != path:
+                _, app, _ = screen_tool.read_firmware(Path(path).read_bytes())
+                state["images"], state["app_of"] = screen_images.find_images(app), path
+            return state["images"]
+
+        def show_preview(images, error):
+            from PIL import Image, ImageTk
+            import screen_images
+            for w in preview.winfo_children():
+                w.destroy()
+            state["photos"].clear()
+            if error is not None:
+                ttk.Label(preview, text=f"Could not read it: {error}", foreground="#b00020").grid(row=0, column=0)
+                return
+            name, deg = choice()
+            fn = screen_theme.theme_function(name, deg)
+            def colored(img):        # pixels a theme can change: neither grey nor nearly black
+                import colorsys
+                n = 0
+                for v in set(img["pixels"]):
+                    r, g, b = (c / 255 for c in screen_images.rgb565_to_rgb(v))
+                    h, sat, val = colorsys.rgb_to_hsv(r, g, b)
+                    n += sat >= 0.15 and val >= 0.08
+                return n * min(img["width"] * img["height"], 20000)
+            ranked = sorted(range(len(images)), key=lambda n: -colored(images[n]))
+            shown = [n for n in ranked if screen_theme.themed_picture(images[n], fn) is not None][:6]
+            ttk.Label(preview, text=f"{len(images)} pictures. The most colorful ones, before and after:",
+                      foreground="#555").grid(row=0, column=0, columnspan=4, sticky="w")
+            for k, n in enumerate(shown):
+                img = images[n]
+                before = Image.new("RGB", (img["width"], img["height"]))
+                before.putdata([screen_images.rgb565_to_rgb(v) for v in img["pixels"]])
+                after = screen_theme.themed_picture(img, fn)
+                for j, pic in enumerate((before, after)):
+                    pic = pic.copy()
+                    pic.thumbnail((190, 140))
+                    photo = ImageTk.PhotoImage(pic)
+                    state["photos"].append(photo)
+                    tk.Label(preview, image=photo, bd=0, bg="#16181d").grid(
+                        row=1 + (k // 2), column=(k % 2) * 2 + j, padx=2, pady=2)
+
+        def do_preview():
+            path = source.get()
+            if not path:
+                messagebox.showinfo("Screen themes", "Pick a screen firmware file first.", parent=root)
+                return
+            run_busy([root], actions, lambda: load_images(path), show_preview)
+
+        def do_save():
+            path = source.get()
+            if not path:
+                messagebox.showinfo("Screen themes", "Pick a screen firmware file first.", parent=root)
+                return
+            out = filedialog.asksaveasfilename(title="Save themed screen firmware", defaultextension=Path(path).suffix,
+                                               initialfile=f"{Path(path).stem}_themed{Path(path).suffix}")
+            if not out:
+                return
+            out = free_name(Path(out))
+            name, deg = choice()
+
+            def work():
+                data, report, _, _ = screen_theme.make_theme(Path(path).read_bytes(), name, deg,
+                                                             pictures.get() or None)
+                out.write_bytes(data)
+                return len(report)
+
+            def done(count, error):
+                if error is not None:
+                    messagebox.showerror("Not saved", str(error), parent=root)
+                    return
+                say(f"Wrote {out}: {count} pictures changed, every checksum fixed and every picture verified.\n"
+                    "Never flash a G01 screen firmware to a Manba.\n")
+            run_busy([root], actions, work, done)
+        ttk.Button(actions, text="Preview", command=do_preview).pack(side="left")
+        ttk.Button(actions, text="Save themed file...", command=do_save).pack(side="left", padx=(6, 0))
+
+    build_screen(group_frames["Screen"])
 
 
     def get_values():
