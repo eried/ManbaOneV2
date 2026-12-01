@@ -1,0 +1,27 @@
+{
+  "about": "A rainbow on Always on + Multicolor where each grip follows its trigger: the LEDs must animate exactly as the LED engine computes it, frame by frame, while LT and RT sweep.",
+  "firmware": {"settings": {
+    "led_on_multi": true,
+    "anim_on_multi": {
+      "frames": [
+        ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#8000ff", "#ff00ff", "#ff0080", "#ff4000"],
+        ["#ff8000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#8000ff", "#ff00ff", "#ff0080", "#ff4000", "#ff0000"],
+        ["#ffff00", "#00ff00", "#00ffff", "#0000ff", "#8000ff", "#ff00ff", "#ff0080", "#ff4000", "#ff0000", "#ff8000"]],
+      "ms": 120, "fade": true, "menu_color": false, "react": "triggers_glow", "low": 20, "high": 255}}},
+  "steps": [
+    {"wait": 400},
+    {"screen": {"led_mode": "always on", "color": "multicolor", "brightness": 100}},
+    {"wait": 100},
+    {"record": "released"},
+    {"wait": 300},
+    {"stop": "released"},
+    {"record": "sweep"},
+    {"ramp": {"lt": [0, 1], "rt": [1, 0]}, "over": 600},
+    {"stop": "sweep"},
+    {"expect": {"engine": "sweep", "changing": "sweep"}},
+    {"expect": {"engine": "released", "changing": "released"}},
+    {"set": {"lt": 1, "rt": 0}},
+    {"wait": 60},
+    {"expect": {"lit": [6, 7, 8, 9, 10]}}
+  ]
+}

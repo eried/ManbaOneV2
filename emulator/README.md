@@ -25,6 +25,21 @@ frozen with PyInstaller. Run it alone for the stock firmware, drop an updater on
 a window and exits 0 if it ran. PyInstaller's launcher has Control Flow Guard on, which stops
 Unicorn's generated code; `no_cfg.py` clears that flag in the built exe.
 
+## Terminal mode and scenarios (automated tests)
+
+`python emulator/run.py tests/scenarios/*.json` runs scenarios without a window and exits 0 if every
+check passed. A scenario picks the firmware (stock, an updater, or tool settings built on the spot),
+then steps: wait, press, set or ramp sticks and triggers, motion, battery, USB power, the screen's
+LED settings or menu keys, record, and checks. The checks cover LED colors and which are lit, the
+XInput report, the screen page and status, `changing` / `steady`, and `engine`: every recorded
+LED frame equals the LED engine's own math for what the firmware saw at that moment (its clock,
+the input report, battery, turbo, macro), times the stock per-LED scaling. So "a rainbow that
+follows the triggers" is checked frame by frame while the triggers sweep. Time is the emulator's,
+so a scenario gives the same frames on every run. `--repl` takes one step per line (JSON or short
+words like `press a for 100`, `ramp lt=0:1 over 500`, `screen led_mode=breathing color=red`) and
+answers each with one JSON line, for driving it from another program. Format: `scenario.py`;
+examples: `tests/scenarios/`, run by `tests/test_scenarios.py`.
+
 ## Live
 
 `python emulator\live.py [updater.exe]` opens a window with the rebuilt screen and the LEDs on the

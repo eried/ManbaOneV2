@@ -39,6 +39,12 @@ IRQ_SCREEN_RX = 15
 IRQ_ADC = 19
 USB_MODE = 0x11026               # 0x59 Switch, 0x5A HID, 0x5B XInput
 LINK_STATE = 0x1101B             # 4 = USB configured
+ENGINE_TICK_READ = 0x1002B03C + 24   # in the engine's part one, right after "lw a0, tick_ms"
+REPORT = 0x112C4                 # the internal input report the LED engine reads
+BATTERY, STATUS_FLAGS = 0x17E56, 0x113AB
+LED_MODE, LED_COLOR, LED_BRIGHTNESS = 0x115F9, 0x1136D, 0x11372
+MACRO_PLAYING, MACRO_STEP, MACRO_COUNT = 0x10FDD, 0x11AB4, 0x11AD8
+MACRO_ELAPSED, MACRO_DURATION = 0x11AA8, 0x11A98
 IMU_RAW = 0x11790                # 12 bytes read from the motion sensor
 IMU_ADDR = 0x11759               # its I2C address byte once found (0xd4 = LSM6DS3 at 0x6A)
 XINPUT_REPORT = 0x11308          # 20 bytes, built by usb_xinput_report 0x1000ccac
@@ -61,6 +67,7 @@ class Manba:
         self.leds = ["#000000"] * 10
         self.led_frames = 0
         self.screen_frames = []
+        self.recording = None        # a list to collect every LED frame with its inputs (see record())
         self._booted = False
         self._loop_passes = 0
         self._stock_registers()
@@ -69,6 +76,10 @@ class Manba:
         m.watch(BT_WAIT, lambda m: m.w8(0x119B8, 2))
         m.watch(APP_LOOP, self._at_loop)
         m.watch(WS2812_SEND, self._leds_sent)
+        # the modder's LED engine reads the clock once per frame; keep that value for the record (the
+        # timer can tick between the engine and the send). Never reached in stock firmware.
+        self._engine_tick = None
+        m.watch(ENGINE_TICK_READ, lambda m: setattr(self, "_engine_tick", m.reg("a0")))
         m.watch(SCREEN_TX, self._screen_sent)
         self._xinput = bytes(20)
         m.watch(XINPUT_BUILD, lambda m: setattr(self, "_xinput", m.read(XINPUT_REPORT, 20)))
@@ -98,6 +109,16 @@ class Manba:
         self.leds = ["#%02x%02x%02x" % (data[3 * i + 1], data[3 * i], data[3 * i + 2])
                      for i in range(len(data) // 3)]
         self.led_frames += 1
+        if self.recording is not None:                 # what the LED engine saw for this frame
+            t = self._engine_tick if self._engine_tick is not None else m.u32(TICK_MS)
+            self._engine_tick = None
+            self.recording.append({
+                "t": t, "leds": list(self.leds), "report": m.read(REPORT, 11),
+                "battery": m.u8(BATTERY), "flags": m.u8(STATUS_FLAGS), "mode": m.u8(LED_MODE),
+                "color": m.read(LED_COLOR, 3), "brightness": m.u8(LED_BRIGHTNESS),
+                "macro": (m.u8(MACRO_PLAYING), m.read(MACRO_STEP, 4), m.read(MACRO_COUNT, 4),
+                          [m.u16(MACRO_ELAPSED + 2 * k) for k in range(4)],
+                          [m.u16(MACRO_DURATION + 2 * k) for k in range(4)])})
 
     def _screen_sent(self, m):
         buf, n = m.reg("a0"), m.reg("a1")

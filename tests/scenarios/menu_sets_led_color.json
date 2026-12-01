@@ -1,0 +1,22 @@
+{
+  "about": "Stock firmware: holding Home opens the menu, Display > LED Colors > two steps right picks orange; the firmware takes it and the LEDs show the firmware's orange (LEDs 5 and 6 at full, the rest at its 20 %).",
+  "firmware": "stock",
+  "steps": [
+    {"wait": 1500},
+    {"screen": {"led_mode": "always on", "color": "multicolor", "brightness": 100}},
+    {"menu": []},
+    {"expect": {"page": "menu", "status": {"menu_open": true}}},
+    {"menu": ["down", "down", "start", "down", "start", "right", "right"]},
+    {"expect": {"page": "LED Colors"}},
+    {"wait": 100},
+    {"expect": {"led": {"5": "#ff1000", "6": "#ff1000", "1": "#330300"}}},
+    {"press": "home", "for": 100},
+    {"wait": 60},
+    {"expect": {"page": "home", "status": {"menu_open": false}}},
+    {"usb": "xinput"},
+    {"press": "a"},
+    {"wait": 50},
+    {"expect": {"xinput": {"buttons": ["a"]}}},
+    {"release": "all"}
+  ]
+}

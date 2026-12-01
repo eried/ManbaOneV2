@@ -95,22 +95,4 @@ def run(flash, ram, pc, regs, stop, limit=200000):
 
 
 def model(anim, t, report, color, brightness, battery, flags=0, menu_colors=None, progress=0):
-    color = mods.menu_remap(color, menu_colors)
-    frames = [mods._frame_bytes(f, anim["menu_color"]) for f in anim["frames"]]
-    n, ms = len(frames), anim["ms"]
-    idx = (t // ms) % n
-    frac = ((t % ms) << 8) // ms if anim["fade"] else 0
-    cur, nxt = frames[idx], frames[(idx + 1) % n]
-    left, right, fill = mods.react_levels(anim, report, battery, flags, progress)
-    out = []
-    for k in range(30):
-        j = k // 3 if anim["menu_color"] else k
-        v = cur[j] + ((nxt[j] - cur[j]) * frac >> 8)
-        if anim["menu_color"]:
-            v = v * color[{0: 1, 1: 0, 2: 2}[k % 3]] // 255
-        i = k // 3
-        level, height = (right, i) if i < 5 else (left, 9 - i)
-        f = max(0, min(255, level * 5 - height * 255)) if fill else level
-        v = v * f // 255
-        out.append(v * brightness // 255)
-    return bytes(out)
+    return mods.engine_frame(anim, t, report, color, brightness, battery, flags, menu_colors, progress)
