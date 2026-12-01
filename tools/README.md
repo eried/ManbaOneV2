@@ -48,6 +48,8 @@ python tools\firmware_tool.py screen-unpack lcd193.ufw lcd_out               # s
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter and
   decodes its frames (read only, see [screen/README.md](../screen/README.md)).
 * `light_fx.py`: the Light Show effects and themes.
+* `screen_theme.py`: recolors or replaces every screen picture of a screen
+  firmware or dump (themes for the screen, see [screen/README.md](../screen/README.md)).
 
 ## Decompiling
 
