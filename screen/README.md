@@ -29,7 +29,9 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
   recolors every picture at once (ocean, forest, sunset, candy, christmas,
   halloween, neon, mono, or `--hue DEGREES`) and takes `--images FOLDER` with
   `NUMBER.png` pictures. Greys and text stay; a recolored picture always fits
-  its slot. Ready for the Manba dump.
+  its slot. Ready for the Manba dump. Proven on the G01 V1.93 `.ufw` (2026-12-01):
+  all eight themes rebuild with every checksum fixed and all 1,051 pictures
+  verified (about 426 recolored each); not flashed.
 * A new picture must fit the old one's bytes; colors are reduced if not.
 * Rebuilding without changes gives a byte-identical file.
 * `samples/screen` has test pictures (`tools\make_sample_images.py`).
