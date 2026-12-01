@@ -42,6 +42,14 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
 * A table before the first image gives each image's offset; 1,051 images.
 * Menu text is pictures in five languages, not a font.
 * The background is a solid color set in `draw_clear`, not a picture.
+  `draw_clear` copies the caller's value (all pass 0, black) to `bg_color`
+  (`0x154e2`); `render_task` loads it at `0x01030284` (`lh.z r0,[r10 + r0]`,
+  `d8eda800`) and fills each line with it, through the color table at
+  `0x1c1b2` when flag 8 of `0x15438` is set. A fixed background would replace
+  that load with `movz r0,#COLOR` (`40 e0` + color, little-endian). Not
+  offered: the next instruction (`40f04b01`) is decoded inconsistently by the
+  pi32v2 module and there is no emulator to confirm which value ends up as the
+  fill color.
 * Containers: UFW (JieLi update file) holding flash images, app area ciphered
   with the chip key, CRC16s.
 * Names for Ghidra: `tools/ghidra/g01_lcd_symbols.txt`.
