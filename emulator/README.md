@@ -1,0 +1,49 @@
+# Emulator
+
+The Manba One V2's main chip running its real firmware (stock V2.21 or any updater built by the
+tool), on [Unicorn](https://www.unicorn-engine.org/). No controller needed.
+
+```python
+from manba import Manba
+e = Manba()                                   # or Manba("my_updater.exe")
+e.boot()                                      # reset to the main loop, about 1 s
+e.run_ms(300)                                 # the LEDs start after 250 ms, as on the controller
+e.send_screen(0x01, bytes([1, 255, 0, 0, 0, 0, 255]))   # the screen picks static red
+e.press("a"); e.set_axes(lx=1, lt=0.5); e.run_ms(50)
+e.leds                                        # 10 colors, LED 1..10
+e.usb_connect("xinput"); e.run_ms(20); e.xinput()   # what a PC would get
+e.screen_frames[-1]                           # the last status frame sent to the screen
+```
+
+`pip install unicorn` first. Tests: `python -m unittest tests.test_emulator`.
+
+## What is real
+
+All firmware code, from reset: startup, settings in flash, input reading (the button shift
+register, the D-pad pins, the ADC for sticks, triggers and Home), turbo, macros, the LED task and the
+modder's LED engine, rumble, the screen link both ways, the XInput report.
+
+## What stands in
+
+| Part | How |
+| --- | --- |
+| Mask ROM (not in the image) | Python for the routines used: memset, memcpy, printf, the RTOS calls |
+| Threads | only the main thread runs; Bluetooth and audio threads do not |
+| Flash | a Python copy; the firmware's read, program and erase are replaced |
+| Chip ID check at boot | passes, as on a real chip |
+| Bluetooth | its state reads "started"; no radio |
+| Interrupts | delivered between slices of 20000 instructions: 1 ms timer, ADC, screen receive |
+| 5 ms system tick | the ROM's tick goes on into the firmware's 0x16000 (screen link, then the main loop's slower half) [I] |
+| Custom Bluetrum instructions | done in Python when they trap (only Bluetooth key mixing uses them) |
+| USB | `usb_connect()` sets the state a PC would; no USB traffic |
+
+## Board model (`board.py`)
+
+From the firmware's own pin reads, checked through the XInput report: A, B, X, Y and M1-M4 on a
+shift register (PE3 load, PA1 clock, PE1 data); LB PA2 and RB PA4 (active high); Back PA1, Start
+PE3, LS PB0, RS PA3, Capture PE4 (active low); D-pad PF0 (low down, high up) and PF5 (low right,
+high left); sticks on ADC channels 7, 2, 0, 1 and triggers on 8, 9; Home on ADC channel 12; the
+power switch on PA0; USB power on SFR 0x6c bit 20.
+
+Found with it: the stock firmware scales each LED by a fixed table at `0x17da8`, 20% for LEDs 1-4
+and 7-10 and 100% for LEDs 5 and 6, after any animation.

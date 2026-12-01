@@ -1,0 +1,121 @@
+"""The real V2.21 firmware running in the emulator (emulator/): boot, inputs, the screen link, LEDs.
+
+Needs the unicorn package (pip install unicorn); skipped without it.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "emulator"), str(ROOT / "tools")]
+
+try:
+    import unicorn  # noqa: F401
+    HAVE_UNICORN = True
+except ImportError:
+    HAVE_UNICORN = False
+
+
+@unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+class Firmware(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import core
+        from manba import Manba
+        cls.Manba = Manba
+        cls.stock = core.load_xcod()
+        cls.e = Manba(xcod=cls.stock)
+        cls.e.boot()
+        cls.e.run_ms(300)              # led_task sets up the LEDs after 50 of its passes
+
+    def test_time_passes(self):
+        t = self.e.now
+        self.e.run_ms(25)
+        self.assertEqual(self.e.now, t + 25)
+
+    def test_status_frames_to_the_screen(self):
+        f = self.e.screen_frames[-1]
+        self.assertEqual(f[:2], b"\x55\xaa")
+        self.assertEqual(len(f), 21)
+        self.assertEqual(f[20], sum(f[:20]) & 0xFF)
+        self.assertEqual(list(f[8:12]), [50, 50, 50, 50])        # sticks centered, in percent
+
+    def test_every_button_reaches_xinput(self):
+        e = self.e
+        e.usb_connect("xinput")
+        e.run_ms(30)
+        e.release()
+        e.run_ms(40)
+        self.assertEqual(e.xinput()["buttons"], set())
+        for b in ("a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "home", "up", "down", "left",
+                  "right"):
+            e.release()
+            e.press(b)
+            e.run_ms(40)
+            self.assertEqual(e.xinput()["buttons"], {b}, b)
+        e.release()
+        e.run_ms(40)
+
+    def test_sticks_and_triggers(self):
+        e = self.e
+        e.usb_connect("xinput")
+        for axis, v, sign in (("lx", 1, 1), ("lx", -1, -1), ("ly", 1, 1), ("rx", 1, 1), ("ry", -1, -1)):
+            e.set_axes(lx=0, ly=0, rx=0, ry=0)
+            e.set_axes(**{axis: v})
+            e.run_ms(120)
+            got = e.xinput()[axis]
+            self.assertGreater(got * sign, 30000, (axis, v, got))
+        e.set_axes(lx=0, ly=0, rx=0, ry=0, lt=1)
+        e.run_ms(80)
+        self.assertEqual(e.xinput()["lt"], 255)
+        e.set_axes(lt=0)
+        e.run_ms(80)
+
+    def test_screen_sets_a_static_led_color(self):
+        e = self.e
+        e.send_screen(0x01, bytes([1, 0, 255, 0, 0, 0, 255]))        # static green, full brightness
+        e.run_ms(120)
+        scale = list(e.m.read(0x17DA8, 10))
+        self.assertEqual(e.leds, ["#00%02x00" % (255 * k // 100) for k in scale])
+
+
+@unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+class ModdedFirmware(unittest.TestCase):
+    """The modder's LED engine inside the real firmware gives what the preview shows, times the
+    stock per-LED scaling table (0x17da8)."""
+
+    def test_custom_animation_matches_the_preview(self):
+        import core
+        import manba_modder
+        import mods
+        from manba import Manba
+        s = mods.stock_settings()
+        frame = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#ff00ff", "#00ffff", "#ffffff", "#800000",
+                 "#008000", "#000080"]
+        s["led_on_color"] = True
+        s["anim_on_color"] = {"frames": [frame], "ms": 200, "fade": False, "menu_color": False,
+                              "react": "button_a", "low": 64, "high": 255}
+        y, _ = mods.apply(core.load_xcod(), s)
+        e = Manba(xcod=y)
+        e.boot()
+        e.run_ms(300)
+        e.send_screen(0x01, bytes([1, 255, 128, 0, 0, 0, 255]))
+        scale = list(e.m.read(0x17DA8, 10))
+
+        def expect(held):
+            want = manba_modder.led_colors(s["anim_on_color"], e.now, "#ff8000",
+                                           buttons=(1, 0, 0, 0) if held else (0, 0, 0, 0))
+            out = []
+            for c, k in zip(want, scale):
+                out.append("#" + "".join("%02x" % (int(c[i:i + 2], 16) * k // 100) for i in (1, 3, 5)))
+            return out
+        e.run_ms(120)
+        self.assertEqual(e.leds, expect(False))
+        e.press("a")
+        e.run_ms(60)
+        self.assertEqual(e.leds, expect(True))
+
+
+if __name__ == "__main__":
+    unittest.main()

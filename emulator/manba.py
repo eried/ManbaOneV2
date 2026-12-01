@@ -1,0 +1,187 @@
+"""The emulated controller: the main chip running its firmware, plus the board around it.
+
+    m = Manba()                 # stock V2.21, or Manba("my_updater.exe")
+    m.boot()                    # from reset to the main loop
+    m.press("a"); m.run_ms(20)  # hold A for 20 ms
+    m.leds                      # the 10 LED colors last sent (as the player holds it: LED 1..10)
+    m.screen_frames             # status frames the main chip sent to the screen
+
+What is real and what stands in:
+* real: all firmware code from reset on (startup, settings, input, turbo, macros, LEDs, the
+  screen link, rumble, the main loop), run instruction by instruction;
+* stand-ins: the mask ROM routines (memset, memcpy, printf, the RTOS), the flash driver (a Python
+  flash image), the chip check at boot (passes, as on a real chip), Bluetooth (its threads do not
+  run; its state reads "started"), the audio codec's busy flags, and the custom Bluetrum
+  instructions. Interrupts are delivered between slices of execution.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core  # noqa: E402
+from board import Board  # noqa: E402
+from core import FLASH, Halt, Machine, load_xcod  # noqa: E402
+from flash import Flash  # noqa: E402
+from peripherals import Sfr  # noqa: E402
+from rtos import Rtos  # noqa: E402
+
+APP_LOOP = 0x54B24
+TICK_MS = 0x11800
+IRQ_TABLE = 0x11DB0              # handlers[irq], then the registered mask at +0x64
+IRQ_ENABLE = 0x544               # SFR: enabled interrupt lines
+IRQ_GLOBAL = 0x540               # SFR bit 0: interrupts on
+IRQ_TIMER = 3
+WS2812_SEND = 0x50E64            # (buf GRB x 10, nbytes)
+SCREEN_TX = 0x14B54              # (buf, len): status frame to the screen chip
+SCREEN_RX = 0x113E4              # UART1 receive DMA buffer (0x200 bytes)
+IRQ_SCREEN_RX = 15
+IRQ_ADC = 19
+USB_MODE = 0x11026               # 0x59 Switch, 0x5A HID, 0x5B XInput
+LINK_STATE = 0x1101B             # 4 = USB configured
+XINPUT_REPORT = 0x11308          # 20 bytes, built by usb_xinput_report 0x1000ccac
+SYS_TICK_HOOK = 0x16000
+CHIP_CHECK = 0x1004CFA2          # after the chip ID mix: expected value at 0x17edc, ours at 0x17ee0
+BT_WAIT = 0x1003C944             # boot waits for the Bluetooth state at 0x119b8 to pass 1
+
+
+class Manba:
+    def __init__(self, updater=None, log=None, slice_instr=20000, xcod=None):
+        self.messages = []
+        self.log = log or self.messages.append
+        self.sfr = Sfr(self.log)
+        self.m = Machine(xcod if xcod is not None else load_xcod(updater), self.sfr, self.log)
+        Rtos(self.m).install()
+        self.flash = Flash(self.m)
+        self.board = Board(self.sfr)
+        self.slice = slice_instr
+        self.leds = ["#000000"] * 10
+        self.led_frames = 0
+        self.screen_frames = []
+        self._booted = False
+        self._loop_passes = 0
+        self._stock_registers()
+        m = self.m
+        m.watch(CHIP_CHECK, lambda m: m.w32(0x17EE0, m.u32(0x17EDC)))
+        m.watch(BT_WAIT, lambda m: m.w8(0x119B8, 2))
+        m.watch(APP_LOOP, self._at_loop)
+        m.watch(WS2812_SEND, self._leds_sent)
+        m.watch(SCREEN_TX, self._screen_sent)
+        m.rom_funcs[0x84114] = lambda m: None          # delay(ms): time passes through the timer
+        # the ROM's RTOS tick (every 5 ms, from the timer interrupt) goes on into the firmware's
+        # 0x16000, which runs the screen link tick 0x14958 while 0x11824 bit 1 is set [I: the only
+        # way into 0x16000 is not in the image, and 120000 of these ticks is the 10 min idle off]
+        m.rom_funcs[0x8410c] = lambda m: m.uc.reg_write(core.REG["pc"], SYS_TICK_HOOK)
+
+    def _stock_registers(self):
+        r = self.sfr.readers
+        r[0x884] = lambda s, pc: 0x100                           # reset cause: power-on [I]
+        r[0x5C4] = lambda s, pc: s.regs.get(0x5C4, 0) | 0x10000   # ADC: conversion done
+        r[0x8000] = lambda s, pc: s.regs.get(0x8000, 0) & 0x3FFFFFFF  # audio codec busy flags
+        r[0x244] = lambda s, pc: s.regs.get(0x244, 0) & ~1           # USB endpoint: never busy
+
+    # ------------------------------------------------------------------ observers
+    def _at_loop(self, m):
+        self._loop_passes += 1
+        if not self._booted:
+            self._booted = True
+            m.uc.emu_stop()
+
+    def _leds_sent(self, m):
+        buf, n = m.reg("a0"), m.reg("a1")
+        data = m.read(buf, min(n, 30))
+        self.leds = ["#%02x%02x%02x" % (data[3 * i + 1], data[3 * i], data[3 * i + 2])
+                     for i in range(len(data) // 3)]
+        self.led_frames += 1
+
+    def _screen_sent(self, m):
+        buf, n = m.reg("a0"), m.reg("a1")
+        self.screen_frames.append(m.read(buf, min(n, 64)))
+        del self.screen_frames[:-50]
+
+    # ------------------------------------------------------------------ running
+    def boot(self, limit=60_000_000):
+        """From reset to the first pass of the main loop."""
+        self.m.run(FLASH, count=limit)
+        if not self._booted:
+            raise Halt(f"did not reach the main loop (pc {self.m.reg('pc'):#x})")
+        self._pc = self.m.reg("pc")
+        self.sfr.regs[IRQ_GLOBAL] = self.sfr.regs.get(IRQ_GLOBAL, 0) | 1   # the ROM scheduler turns them on
+
+    def irq(self, n):
+        """Deliver interrupt ``n`` if it is registered and enabled, as the CPU would."""
+        m = self.m
+        if not (self.sfr.regs.get(IRQ_GLOBAL, 0) & 1):
+            return False
+        if not (self.sfr.regs.get(IRQ_ENABLE, 0) >> n & 1):
+            return False
+        handler = m.u32(IRQ_TABLE + 4 * n)
+        if not handler:
+            return False
+        m.call(handler)
+        return True
+
+    def run_ms(self, ms=1):
+        """Let ``ms`` milliseconds pass: the main thread runs a slice, then the 1 ms timer fires."""
+        m = self.m
+        for _ in range(ms):
+            m.run(self._pc, count=self.slice)
+            self._pc = m.reg("pc")
+            self.irq(IRQ_TIMER)
+            self.irq(IRQ_ADC)               # a conversion of the channel list is always ready
+
+    @property
+    def now(self):
+        return self.m.u32(TICK_MS)
+
+    # ------------------------------------------------------------------ the screen link
+    def send_screen(self, cmd, payload=b"", seq=0):
+        """What the screen chip sends: ``A5 5A seq cmd len payload sum`` lands in the UART1 receive
+        DMA buffer, then the receive interrupt fires (firmware/MAP.md 2)."""
+        body = bytes((0xA5, 0x5A, seq & 0xFF, cmd & 0xFF, len(payload))) + bytes(payload)
+        frame = body + bytes((sum(body) & 0xFF,))
+        self.m.write(SCREEN_RX, frame)
+        if not self.irq(IRQ_SCREEN_RX):
+            self.log("screen frame dropped: the receive interrupt is off")
+        return frame
+
+    # ------------------------------------------------------------------ inputs
+    BUTTONS = ("a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "home", "capture",
+               "up", "down", "left", "right", "m1", "m2", "m3", "m4", "lt_stop", "rt_stop")
+    DPAD = {"down": "dpad_0lo", "up": "dpad_0hi", "right": "dpad_5lo", "left": "dpad_5hi"}
+
+    def press(self, *names):
+        for n in names:
+            if n not in self.BUTTONS:
+                raise ValueError(f"unknown button {n!r}; one of {', '.join(self.BUTTONS)}")
+            self.board.pressed.add(self.DPAD.get(n, n))
+
+    def release(self, *names):
+        if not names:
+            self.board.pressed.clear()
+        for n in names:
+            self.board.pressed.discard(self.DPAD.get(n, n))
+
+    def set_axes(self, **values):
+        """lx, ly, rx, ry -1..1 (+x right, +y up); lt, rt 0..1."""
+        for k, v in values.items():
+            if k not in self.board.analog:
+                raise ValueError(f"unknown axis {k!r}")
+            self.board.analog[k] = float(v)
+
+    # ------------------------------------------------------------------ outputs to a host
+    def usb_connect(self, mode="xinput"):
+        """As if a PC had configured the controller over USB (no USB traffic is emulated)."""
+        self.m.w8(USB_MODE, {"switch": 0x59, "hid": 0x5A, "xinput": 0x5B}[mode])
+        self.m.w8(LINK_STATE, 4)
+
+    def xinput(self):
+        """The last XInput report: dict of buttons (set of names), lt, rt, lx, ly, rx, ry."""
+        import struct
+        r = self.m.read(XINPUT_REPORT, 20)
+        names = {0: "up", 1: "down", 2: "left", 3: "right", 4: "start", 5: "back", 6: "ls", 7: "rs",
+                 8: "lb", 9: "rb", 10: "home", 12: "a", 13: "b", 14: "x", 15: "y"}
+        bits = r[2] | r[3] << 8
+        lx, ly, rx, ry = struct.unpack("<hhhh", r[6:14])
+        return {"buttons": {n for b, n in names.items() if bits >> b & 1}, "lt": r[4], "rt": r[5],
+                "lx": lx, "ly": ly, "rx": rx, "ry": ry}
