@@ -38,11 +38,15 @@ Steps:
      steady NAME             frames under NAME are all the same
      xinput {"buttons": [..], "lt": N, ...}
      page NAME               the screen page ("home", "menu", "LED Colors", ...)
+     event REGEX             an event ("kind: text", see monitor.py) matching it happened
+     no_event REGEX          none did
+     healthy true            no crash and no stuck main loop
      status {"battery": N, "charging": bool, "menu_open": bool}
   picture PATH               save the screen and the 10 LEDs as a PNG
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -271,6 +275,27 @@ class Run:
         if not checked:
             raise Failure(f"none of the {len(fr)} frames is from a modded light mode")
         return f"{checked} frames match"
+
+    def check_event(self, pattern):
+        """An event whose "kind: text" matches the regular expression happened since the start."""
+        rx = re.compile(pattern)
+        for t, kind, text, _ in self.e.events:
+            if rx.search(f"{kind}: {text}"):
+                return f"at {t} ms: {kind}: {text}"
+        raise Failure(f"no event matches {pattern!r}")
+
+    def check_no_event(self, pattern):
+        rx = re.compile(pattern)
+        for t, kind, text, _ in self.e.events:
+            if rx.search(f"{kind}: {text}"):
+                raise Failure(f"at {t} ms: {kind}: {text}")
+
+    def check_healthy(self, want=True):
+        """No crash and no stuck main loop so far."""
+        bad = [f"{t} ms {kind}: {text}" for t, kind, text, _ in self.e.events if kind in ("crash", "stuck")]
+        if bad:
+            raise Failure("; ".join(bad[:3]))
+        return f"{self.e.now} ms without a crash or a stuck main loop"
 
     def check_xinput(self, want):
         x = self.e.xinput()

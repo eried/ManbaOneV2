@@ -24,6 +24,7 @@ from board import Board  # noqa: E402
 from core import FLASH, Halt, Machine, load_xcod  # noqa: E402
 from flash import Flash  # noqa: E402
 from peripherals import Sfr  # noqa: E402
+from monitor import Monitor  # noqa: E402
 from rtos import Rtos  # noqa: E402
 
 APP_LOOP = 0x54B24
@@ -71,6 +72,8 @@ class Manba:
         self._booted = False
         self._loop_passes = 0
         self._stock_registers()
+        self.crashed = None
+        self.monitor = Monitor(self)
         m = self.m
         m.watch(CHIP_CHECK, lambda m: m.w32(0x17EE0, m.u32(0x17EDC)))
         m.watch(BT_WAIT, lambda m: m.w8(0x119B8, 2))
@@ -151,10 +154,23 @@ class Manba:
         """Let ``ms`` milliseconds pass: the main thread runs a slice, then the 1 ms timer fires."""
         m = self.m
         for _ in range(ms):
-            m.run(self._pc, count=self.slice)
-            self._pc = m.reg("pc")
-            self.irq(IRQ_TIMER)
-            self.irq(IRQ_ADC)               # a conversion of the channel list is always ready
+            if self.crashed:                 # a crashed CPU stays stopped; time does not move
+                return
+            try:
+                m.run(self._pc, count=self.slice)
+                self._pc = m.reg("pc")
+                self.irq(IRQ_TIMER)
+                self.irq(IRQ_ADC)           # a conversion of the channel list is always ready
+            except Halt as error:
+                self.crashed = str(error)
+                self.monitor.add("crash", f"the CPU stopped: {error}")
+                return
+            self.monitor.tick()
+
+    @property
+    def events(self):
+        """The event log: (ms, kind, text, sequence number), oldest first (monitor.py)."""
+        return self.monitor.events
 
     @property
     def now(self):
@@ -167,14 +183,16 @@ class Manba:
         body = bytes((0xA5, 0x5A, seq & 0xFF, cmd & 0xFF, len(payload))) + bytes(payload)
         frame = body + bytes((sum(body) & 0xFF,))
         self.m.write(SCREEN_RX, frame)
+        self.monitor.screen_command(cmd, bytes(payload))
         if not self.irq(IRQ_SCREEN_RX):
-            self.log("screen frame dropped: the receive interrupt is off")
+            self.monitor.add("screen", "the main chip is not listening: frame dropped")
         return frame
 
     # ------------------------------------------------------------------ inputs
     BUTTONS = ("a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "home", "capture",
                "up", "down", "left", "right", "m1", "m2", "m3", "m4", "lt_stop", "rt_stop")
     DPAD = {"down": "dpad_0lo", "up": "dpad_0hi", "right": "dpad_5lo", "left": "dpad_5hi"}
+    DPAD_NAME = {v: k for k, v in DPAD.items()}
 
     def press(self, *names):
         for n in names:

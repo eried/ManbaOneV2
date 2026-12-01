@@ -192,7 +192,9 @@ located by pattern, as in `tools/patches.py`.
 ### 1.8 Rumble [C]
 * Motors on **PB6/PB7** as PWM outputs (init 0x10013094: PWMCON `0x940`=0, `0x948`=0, period
   `0x94c`=**0x200**).
-* Duty registers `0x958` (motor 0) and `0x95c` (motor 1) = level×2.
+* Duty registers `0x958` (motor 0) and `0x95c` (motor 1) = **0x1ff - level×2** (inverted: 1 is full
+  strength), written at 0x1001434a / 0x1001435c; PWMCON `0x940` bits 10 / 11 turn each motor on
+  (seen in the emulator). The screen's test rumble (cmd 02 p4p5) counts down in 5 ms passes.
 * `rumble_scale` **0x1001398c**: `out = host_level × 0xd7 × strength / 0xfe01 + 0x28`. So the
   minimum non-zero duty is 40/255 (kick-start) and full scale is 255. Constants at 0x10013998 /
   0x100139c8 (`0xd7`) and 0x100139ae (`0x28`).

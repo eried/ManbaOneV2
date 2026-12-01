@@ -28,6 +28,8 @@ controls.enableDamping = true;
 controls.minDistance = 0.45;
 controls.maxDistance = 4;
 
+window.view3d = { camera, controls, scene };     // for scripted views and screenshots
+
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false);
@@ -222,6 +224,7 @@ async function poll() {
     const f = await (await fetch("frame")).json();
     if (f.id !== lastId && f.id !== undefined) {
       lastId = f.id;
+      restarted(f.t);
       screenImg.src = f.screen;
       f.leds.forEach((c, i) => {
         const col = new THREE.Color(c);
@@ -230,8 +233,10 @@ async function poll() {
         leds[i].dot.material.color.lerp(new THREE.Color(0x202020), 1 - Math.min(1, lvl * 1.6));
         leds[i].halo.material.color.copy(col).multiplyScalar(lvl > 0 ? 1 / lvl : 0);
         leds[i].halo.material.opacity = Math.min(1, lvl * 1.3);
+        leds[i].dot.visible = lvl > 0.03;                 // an LED that is off is just the clear bar
       });
-      $("status").textContent = `${(f.t / 1000).toFixed(1)} s   x${f.speed}   ${f.page}   battery ${f.status.battery}%`
+      $("status").textContent = (f.crashed ? "CRASHED: " + f.crashed + "\n" : "")
+        + `${(f.t / 1000).toFixed(1)} s   x${f.speed}   ${f.page}   battery ${f.status.battery}%`
         + `${f.status.menu_open ? "   menu open" : ""}\n${padName ? "Pad: " + padName : "Keyboard / panel input"}`;
       $("fw").textContent = "Firmware: " + f.updater;
       $("pc").textContent = f.pc ? `PC sees: ${f.pc.buttons.join(", ") || "no buttons"}\nLX ${f.pc.lx} LY ${f.pc.ly} RX ${f.pc.rx} RY ${f.pc.ry} LT ${f.pc.lt} RT ${f.pc.rt}` : "";
@@ -240,6 +245,33 @@ async function poll() {
   setTimeout(poll, 30);
 }
 poll();
+
+// ------------------------------------------------------------------ the console: the event log
+let since = 0, lastT = 0;
+const log = $("log");
+function toggleConsole() { $("console").classList.toggle("open"); }
+$("toggleconsole").onclick = toggleConsole;
+window.addEventListener("keydown", (ev) => { if (ev.key === "`") { toggleConsole(); ev.preventDefault(); } });
+$("clear").onclick = () => (log.textContent = "");
+async function pollEvents() {
+  try {
+    const ev = await (await fetch("events?since=" + since)).json();
+    for (const e of ev) {
+      since = Math.max(since, e.n);
+      const line = document.createElement("div");
+      line.innerHTML = `<span class="t">${String(e.t).padStart(8)} ms</span>  <span class="${e.kind}">${e.kind.padEnd(7)} ${e.text.replace(/</g, "&lt;")}</span>`;
+      log.appendChild(line);
+    }
+    while (log.childElementCount > 400) log.firstChild.remove();
+    if (ev.length && $("follow").checked) log.scrollTop = log.scrollHeight;
+  } catch (e) { /* restarting */ }
+  setTimeout(pollEvents, 250);
+}
+pollEvents();
+function restarted(t) {              // a restart starts the log over
+  if (t < lastT) { since = 0; log.textContent = ""; }
+  lastT = t;
+}
 
 // ------------------------------------------------------------------ firmware
 $("restart").onclick = () => fetch("restart", { method: "POST" });
