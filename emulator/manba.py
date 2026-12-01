@@ -24,7 +24,8 @@ from board import Board  # noqa: E402
 from core import FLASH, Halt, Machine, load_xcod  # noqa: E402
 from flash import Flash  # noqa: E402
 from peripherals import Sfr  # noqa: E402
-from monitor import Monitor  # noqa: E402
+from monitor import Monitor
+from fastpath import FastPath  # noqa: E402
 from rtos import Rtos  # noqa: E402
 
 APP_LOOP = 0x54B24
@@ -56,7 +57,7 @@ BT_WAIT = 0x1003C944             # boot waits for the Bluetooth state at 0x119b8
 
 
 class Manba:
-    def __init__(self, updater=None, log=None, slice_instr=20000, xcod=None):
+    def __init__(self, updater=None, log=None, slice_instr=20000, xcod=None, fast=True):
         self.messages = []
         self.log = log or self.messages.append
         self.sfr = Sfr(self.log)
@@ -75,6 +76,7 @@ class Manba:
         self.crashed = None
         self.monitor = Monitor(self)
         m = self.m
+        self.fast = FastPath(m, self.sfr, self.board) if fast else None    # Python for the I2C bit-banging
         m.watch(CHIP_CHECK, lambda m: m.w32(0x17EE0, m.u32(0x17EDC)))
         m.watch(BT_WAIT, lambda m: m.w8(0x119B8, 2))
         m.watch(APP_LOOP, self._at_loop)

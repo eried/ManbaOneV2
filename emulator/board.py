@@ -40,17 +40,38 @@ HOME_CH, HOME_UP, HOME_DOWN = 12, 200, 400   # 10-bit; the firmware looks at val
 SHIFT_BITS = ["m1", "m2", "m3", "m4", "a", "b", "x", "y"]
 
 
+class _Inputs(set):
+    """The held buttons; any change tells the board to recompute which pins are driven."""
+
+    def __init__(self, changed):
+        super().__init__()
+        self._changed = changed
+
+    def _wrap(name):
+        def f(self, *a):
+            r = getattr(set, name)(self, *a)
+            self._changed()
+            return self if name.startswith("__i") else r
+        return f
+
+    for _n in ("add", "discard", "remove", "clear", "pop", "update", "difference_update",
+               "intersection_update", "symmetric_difference_update", "__ior__", "__isub__", "__iand__", "__ixor__"):
+        locals()[_n] = _wrap(_n)
+    del _n, _wrap
+
+
 class Board:
     def __init__(self, sfr):
         self.sfr = sfr
-        self.pressed = set()        # names of held buttons
+        self._ext = {}              # port -> (mask, levels) of the pins the board drives; see changed()
+        self.pressed = _Inputs(self.changed)   # names of held buttons
         # pins pulled by something outside: (port, bit) -> 0 / 1 (driven) ; computed each read
         self.shift = 0xFF           # 74HC165 contents (active low), Q7 first
         self.loaded = 0xFF
         self.last_clk = 1
         self.last_load = 1
         self.vbus = True            # USB power present (plugged in)
-        self.power_on = True        # the power switch
+        self._power_on = True       # the power switch
         self.imu = Lsm6()
         self.i2c = I2cBus(self.imu)
         # analog: sticks -1..1 (+x right, +y up), triggers 0..1
@@ -63,6 +84,31 @@ class Board:
             sfr.writers[base + DATA] = (lambda s, v, pc, port=port: self.wrote(port))
             for reg in (DIR, PU, PD):
                 sfr.writers[base + reg] = (lambda s, v, pc, port=port: self.wrote(port))
+
+    @property
+    def power_on(self):
+        return self._power_on
+
+    @power_on.setter
+    def power_on(self, on):
+        self._power_on = bool(on)
+        self.changed()
+
+    def changed(self):
+        self._ext.clear()
+
+    def _driven(self, port):
+        """(mask, levels): the pins of a port the board drives now (not PE1, which changes as it shifts)."""
+        mask = levels = 0
+        for bit in self.EXTERNAL_PINS[port]:
+            if port == "E" and bit == 1:
+                continue
+            ext = self.external(port, bit)
+            if ext is not None:
+                mask |= 1 << bit
+                levels |= ext << bit
+        self._ext[port] = (mask, levels)
+        return mask, levels
 
     # ------------------------------------------------------------------ helpers
     def reg(self, port, off):
@@ -90,7 +136,7 @@ class Board:
         if pin == "PE4":
             return 0 if "capture" in p else None
         if pin == "PA0":                       # power switch: high when switched off
-            return 0 if self.power_on else 1
+            return 0 if self._power_on else 1
         if pin == "PE1":                       # shift register output (Q7)
             return self.shift >> 7 & 1
         if pin == "PF0":
@@ -129,11 +175,11 @@ class Board:
         d, dirs = regs.get(base + DATA, 0), regs.get(base + DIR, 0)
         pulled = (regs.get(base + PU, 0) | regs.get(base + PU_WEAK, 0) | ~regs.get(base + PD, 0)) & 0xFFFF
         v = (d & ~dirs | pulled & dirs) & 0xFFFF
-        for bit in self.EXTERNAL_PINS[port]:
-            if dirs >> bit & 1:
-                ext = self.external(port, bit)
-                if ext is not None:
-                    v = v | (1 << bit) if ext else v & ~(1 << bit)
+        mask, levels = self._ext.get(port) or self._driven(port)
+        mask &= dirs
+        v = (v & ~mask) | (levels & mask)
+        if port == "E" and dirs >> 1 & 1:                   # the shift register's output
+            v = (v & ~2) | (self.shift >> 7 & 1) << 1
         if sensor and port == "A" and not self.i2c.out:
             v &= ~(1 << I2C_SDA)
         return v
