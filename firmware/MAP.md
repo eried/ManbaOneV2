@@ -325,6 +325,10 @@ cfg 0x500.
   one-part engine at `0x10019468`, v0.4.1 the two-part one without masks.
 * Report byte 10 (`0x112ce`): back buttons M1-M4 in bits 1-4 (set at 0x10017654-0x100176da),
   Home in bit 7.
+* `screen_buttons[3]` (`0x113ab`): bits 0/1 trigger stops (0x1001711e/0x10017134), bit 2 turbo
+  active (`turbo()` 0x1001619c), bit 3 set and cleared by the macro code (0x1001415c, 0x100142fa),
+  bit 4 macro playing (from `0x10fdd`, 0x1001714e), bit 5 low battery (cleared at 0x10004002).
+  Engine v4 (v0.8.0) reacts to bits 2 and 4.
 
 ## 4. Changeable strings and identities
 

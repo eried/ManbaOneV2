@@ -94,7 +94,7 @@ def run(flash, ram, pc, regs, stop, limit=200000):
     return R
 
 
-def model(anim, t, report, color, brightness, battery):
+def model(anim, t, report, color, brightness, battery, flags=0):
     frames = [mods._frame_bytes(f, anim["menu_color"]) for f in anim["frames"]]
     n, ms = len(frames), anim["ms"]
     idx = (t // ms) % n
@@ -113,6 +113,9 @@ def model(anim, t, report, color, brightness, battery):
         def dev(x, y):
             return min(255, 2 * max(abs(report[x] - 128), abs(report[y] - 128)))
         left, right = dev(4, 5), dev(6, 7)
+    elif react in ("turbo", "macro"):
+        bit = 4 if react == "turbo" else 16
+        left = right = 255 if flags & bit else 48
     elif react == "battery":
         left = right = min(battery, 100) * 255 // 100
         fill = True

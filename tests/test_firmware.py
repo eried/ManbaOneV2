@@ -136,7 +136,8 @@ class LedEngine(unittest.TestCase):
                     color = [r.randrange(256) for _ in range(3)]
                     bright = r.randrange(256)
                     battery = r.choice([0, 5, 50, 100, 101, 255])
-                    ram = {mods.BATTERY: battery, mods.LED_BRIGHTNESS: bright}
+                    flags = r.choice([0, 4, 16, 20, r.randrange(256)])
+                    ram = {mods.BATTERY: battery, mods.LED_BRIGHTNESS: bright, mods.STATUS_FLAGS: flags}
                     for k, v in enumerate(t.to_bytes(4, "little")):
                         ram[mods.TICK_MS_ADDR + k] = v
                     for k, v in enumerate(report):
@@ -145,7 +146,7 @@ class LedEngine(unittest.TestCase):
                         ram[mods.LED_COLOR + k] = v
                     riscv_emu.run(y, ram, mods.LEDTASK_AT + mods.LED_SLOTS[slot], {"s0": 0x11388}, mods.LED_RETURN)
                     got = bytes(ram.get(0x11388 + k, 0) for k in range(30))
-                    want = riscv_emu.model(s[mods.ANIM_OF[slot]], t, report, color, bright, battery)
+                    want = riscv_emu.model(s[mods.ANIM_OF[slot]], t, report, color, bright, battery, flags)
                     self.assertEqual(got, want, (trial, slot, t))
                     runs += 1
         self.assertGreater(runs, 100)
