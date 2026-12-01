@@ -17,6 +17,24 @@ e.screen_frames[-1]                           # the last status frame sent to th
 
 `pip install unicorn` first. Tests: `python -m unittest tests.test_emulator`.
 
+## Live
+
+`python emulator\live.py [updater.exe]` opens a window with the rebuilt screen and the LEDs on the
+controller picture, at about real speed. Input comes from the first XInput pad (the Manba itself in
+PC mode works, Home included) or the keyboard: arrows D-pad, Z X C V for A B X Y, Q E for LB RB,
+Backspace -, Enter +, H Home, F Capture, 1-4 M1-M4 (never sent to a PC in any mode, so always keys),
+I J K L left stick, T G triggers. "Plugged into a PC" shows the XInput report the PC would get.
+
+## The screen (`screen.py`)
+
+The screen chip's firmware is not available, so the screen is rebuilt from the controller and the
+link protocol: boot logo, the home page (connection, battery, dots, then the logo, "Press [home] 3s
+to enter menu"), the menu after holding Home 3 s (Pairing; Mode, Settings; Display, More, Help), and
+pages for brightness, LED colors and modes, vibration, stick calibration, a button test and Help.
+It reads the main chip's status frames and sends the real commands (LED settings, rumble, menu
+open, battery level), so the firmware reacts as it would. Layout, colors and the exact values sent
+are approximations [I]; Mode, Button mapping, Joystick, Trigger and Language are not emulated yet.
+
 ## What is real
 
 All firmware code, from reset: startup, settings in flash, input reading (the button shift
@@ -36,6 +54,7 @@ modder's LED engine, rumble, the screen link both ways, the XInput report.
 | 5 ms system tick | the ROM's tick goes on into the firmware's 0x16000 (screen link, then the main loop's slower half) [I] |
 | Custom Bluetrum instructions | done in Python when they trap (only Bluetooth key mixing uses them) |
 | USB | `usb_connect()` sets the state a PC would; no USB traffic |
+| Motion sensor | an LSM6DS3 on the bit-banged I2C bus (PA2 / PA4); `set_motion()` feeds it |
 
 ## Board model (`board.py`)
 
