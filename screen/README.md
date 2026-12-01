@@ -150,11 +150,11 @@ Checked and ruled out (2026-12-01):
 4. Expect `55 AA` status frames (main to screen) or `A5 5A` commands (screen to
    main), decoded on screen, plus any boot text. Then move RX to RX1 and repeat.
 5. No frames or text at 115200: try `--baud 1000000` and `--baud 2000000` (JieLi
-   debug logs often use those). Send the `serial_*.log` files here.
+   debug logs often use those). Share the `serial_*.log` files in an issue.
 
-### When the test unit arrives (black Manba V2)
+### With the controller opened
 
-1. Photos of both sides of both boards, sharp enough to read every chip marking.
+1. Photos of both sides of the main and screen boards, sharp enough to read every chip marking.
 2. The screen chip's marking (AC69xx / BR23 / BR25) decides its USB pins:
    USBDP/USBDM are fixed pins, so they can be followed to a pad or a via.
 3. Only then: jl-uboot-tool `read` (never write/erase), and `tools/jieli.py`
