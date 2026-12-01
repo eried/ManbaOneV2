@@ -55,6 +55,7 @@ class Screen:
         self.calibrating = False
         self.sent = []                                             # (time, cmd, payload) for the log
         self.f_small, self.f_mid, self.f_big = _font(13), _font(17, True), _font(22, True)
+        self.f_row = _font(14, True)
         self.last_battery_ms = -10_000
 
     # ------------------------------------------------------------------ the link
@@ -228,15 +229,17 @@ class Screen:
                 d.rectangle((60, 232, 60 + 200 * frac, 235), fill=ACCENT)
             return im
         if self.page == "menu":
-            boxes = [(12, 40, 308, 84), (12, 92, 156, 148), (164, 92, 308, 148), (12, 156, 106, 212),
-                     (113, 156, 207, 212), (214, 156, 308, 212)]
+            # Pairing across the top, Mode and Settings big, Display More Help a thin row
+            boxes = [(12, 38, 308, 78), (12, 86, 156, 168), (164, 86, 308, 168), (12, 176, 106, 206),
+                     (113, 176, 207, 206), (214, 176, 308, 206)]
             for k, (name, box) in enumerate(zip(self.MAIN, boxes)):
                 on = k == self.sel
                 d.rounded_rectangle(box, 10, fill=ACCENT if on else "#20242b", outline="#30353d")
-                tw = d.textlength(name, font=self.f_mid)
-                d.text(((box[0] + box[2] - tw) / 2, (box[1] + box[3]) / 2 - 11), name,
-                       fill="#101216" if on else FG, font=self.f_mid)
-            d.text((12, 218), "-  Back      +  Yes", fill=DIM, font=self.f_small)
+                font = self.f_mid if k < 3 else self.f_row
+                tw = d.textlength(name, font=font)
+                d.text(((box[0] + box[2] - tw) / 2, (box[1] + box[3]) / 2 - (11 if k < 3 else 9)), name,
+                       fill="#101216" if on else FG, font=font)
+            d.text((12, 216), "-  Back      +  Yes", fill=DIM, font=self.f_small)
             return im
         self.title(d, self.page)
         if self.page in self.LISTS:
