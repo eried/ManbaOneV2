@@ -123,6 +123,23 @@ Checked and ruled out (2026-12-01):
 * Manba publishes only `ManbaOne_V2.21.exe` (Google Drive folder and support
   page): no screen firmware, no PC app.
 
+### What the G01 shows (2026-12-01)
+
+* G01 main firmware V1.41 (`ZXD2271`, same "ZhiXu" platform, 34% of the code
+  identical to the Manba's): `usb_update_check` is the same code, and its
+  screen command handler knows a subset of the Manba's commands (no 04, 0C).
+  The main chip never hands USB to the screen chip.
+* G01 screen firmware V1.93: the screen chip has its own USB stack and a "PC
+  mode" (USB disk, task 0x0B, `app_pc_task`). It starts when key event 0xA9
+  (`KEY_CHANGE_MODE`) is held for more than 4 s (`enter_pc_mode`), or when its
+  USB sees a PC for more than 4 s (`app_common_device_event_handler`). Both
+  wait 4 s after start, and both happen while running, not at plug-in.
+* So the Manba test so far (buttons held while plugging in) may have missed it.
+  Next test, read only: controller on and connected by cable,
+  `python tools\usb_watch.py --watch`, then hold one button at a time for 8 s
+  (Capture, Home, M1-M4, then Capture + Home) and watch for a JieLi device
+  (`4C4A:...`) or a new USB disk.
+
 ### Listening to the screen link (read only)
 
 1. Controller on its own battery, cable unplugged.
