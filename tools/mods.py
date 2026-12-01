@@ -608,6 +608,31 @@ def _effective(s):
     return s
 
 
+def engine_frame(anim, t, report, color, brightness, battery=60, flags=0, menu_colors=None, progress=0):
+    """The 30 bytes (G R B per LED, LED 1 first) the LED engine writes for ``anim`` at ``t`` ms, from
+    the inputs it reads: the 11-byte input report, the menu color and brightness, the battery, the
+    turbo / macro flags and macro progress. The stock per-LED scaling comes after this."""
+    color = menu_remap(color, menu_colors)
+    frames = [_frame_bytes(f, anim["menu_color"]) for f in anim["frames"]]
+    n, ms = len(frames), anim["ms"]
+    idx = (t // ms) % n
+    frac = ((t % ms) << 8) // ms if anim["fade"] else 0
+    cur, nxt = frames[idx], frames[(idx + 1) % n]
+    left, right, fill = react_levels(anim, report, battery, flags, progress)
+    out = []
+    for k in range(30):
+        j = k // 3 if anim["menu_color"] else k
+        v = cur[j] + ((nxt[j] - cur[j]) * frac >> 8)
+        if anim["menu_color"]:
+            v = v * color[{0: 1, 1: 0, 2: 2}[k % 3]] // 255
+        i = k // 3
+        level, height = (right, i) if i < 5 else (left, 9 - i)
+        f = max(0, min(255, level * 5 - height * 255)) if fill else level
+        v = v * f // 255
+        out.append(v * brightness // 255)
+    return bytes(out)
+
+
 BATTERY = 0x17E56            # battery percent from the screen chip (cmd 0C)
 REPORT = 0x112C4             # internal input report: [0] [1] buttons, [2] d-pad + Home, [8] LT, [9] RT
 LED_COLOR = 0x1136D          # menu color R, G, B (cmd 01)
