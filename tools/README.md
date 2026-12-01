@@ -16,7 +16,10 @@ python tools\manba_modder.py --list                            # settings keys
 * Loads settings from `.json` or from any updater it built.
 * Options are in `mods.py`: each is a unique byte pattern, checked first.
 
-Release `.exe` (stock updater built in):
+Release `.exe` (stock updater built in; the emulator exe is built the same way in
+`.github/workflows/build-modder.yml`, then `emulator
+o_cfg.py` clears Control Flow Guard so
+Unicorn's JIT can run):
 
 ```powershell
 python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIMENTAL `

@@ -23,6 +23,7 @@ MENU_COLORS = [("Red", (255, 0, 0)), ("Orange", (255, 16, 0)), ("Yellow", (255, 
 SHOWN = {"Orange": "#ff8000", "Blue": "#0040ff", "Purple": "#d000ff", "Multicolor": None}
 LED_MODES = ["Off", "Always on", "Breathing"]          # cmd 01 p0: 0 off, 1 static, 2 effect
 HOLD_MS = 3000
+SEND_GAP_MS = 10
 
 # status frame byte 14 (hat): up 02, down 01, left 08, right 04, home 10, capture 20; byte 13: back 04, start 08
 KEYS = {"up": (14, 0x02), "down": (14, 0x01), "left": (14, 0x08), "right": (14, 0x04), "home": (14, 0x10),
@@ -57,12 +58,23 @@ class Screen:
         self.f_small, self.f_mid, self.f_big = _font(13), _font(17, True), _font(22, True)
         self.f_row = _font(14, True)
         self.last_battery_ms = -10_000
+        self.queue = []
+        self.last_sent = -10_000
 
     # ------------------------------------------------------------------ the link
     def send(self, cmd, payload):
-        self.e.send_screen(cmd, bytes(payload))
-        self.sent.append((self.e.now, cmd, bytes(payload)))
-        del self.sent[:-30]
+        """Queue a command; one goes out every SEND_GAP_MS, as the main chip takes one frame at a time
+        (a second frame right behind the first would overwrite it before the main loop reads it)."""
+        self.queue.append((cmd, bytes(payload)))
+
+    def flush(self):
+        now = self.e.now
+        if self.queue and now - self.last_sent >= SEND_GAP_MS:
+            cmd, payload = self.queue.pop(0)
+            self.e.send_screen(cmd, payload)
+            self.last_sent = now
+            self.sent.append((now, cmd, payload))
+            del self.sent[:-30]
 
     def send_led(self):
         name, rgb = MENU_COLORS[self.led["color"]]
@@ -80,10 +92,10 @@ class Screen:
         now = e.now
         if self.t0 is None:
             self.t0 = now
-            self.send_led()
         if now - self.last_battery_ms >= 1000:                 # the screen reports the battery level
             self.send(0x0C, [max(0, min(100, int(self.battery)))])
             self.last_battery_ms = now
+        self.flush()
         if e.screen_frames:
             self.frame = e.screen_frames[-1]
         pressed = {k for k, (i, m) in KEYS.items() if self.frame[i] & m}
@@ -91,6 +103,8 @@ class Screen:
         self.held = pressed
         if self.page == "boot" and now - self.t0 > 1500:
             self.page = "home"
+            self.send_led()                                    # its saved LED settings, once booted
+            self.send_rumble()
         if "home" in pressed:
             if self.home_since is None:
                 self.home_since = now
