@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -288,6 +288,8 @@ def suggested_name(settings, limit=6):
     n = sum(bool(full[k]) for k in mods.LED_SLOTS)
     if n:
         tags.append(f"leds{n}")
+    if full.get("menu_colors"):
+        tags.append(f"menucolors{len(full['menu_colors'])}")
     if len(tags) > limit:
         tags = tags[:limit - 1] + [f"plus{len(tags) - limit + 1}"]
     name = "_".join(["ManbaOne_V2.21"] + (tags or ["custom"]))
@@ -368,6 +370,48 @@ def wait_for(handle):
 
 
 # ----------------------------------------------------------------------------- window
+# what each menu color looks like on a screen (the LEDs get the firmware's values, mods.MENU_COLORS)
+MENU_SHOWN = {"red": "#ff0000", "orange": "#ff8000", "yellow": "#ffff00", "green": "#00ff00",
+              "cyan": "#00ffff", "blue": "#0040ff", "purple": "#d000ff"}
+TAB_KEYS = {"Buttons": 1, "Light Show": 2, "Sticks": 1, "Rumble": 2, "Power": 0, "Connection": 0,
+            "Names": 0, "Advanced": 0}     # Alt + the letter at this index opens the tab
+
+
+def mnemonic(win, widget, text):
+    """Show ``text`` with the letter after & underlined; Alt + that letter clicks ``widget`` in ``win``."""
+    import tkinter as tk
+    i = text.find("&")
+    widget.configure(text=text.replace("&", "", 1), underline=i)
+    if i >= 0:
+        def fire(e):
+            try:
+                if widget.winfo_viewable() and not widget.instate(["disabled"]):
+                    widget.focus_set()
+                    widget.invoke()
+            except tk.TclError:
+                pass
+            return "break"
+        for key in {text[i + 1].lower(), text[i + 1].upper()}:
+            win.bind(f"<Alt-KeyPress-{key}>", fire, add="+")
+    return widget
+
+
+def hide_close_button(win):
+    """Windows: take the close button off the title bar of ``win``."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = int(win.wm_frame(), 16)
+        style = user32.GetWindowLongW(hwnd, -16)                        # GWL_STYLE
+        if style & 0x00080000:                                          # WS_SYSMENU
+            user32.SetWindowLongW(hwnd, -16, style & ~0x00080000)
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0027)            # FRAMECHANGED, keep place and size
+    except Exception:
+        pass
+
+
 def run_gui():
     import tkinter as tk
     from tkinter import font as tkfont
@@ -422,7 +466,9 @@ def run_gui():
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+    notebook.enable_traversal()            # Alt + the underlined letter, Ctrl+Tab
     canvases = []
+    preview = {}                           # "hide" and "show" for the Light Show preview window
 
     def make_tab(name):
         outer = ttk.Frame(notebook)
@@ -436,7 +482,7 @@ def run_gui():
         canvas.configure(yscrollcommand=bar.set)
         canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
-        notebook.add(outer, text=name)
+        notebook.add(outer, text=name, underline=TAB_KEYS.get(name, -1))
         canvases.append(canvas)
         return body
 
@@ -635,8 +681,9 @@ def run_gui():
         theme_head.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         theme_toggle = ttk.Label(theme_head, font=bold, cursor="hand2")
         theme_toggle.pack(side="left")
-        ttk.Button(theme_head, text="Import...", command=lambda: import_show()).pack(side="right")
-        ttk.Button(theme_head, text="Export...", command=lambda: export_show()).pack(side="right", padx=(0, 4))
+        mnemonic(root, ttk.Button(theme_head, command=lambda: import_show()), "&Import...").pack(side="right")
+        mnemonic(root, ttk.Button(theme_head, command=lambda: export_show()), "E&xport...").pack(
+            side="right", padx=(0, 4))
         theme_body = ttk.Frame(parent)
         theme_open = [False]
 
@@ -677,6 +724,78 @@ def run_gui():
         add_tile(theme_inner, 0, "Stock", stock_tile, load_theme)
         for k, name in enumerate(fx.THEMES):
             add_tile(theme_inner, k + 1, name, fx.THEMES[name][1]()[0], load_theme)
+
+        # ---- menu colors: what each color of the controller menu shows as (all light modes)
+        menu_map = {}                       # menu color name -> "#rrggbb"
+        menu_head = ttk.Frame(parent)
+        menu_head.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        menu_toggle = ttk.Label(menu_head, font=bold, cursor="hand2")
+        menu_toggle.pack(side="left")
+        menu_body = ttk.Frame(parent)
+        menu_open = [False]
+
+        def toggle_menu(e=None):
+            if e is not None:
+                menu_open[0] = not menu_open[0]
+            menu_toggle.configure(text=("▾" if menu_open[0] else "▸") + " Menu colors")
+            if menu_open[0]:
+                menu_body.grid(row=4, column=0, sticky="ew", pady=(4, 0))
+            else:
+                menu_body.grid_forget()
+        menu_toggle.bind("<Button-1>", toggle_menu)
+        toggle_menu()
+        ttk.Label(menu_body, text="What each color picked in the controller menu shows as on the LEDs (the "
+                  "screen keeps its own). Click a color to change it; right-click puts it back.",
+                  foreground="#555", wraplength=wrap, justify="left").pack(anchor="w")
+        menu_swatches = ttk.Frame(menu_body)
+        menu_swatches.pack(anchor="w", pady=(4, 0))
+        menu_cells = {}
+        tint_hooks = []                     # the preview's swatches follow these colors
+        for k, name_ in enumerate(mods.MENU_COLORS):
+            cell = ttk.Frame(menu_swatches)
+            cell.grid(row=0, column=k, padx=(0, 6))
+            b = tk.Button(cell, width=6, height=2, relief="flat", bd=0, cursor="hand2", highlightthickness=1,
+                          highlightbackground="#999", command=lambda n=name_: pick_menu(n))
+            b.pack()
+            b.bind("<Button-3>", lambda e, n=name_: set_menu(n, None))
+            lab = ttk.Label(cell, font=("Segoe UI", 8))
+            lab.pack()
+            menu_cells[name_] = (b, lab)
+        menu_note = ttk.Label(menu_body, foreground="#888", wraplength=wrap, justify="left")
+        menu_note.pack(anchor="w", pady=(4, 0))
+
+        def show_menu():
+            for name_, (b, lab) in menu_cells.items():
+                c = menu_map.get(name_, MENU_SHOWN[name_])
+                b.configure(bg=c, activebackground=c)
+                lab.configure(text=name_.capitalize() + (" *" if name_ in menu_map else ""),
+                              foreground="#0050c0" if name_ in menu_map else "")
+            menu_note.configure(text="Always on and Breathing with a color use them even when not customized "
+                                "(Breathing then takes 2 s per breath), and so do animations that use the menu "
+                                "color." if menu_map else "")
+            for hook in tint_hooks:
+                hook()
+
+        def pick_menu(name_):
+            c = colorchooser.askcolor(menu_map.get(name_, MENU_SHOWN[name_]),
+                                      title=f"Menu color {name_} shows as", parent=root)[1]
+            if c:
+                set_menu(name_, c)
+
+        def set_menu(name_, c):
+            if c is None:
+                menu_map.pop(name_, None)
+            else:
+                menu_map[name_] = c.lower()
+            show_menu()
+            show()
+
+        def load_menu(v):
+            menu_map.clear()
+            menu_map.update(v or {})
+            show_menu()
+        widgets["menu_colors"] = dict(get=lambda: dict(menu_map), set=load_menu, mark=menu_toggle)
+        show_menu()
 
         # ---- effects for one light mode: shown inside the tab, a click applies it to that mode
         fx_box = ttk.Frame(parent)
@@ -744,7 +863,7 @@ def run_gui():
                             command=show_effects).pack(side="left", padx=(0, 2))
 
         # a light show on its own (the four light modes and the rainbow speed), to share
-        show_keys = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed"]
+        show_keys = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed", "menu_colors"]
 
         def export_show():
             path = filedialog.asksaveasfilename(
@@ -762,12 +881,12 @@ def run_gui():
             try:
                 data = load_settings(path)
                 for k in show_keys:
-                    mods._check(mods.BY_KEY[k], data[k])
+                    mods._check(mods.BY_KEY[k], data.get(k, mods.BY_KEY[k].default))
             except Exception as error:
                 messagebox.showerror("Not imported", str(error), parent=root)
                 return
             for k in show_keys:
-                widgets[k]["set"](data[k])
+                widgets[k]["set"](data.get(k, mods.BY_KEY[k].default))
             place_editor()
             say(f"Imported the light show from {Path(path).name}; other settings unchanged.\n")
 
@@ -783,7 +902,7 @@ def run_gui():
 
 
         tabs = ttk.Notebook(parent)
-        tabs.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        tabs.grid(row=5, column=0, sticky="ew", pady=(10, 0))
         pages = {}
         checks = {}
         stock_rows = {}
@@ -1183,8 +1302,8 @@ def run_gui():
         except tk.TclError:
             pass
         pw.withdraw()
-        views = {1: led_views(300)}          # by size; 2x is made the first time it is picked
-        big = tk.BooleanVar(value=False)
+        views = {}                           # by size (1 compact, 2 normal), made when first shown
+        compact = tk.BooleanVar(value=False)
         view = tk.StringVar(value="Front")
         body = ttk.Frame(pw, padding=8)
         body.pack()
@@ -1194,35 +1313,44 @@ def run_gui():
         pv.pack(anchor="w", pady=(4, 0))
         row_ = ttk.Frame(body)
         row_.pack(anchor="w", pady=(6, 0))
-        for name in views[1]:
-            ttk.Radiobutton(row_, text=name, value=name, variable=view).pack(side="left", padx=(0, 8))
+        for name in ("&Front", "C&lose-up"):
+            mnemonic(pw, ttk.Radiobutton(row_, value=name.replace("&", ""), variable=view), name).pack(
+                side="left", padx=(0, 8))
         playing = tk.BooleanVar(value=True)
-        ttk.Checkbutton(row_, text="Play", variable=playing).pack(side="left", padx=(8, 0))
-        tint = ["#ff8000"]
+        mnemonic(pw, ttk.Checkbutton(row_, variable=playing), "&Play").pack(side="left", padx=(8, 0))
+        mnemonic(pw, ttk.Checkbutton(row_, variable=compact), "&Compact").pack(side="left", padx=(8, 0))
+        tint_name = ["orange"]
+
+        def tint():                          # the preview's menu color, as menu colors change it
+            return menu_map.get(tint_name[0], MENU_SHOWN[tint_name[0]])
         inputs_open = tk.BooleanVar(value=False)
         inputs_toggle = ttk.Label(body, foreground="#555", cursor="hand2")
         inputs_toggle.pack(anchor="w", pady=(8, 0))
         inputs = ttk.Frame(body)
         tint_row = ttk.Frame(inputs)
         tint_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        ttk.Label(tint_row, text="Menu color for the preview", foreground="#888").pack(side="left")
+        ttk.Label(tint_row, text="Menu color", foreground="#555").pack(side="left", padx=(0, 6))
+        tint_btns = {}
 
-        def pick_tint():
-            c = colorchooser.askcolor(tint[0], title="Menu color for the preview", parent=pw)[1]
-            if c:
-                tint[0] = c
-                tint_btn.configure(bg=c, activebackground=c)
-        tint_btn = tk.Button(tint_row, width=3, relief="flat", bd=0, bg=tint[0], activebackground=tint[0],
-                             highlightthickness=1, highlightbackground="#999", command=pick_tint, cursor="hand2")
-        tint_btn.pack(side="left", padx=(8, 0))
-        ttk.Checkbutton(tint_row, text="2x size", variable=big).pack(side="left", padx=(16, 0))
+        def show_tints():
+            for name_, b in tint_btns.items():
+                c = menu_map.get(name_, MENU_SHOWN[name_])
+                b.configure(bg=c, activebackground=c,
+                            highlightbackground="#0078d4" if name_ == tint_name[0] else "#999",
+                            highlightthickness=2 if name_ == tint_name[0] else 1)
+        for name_ in mods.MENU_COLORS:
+            tint_btns[name_] = tk.Button(tint_row, width=2, relief="flat", bd=0, cursor="hand2",
+                                         command=lambda n=name_: (tint_name.__setitem__(0, n), show_tints()))
+            tint_btns[name_].pack(side="left", padx=1)
+        show_tints()
+        tint_hooks.append(show_tints)
 
         def fit_screen():          # keep the bigger window on the screen
             pw.update_idletasks()
             right = pw.winfo_screenwidth() - pw.winfo_width() - 8
             if pw.winfo_x() > right:
                 pw.geometry(f"+{max(0, right)}+{pw.winfo_y()}")
-        big.trace_add("write", lambda *_: root.after(150, fit_screen))
+        compact.trace_add("write", lambda *_: root.after(150, fit_screen))
 
         # inputs: simulated until More is opened, then set by hand
         level = {k: tk.IntVar(value=v) for k, v in (("lt", 0), ("rt", 0), ("ls", 0), ("rs", 0), ("battery", 60))}
@@ -1271,19 +1399,22 @@ def run_gui():
 
         def follow(*_):
             lights = notebook.index("current") == mods.GROUPS.index("Light Show")
-            if lights and root.state() != "iconic":
+            if lights and root.state() != "iconic" and root.grab_current() in (None, root):
                 if not placed[0]:
                     pw.transient(root)
                     root.update_idletasks()
+                    width = (300 if compact.get() else 600) + 24
                     x = root.winfo_rootx() + root.winfo_width() + 8
-                    if x + 330 > root.winfo_screenwidth():
-                        x = root.winfo_rootx() + root.winfo_width() - 340
+                    if x + width > root.winfo_screenwidth():
+                        x = max(0, root.winfo_screenwidth() - width - 8)
                     pw.geometry(f"+{x}+{root.winfo_rooty() + 40}")
                     placed[0] = True
                 pw.deiconify()
+                hide_close_button(pw)
             else:
                 pw.withdraw()
         notebook.bind("<<NotebookTabChanged>>", follow, add="+")
+        preview.update(hide=pw.withdraw, show=lambda: root.after(50, follow))
         root.bind("<Unmap>", lambda e: e.widget is root and pw.withdraw(), add="+")
         root.bind("<Map>", lambda e: e.widget is root and follow(), add="+")
 
@@ -1301,12 +1432,12 @@ def run_gui():
                     sim["flags"] = sum(bit for bit, var in flag_vars.items() if var.get())
                 else:
                     sim = simulated_inputs(int(time.monotonic() * 1000))
-                colors = led_colors(a, t, tint[0], **sim)
+                colors = led_colors(a, t, tint(), **sim)
                 pv_title.configure(text=f"{tab_names[s]}: custom")
             else:
-                colors = stock_colors(s, t, tint[0], speeds[speed_box.current()])
+                colors = stock_colors(s, t, tint(), speeds[speed_box.current()])
                 pv_title.configure(text=f"{tab_names[s]}: stock")
-            k = 2 if big.get() else 1
+            k = 1 if compact.get() else 2
             if k not in views:
                 views[k] = led_views(300 * k)
             base, glows = views[k][view.get()]
@@ -1458,8 +1589,11 @@ def run_gui():
             say("Nothing to change: everything is stock. Use the original updater for that.\n")
             return
         dlg = tk.Toplevel(root)
+        dlg.withdraw()                         # shown once it is placed
         dlg.title("Build")
         dlg.transient(root)
+        preview.get("hide", lambda: None)()    # the dialog is modal; the preview comes back after it
+        dlg.bind("<Destroy>", lambda e: e.widget is dlg and preview.get("show", lambda: None)())
         dlg.resizable(False, False)
         f = ttk.Frame(dlg, padding=16)
         f.pack(fill="both")
@@ -1492,9 +1626,9 @@ def run_gui():
         then = ttk.Frame(f)
         then.grid(row=7, column=0, columnspan=2, sticky="w")
         ttk.Label(then, text="When done", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        for value, text in (("start", "Start the updater"), ("folder", "Open the folder"),
-                            ("nothing", "Do nothing")):
-            ttk.Radiobutton(then, text=text, value=value, variable=after).pack(anchor="w", pady=(2, 0))
+        for value, text in (("start", "&Start the updater"), ("folder", "&Open the folder"),
+                            ("nothing", "Do &nothing")):
+            mnemonic(dlg, ttk.Radiobutton(then, value=value, variable=after), text).pack(anchor="w", pady=(2, 0))
         mode = ttk.Label(f, foreground="#666")
         mode.grid(row=8, column=0, columnspan=2, sticky="w", pady=(2, 12))
 
@@ -1544,24 +1678,25 @@ def run_gui():
 
         row = ttk.Frame(f)
         row.grid(row=9, column=0, columnspan=2, sticky="e")
-        ttk.Button(row, text="Cancel", command=dlg.destroy).pack(side="right")
-        ttk.Button(row, text="Build", command=go).pack(side="right", padx=(0, 6))
+        mnemonic(dlg, ttk.Button(row, command=dlg.destroy), "&Cancel").pack(side="right")
+        mnemonic(dlg, ttk.Button(row, command=go), "&Build").pack(side="right", padx=(0, 6))
         dlg.bind("<Return>", lambda e: go())
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         dlg.update_idletasks()                 # center on the main window
         x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2
         y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dlg.deiconify()
         dlg.grab_set()
 
     buttons = ttk.Frame(bottom)
     buttons.pack(fill="x")
-    ttk.Button(buttons, text="Load...", command=do_load).pack(side="left")
-    ttk.Button(buttons, text="Save...", command=do_save).pack(side="left", padx=(6, 0))
-    ttk.Button(buttons, text="Reset", command=do_reset).pack(side="left", padx=(6, 0))
+    mnemonic(root, ttk.Button(buttons, command=do_load), "&Load...").pack(side="left")
+    mnemonic(root, ttk.Button(buttons, command=do_save), "&Save...").pack(side="left", padx=(6, 0))
+    mnemonic(root, ttk.Button(buttons, command=do_reset), "&Reset").pack(side="left", padx=(6, 0))
     summary = ttk.Label(buttons, foreground="#555")
     summary.pack(side="left", padx=12)
-    ttk.Button(buttons, text="Build...", command=do_build).pack(side="right")
+    mnemonic(root, ttk.Button(buttons, command=do_build), "&Build...").pack(side="right")
     details = ttk.Frame(bottom)
     details.pack(fill="x", pady=(6, 0))
     log_toggle = ttk.Label(details, foreground="#555", cursor="hand2")

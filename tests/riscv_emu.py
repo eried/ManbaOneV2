@@ -61,7 +61,7 @@ def run(flash, ram, pc, regs, stop, limit=200000):
                 else: raise AssertionError(("muldiv", f3))
             elif f7 == 0x20 and f3 == 0: v = a - b
             elif f7 == 0:
-                v = {0: a + b, 3: int(a < b), 4: a ^ b, 6: a | b, 7: a & b}[f3]
+                v = {0: a + b, 3: int(a < b), 4: a ^ b, 5: a >> (b & 31), 6: a | b, 7: a & b}[f3]
             else: raise AssertionError(f7)
         elif op == 0x03:
             n = {2: 4, 4: 1, 5: 2}[f3]
@@ -94,7 +94,8 @@ def run(flash, ram, pc, regs, stop, limit=200000):
     return R
 
 
-def model(anim, t, report, color, brightness, battery, flags=0):
+def model(anim, t, report, color, brightness, battery, flags=0, menu_colors=None):
+    color = mods.menu_remap(color, menu_colors)
     frames = [mods._frame_bytes(f, anim["menu_color"]) for f in anim["frames"]]
     n, ms = len(frames), anim["ms"]
     idx = (t // ms) % n
