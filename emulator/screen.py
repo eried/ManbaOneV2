@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 W, H = 320, 240
 BG, FG, DIM, ACCENT, TEAL = "#101216", "#e8e8e8", "#7a7f88", "#f0a020", "#5fb8a8"
+GOLD, TILE = "#e8b830", "#2a2d33"
 MENU_COLORS = [("Red", (255, 0, 0)), ("Orange", (255, 16, 0)), ("Yellow", (255, 255, 0)), ("Green", (0, 255, 0)),
                ("Cyan", (0, 255, 255)), ("Blue", (0, 1, 255)), ("Purple", (255, 0, 255)), ("Multicolor", (0, 0, 0))]
 SHOWN = {"Orange": "#ff8000", "Blue": "#0040ff", "Purple": "#d000ff", "Multicolor": None}
@@ -222,8 +223,8 @@ class Screen:
             a = min(1.0, (now - (self.t0 or now)) / 800) * 0.45
             self.logo(d, W // 2, H // 2, 52, a)
             return im
-        self.header(d)
         if self.page == "home":
+            self.header(d)
             since = now - (self.t0 or now) - BOOT_MS
             if since < DOTS_MS:                                  # the waiting dots
                 for k in range(5):
@@ -243,18 +244,31 @@ class Screen:
                 frac = min(1.0, (now - self.home_since) / HOLD_MS)
                 d.rectangle((60, 232, 60 + 200 * frac, 235), fill=ACCENT)
             return im
-        if self.page == "menu":
-            # Pairing across the top, Mode and Settings big, Display More Help a thin row
-            boxes = [(12, 38, 308, 78), (12, 86, 156, 168), (164, 86, 308, 168), (12, 176, 106, 206),
-                     (113, 176, 207, 206), (214, 176, 308, 206)]
-            for k, (name, box) in enumerate(zip(self.MAIN, boxes)):
+        self.menu_header(d, "Menu" if self.page == "menu" else self.page)
+        if self.page == "menu":                                  # as in photos of the real menu
+            boxes = [(14, 42, 306, 74), (14, 82, 156, 176), (164, 82, 306, 176)]
+            for k, (name, box) in enumerate(zip(self.MAIN[:3], boxes)):
                 on = k == self.sel
-                d.rounded_rectangle(box, 10, fill=ACCENT if on else "#20242b", outline="#30353d")
-                font = self.f_mid if k < 3 else self.f_row
-                tw = d.textlength(name, font=font)
-                d.text(((box[0] + box[2] - tw) / 2, (box[1] + box[3]) / 2 - (11 if k < 3 else 9)), name,
-                       fill="#101216" if on else FG, font=font)
-            d.text((12, 216), "-  Back      +  Yes", fill=DIM, font=self.f_small)
+                d.rounded_rectangle(box, 9 if k else 16, fill="#16181c" if on else TILE,
+                                    outline=GOLD if on else TILE, width=2)
+                ink = GOLD if on else FG
+                if k == 0:                                       # Pairing: icon and text on the left
+                    self.icon(d, name, box[0] + 22, (box[1] + box[3]) // 2, ink)
+                    d.text((box[0] + 38, box[1] + 5), name, fill=ink, font=self.f_mid)
+                else:                                            # Mode, Settings: icon above the text
+                    cx = (box[0] + box[2]) // 2
+                    self.icon(d, name, cx, box[1] + 32, ink, big=True)
+                    tw = d.textlength(name, font=self.f_mid)
+                    d.text((cx - tw / 2, box[1] + 54), name, fill=ink, font=self.f_mid)
+            for k, name in enumerate(self.MAIN[3:], 3):          # Display, More, Help: text only
+                cx = 58 + 102 * (k - 3)
+                on = k == self.sel
+                ink = GOLD if on else FG
+                tw = d.textlength(name, font=self.f_row)
+                self.icon(d, name, int(cx - tw / 2) - 9, 198, ink)
+                d.text((cx - tw / 2, 189), name, fill=ink, font=self.f_row)
+                if on:
+                    d.line((cx - tw / 2, 210, cx + tw / 2, 210), fill=GOLD, width=2)
             return im
         self.title(d, self.page)
         if self.page in self.LISTS:
@@ -316,7 +330,45 @@ class Screen:
         d.rectangle((278, 11, 278 + 26 * lvl / 100, 20), fill="#40d070" if lvl > 20 else "#e04040")
 
     def title(self, d, text):
-        d.text((16, 30), text, fill=ACCENT, font=self.f_big)
+        pass                                                     # the header shows it
+
+    def menu_header(self, d, text):
+        self.logo(d, 16, 16, 9, 1.0)
+        d.text((31, 6), text, fill=FG, font=self.f_small)
+        x = 216
+        for sign, word in (("-", "Back"), ("+", "Yes")):
+            d.ellipse((x, 8, x + 15, 23), fill="#5a5e66")
+            d.text((x + 4 if sign == "+" else x + 5, 5), sign, fill=FG, font=self.f_small)
+            d.text((x + 19, 6), word, fill=DIM, font=self.f_small)
+            x += 52
+        d.line((10, 31, 310, 31), fill=GOLD, width=2)
+
+    def icon(self, d, name, cx, cy, ink, big=False):
+        r = 11 if big else 6
+        if name == "Pairing":                                    # share-like: three linked dots
+            for dx, dy in ((-4, 0), (4, -4), (4, 4)):
+                d.ellipse((cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2), fill=ink)
+            d.line((cx - 4, cy, cx + 4, cy - 4), fill=ink)
+            d.line((cx - 4, cy, cx + 4, cy + 4), fill=ink)
+        elif name == "Mode":                                     # four dots in a circle
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=ink)
+            for dx, dy in ((-4, -4), (4, -4), (-4, 4), (4, 4)):
+                d.ellipse((cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2), fill="#16181c")
+        elif name == "Settings":                                 # a gear
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=ink)
+            for a in range(0, 360, 45):
+                x, y = cx + r * 0.75 * math.cos(math.radians(a)), cy + r * 0.75 * math.sin(math.radians(a))
+                d.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#2a2d33")
+            d.ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill="#2a2d33")
+        elif name == "Display":
+            d.rectangle((cx - 5, cy - 4, cx + 5, cy + 3), outline=ink)
+            d.line((cx - 3, cy + 5, cx + 3, cy + 5), fill=ink)
+        elif name == "More":
+            d.ellipse((cx - 5, cy - 5, cx + 5, cy + 5), outline=ink)
+            d.ellipse((cx - 1, cy - 1, cx + 1, cy + 1), fill=ink)
+        else:                                                    # Help: an i
+            d.ellipse((cx - 1, cy - 6, cx + 1, cy - 4), fill=ink)
+            d.line((cx, cy - 2, cx, cy + 5), fill=ink, width=2)
 
     def bar(self, d, frac, label):
         d.rounded_rectangle((30, 110, 290, 130), 8, outline=FG)
