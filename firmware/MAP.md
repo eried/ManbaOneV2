@@ -334,6 +334,12 @@ cfg 0x500.
   level r becomes `low + (r + (r >> 7)) * (high - low) >> 8`, so a reaction can have a floor, a
   ceiling, or go darker when on. Buttons by side: left LB, Back, LS, D-pad, Capture; right A, B,
   X, Y, RB, Start, RS, Home; M1-M4 both.
+* Engine v6 (v0.11.0): reaction 8, macro progress, jumps from part one to code right after the
+  stubs (`0x10010cb0`, only when an animation uses it). The macro player (`0x10015b6e`) keeps per
+  back button M1-M4: step `0x11ab4 + k`, steps `0x11ad8 + k` (bytes), ms into the step
+  `0x11aa8 + 2k` and the step's length `0x11a98 + 2k` (u16) [C: from the code, not seen running].
+  For the first macro playing (`0x10fdd` bits 0-3): (step + ms / (length + 1)) × 255 / steps, as
+  a fill on both grips.
 * Menu colors (v0.10.0): the menu sends one of 7 colors (red, orange, yellow, green, cyan, blue,
   purple), the same values as entries 1-7 of the color table `0x1004e400` [I: not captured on the
   wire yet]. With menu colors set, the stubs jump to remap code at `0x10010a30` (after the

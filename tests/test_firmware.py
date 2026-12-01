@@ -122,16 +122,20 @@ class RoundTrip(unittest.TestCase):
 
     def test_older_engines_still_read(self):
         r = random.Random(5)
-        for version in (3, 4):
+        for version in (3, 4, 5):
             for i in range(15):
                 s = mods.stock_settings()
                 for slot, key in mods.ANIM_OF.items():
                     if r.random() < 0.7:
                         a = random_anim(r, key)
-                        for k in ("low", "high", "react_right"):
-                            a.pop(k, None)
-                        if a["react"] == "buttons_sides" or (version == 3 and a["react"] in ("turbo", "macro")):
+                        if version < 5:
+                            for k in ("low", "high", "react_right"):
+                                a.pop(k, None)
+                        if (a["react"] == "macro_progress" or (version < 5 and a["react"] == "buttons_sides")
+                                or (version == 3 and a["react"] in ("turbo", "macro"))):
                             a["react"] = "none"
+                            for k in ("low", "high", "react_right"):
+                                a.pop(k, None)
                         s[slot], s[key] = True, a
                 y = bytearray(XCOD)
                 layout = mods._led_layout(s, version)
@@ -147,7 +151,7 @@ class RoundTrip(unittest.TestCase):
                 for slot, key in mods.ANIM_OF.items():
                     self.assertEqual(got[slot], s[slot], (version, i))
                     if s[slot]:
-                        self.assertEqual(got[key], s[key], (version, i))
+                        self.assertEqual(normalized(got)[key], normalized(s)[key], (version, i))
 
     def test_menu_colors_alone(self):
         for colors in ({"red": "#8000ff"}, {k: "#123456" for k in mods.MENU_COLORS}):
@@ -211,10 +215,21 @@ class LedEngine(unittest.TestCase):
                         ram[mods.REPORT + k] = v
                     for k, v in enumerate(color):
                         ram[mods.LED_COLOR + k] = v
+                    playing = r.choice([0, 0, 1, 2, 4, 8, 6, 15, r.randrange(256)])
+                    steps = [r.choice([0, 1, 5, 39, 40, r.randrange(256)]) for _ in range(4)]
+                    counts = [r.choice([0, 1, 5, 40, r.randrange(256)]) for _ in range(4)]
+                    elapsed = [r.choice([0, 17, 500, 65535, r.randrange(65536)]) for _ in range(4)]
+                    durations = [r.choice([0, 20, 500, 65535, r.randrange(65536)]) for _ in range(4)]
+                    ram[mods.MACRO_PLAYING] = playing
+                    for k in range(4):
+                        ram[mods.MACRO_STEP + k], ram[mods.MACRO_COUNT + k] = steps[k], counts[k]
+                        for base, v in ((mods.MACRO_ELAPSED, elapsed[k]), (mods.MACRO_DURATION, durations[k])):
+                            ram[base + 2 * k], ram[base + 2 * k + 1] = v & 255, v >> 8
+                    progress = mods.macro_progress(playing, steps, counts, elapsed, durations)
                     riscv_emu.run(y, ram, mods.LEDTASK_AT + mods.LED_SLOTS[slot], {"s0": 0x11388}, mods.LED_RETURN)
                     got = bytes(ram.get(0x11388 + k, 0) for k in range(30))
                     want = riscv_emu.model(eff[mods.ANIM_OF[slot]], t, report, color, bright, battery, flags,
-                                           s["menu_colors"])
+                                           s["menu_colors"], progress)
                     self.assertEqual(got, want, (trial, slot, t))
                     runs += 1
         self.assertGreater(runs, 100)
