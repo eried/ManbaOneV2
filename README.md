@@ -19,6 +19,9 @@ From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
     each grip its side), the battery, turbo, macro or how far a macro is, with their own brightness levels;
   * menu colors: pick what each color of the controller menu shows as on the LEDs;
   * buttons, sticks, rumble, power, polling and names;
+* `ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip`: the tool above plus an emulator that runs
+  the controller's real firmware on the PC, with its screen, LEDs and your pad or keyboard as input.
+  Try an updater there first: "When done: Open in the emulator". Nothing is sent to the controller.
 * `ManbaOne_V2.21_modded_to_update_already_updated.exe`: back to stock.
 
 ## Flash
@@ -38,6 +41,7 @@ More in [updater/README.md](updater/README.md). Tools and source:
 - [x] Send keypresses when recording macro
 - [x] Modder tool with tunable settings
 - [x] Custom LED animations and themes (Light Show)
+- [x] Emulator of the main chip running the real firmware ([emulator/README.md](emulator/README.md))
 - [x] Screen themes: recolor and replace pictures (proven on the G01 screen firmware)
 - [ ] Change permanent image while using (needs the screen chip, see [screen/README.md](screen/README.md))
 - [ ] Change boot image (same)

@@ -19,7 +19,9 @@ from unicorn import (UC_ARCH_RISCV, UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_INVA
 from unicorn import riscv_const as R
 
 ROOT = Path(__file__).resolve().parent.parent
+FROZEN = getattr(sys, "frozen", False)           # the emulator .exe (PyInstaller)
 sys.path.insert(0, str(ROOT / "tools"))
+STOCK = Path(sys._MEIPASS) / "ManbaOne_V2.21.exe" if FROZEN else ROOT / "updater" / "ManbaOne_V2.21.exe"
 
 FLASH = 0x10000000
 SFR_END = 0x10000                # hardware registers up to the start of RAM
@@ -37,7 +39,7 @@ def load_xcod(path=None):
     """The decoded XCOD of an updater .exe or FOT image (the stock V2.21 updater by default)."""
     import firmware_tool
     from bluetrum import unpack_fot
-    path = Path(path) if path else ROOT / "updater" / "ManbaOne_V2.21.exe"
+    path = Path(path) if path else STOCK
     return bytes(unpack_fot(firmware_tool.load_fot(path.read_bytes()))["sections"]["XCOD"]["data"])
 
 

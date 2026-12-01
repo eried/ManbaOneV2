@@ -2,6 +2,7 @@
 real controller (any XInput pad, e.g. the Manba itself in PC mode) or the keyboard.
 
     python emulator\\live.py [updater.exe]
+    python emulator\\live.py --check [updater.exe]    boot it, run 2 s, print what it did, exit
 
 Keyboard: arrows D-pad, Z A, X B, C X, V Y, Q LB, E RB, Backspace - (Back), Enter + (Start),
 H Home, F Capture, 1-4 M1-M4, I/K/J/L left stick, T / G triggers. M1-M4 never reach a PC in any
@@ -69,7 +70,13 @@ class Pad:
 class Live:
     def __init__(self, updater=None):
         self.root = tk.Tk()
-        self.root.title("Manba One V2 emulator")
+        self.root.title("Manba One V2 emulator (EXPERIMENTAL): "
+                        + (Path(updater).name if updater else "stock V2.21"))
+        try:
+            import manba_modder
+            self.root.iconbitmap(default=str(manba_modder.DATA_DIR / "manba_modder.ico"))
+        except Exception:  # an icon is not worth failing over
+            pass
         self.updater = updater
         self.keys = set()
         self.stick_keys = set()
@@ -171,8 +178,25 @@ class Live:
                                    f"time {e.now / 1000:.1f} s   page {self.scr.page}\n{pc}")
 
 
+def check(updater=None):
+    """Boot the firmware without a window and show that it runs (for builds and CI)."""
+    e = Manba(updater, slice_instr=10000)
+    e.boot()
+    scr = Screen(e)
+    for _ in range(200):
+        e.run_ms(10)
+        scr.update()
+    ok = e.now == 2000 and bool(e.screen_frames) and any(c != "#000000" for c in e.leds)
+    print(f"{'ok' if ok else 'FAILED'}: {Path(updater).name if updater else 'stock V2.21'} ran {e.now} ms, "
+          f"{len(e.screen_frames)} screen frames, {e.led_frames} LED frames, LEDs {' '.join(e.leds)}")
+    return 0 if ok else 1
+
+
 def main():
-    Live(sys.argv[1] if len(sys.argv) > 1 else None).root.mainloop()
+    args = sys.argv[1:]
+    if args and args[0] == "--check":
+        sys.exit(check(args[1] if len(args) > 1 else None))
+    Live(args[0] if args else None).root.mainloop()
 
 
 if __name__ == "__main__":

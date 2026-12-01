@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -336,6 +336,22 @@ def free_name(path):
 
 def show_in_folder(path):
     subprocess.Popen(["explorer", "/select,", str(Path(path))])
+
+
+EMULATOR_EXE = "ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe"
+
+
+def emulator_command(updater):
+    """How to open ``updater`` in the emulator, or None: the emulator .exe next to this tool, or
+    emulator/live.py when run from the repository (with unicorn installed)."""
+    if FROZEN:
+        exe = ROOT / EMULATOR_EXE
+        return [str(exe), str(updater)] if exe.is_file() else None
+    live = ROOT / "emulator" / "live.py"
+    import importlib.util
+    if live.is_file() and importlib.util.find_spec("unicorn"):
+        return [sys.executable, str(live), str(updater)]
+    return None
 
 
 def start_updater(path):
@@ -1783,9 +1799,15 @@ def run_gui():
         then = ttk.Frame(f)
         then.grid(row=7, column=0, columnspan=2, sticky="w")
         ttk.Label(then, text="When done", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        for value, text in (("start", "&Start the updater"), ("folder", "&Open the folder"),
-                            ("nothing", "Do &nothing")):
-            mnemonic(dlg, ttk.Radiobutton(then, value=value, variable=after), text).pack(anchor="w", pady=(2, 0))
+        can_emulate = emulator_command(Path("x.exe")) is not None
+        for value, text in (("start", "&Start the updater"), ("emulator", "Open in the &emulator"),
+                            ("folder", "&Open the folder"), ("nothing", "Do &nothing")):
+            rb = mnemonic(dlg, ttk.Radiobutton(then, value=value, variable=after), text)
+            rb.pack(anchor="w", pady=(2, 0))
+            if value == "emulator" and not can_emulate:
+                rb.state(["disabled"])
+                ttk.Label(then, text=f"Needs {EMULATOR_EXE} next to this tool (in the release zip).",
+                          foreground="#888").pack(anchor="w", padx=(22, 0))
         mode = ttk.Label(f, foreground="#666")
         mode.grid(row=8, column=0, columnspan=2, sticky="w", pady=(2, 12))
 
@@ -1828,6 +1850,9 @@ def run_gui():
                     if handle:
                         run_busy([root], buttons, lambda: wait_for(handle),
                                  lambda value, error: add_log("Updater closed.\n"))
+                elif after.get() == "emulator":
+                    subprocess.Popen(emulator_command(out), cwd=str(Path(out).parent))
+                    add_log("Opened in the emulator: nothing is sent to the controller.\n")
                 elif after.get() == "folder":
                     show_in_folder(out)
             except Exception as error:

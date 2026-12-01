@@ -17,6 +17,14 @@ e.screen_frames[-1]                           # the last status frame sent to th
 
 `pip install unicorn` first. Tests: `python -m unittest tests.test_emulator`.
 
+## Release exe
+
+`ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe` (in the release zip, next to the tool) is `live.py`
+frozen with PyInstaller. Run it alone for the stock firmware, drop an updater on it, or pick
+"When done: Open in the emulator" in the tool's Build dialog. `--check` boots the firmware without
+a window and exits 0 if it ran. PyInstaller's launcher has Control Flow Guard on, which stops
+Unicorn's generated code; `no_cfg.py` clears that flag in the built exe.
+
 ## Live
 
 `python emulator\live.py [updater.exe]` opens a window with the rebuilt screen and the LEDs on the
