@@ -25,6 +25,22 @@ frozen with PyInstaller. Run it alone for the stock firmware, drop an updater on
 a window and exits 0 if it ran. PyInstaller's launcher has Control Flow Guard on, which stops
 Unicorn's generated code; `no_cfg.py` clears that flag in the built exe.
 
+## 3D view
+
+`python emulator\live.py [updater.exe]` (and the emulator .exe) opens the 3D view in the browser
+(`webview.py`; it only listens on 127.0.0.1). The page shows a controller model with the live
+screen under a glass layer, the 10 LEDs glowing on the light bars and a gold ring on each button
+being pressed. Drag to turn it; click the screen to fly in and look at it (turning stops); click
+again to fly back. Input: any gamepad the browser sees (all systems, analog triggers too), the
+keyboard, or the panel: sticks and triggers, every button, motion (tilt and turn), battery, USB
+power, the power switch, "plugged into a PC" with the report the PC gets, loading another
+updater. "Points on the model" moves a button or LED point by clicking the model, and saves it.
+The page stops the emulator when it is closed (10 s) or with Quit. `--tk` gives the plain window.
+
+The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without
+it the page shows the screen flat. `web/rig.json` says where its screen, buttons and LEDs are
+(`web/make_rig.py` makes it from the model). three.js 0.160 is in `web/vendor` (MIT).
+
 ## Terminal mode and scenarios (automated tests)
 
 `python emulator/run.py tests/scenarios/*.json` runs scenarios without a window and exits 0 if every

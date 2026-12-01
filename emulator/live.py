@@ -1,7 +1,8 @@
 """Play with the emulated controller: the real firmware, the rebuilt screen and the LEDs, driven by a
 real controller (any XInput pad, e.g. the Manba itself in PC mode) or the keyboard.
 
-    python emulator\\live.py [updater.exe]
+    python emulator\\live.py [updater.exe]            the 3D view in the browser (webview.py)
+    python emulator\\live.py --tk [updater.exe]       this plain window
     python emulator\\live.py --check [updater.exe]    boot it, run 2 s, print what it did, exit
 
 Keyboard: arrows D-pad, Z A, X B, C X, V Y, Q LB, E RB, Backspace - (Back), Enter + (Start),
@@ -277,7 +278,11 @@ def main():
     args = sys.argv[1:]
     if args and args[0] == "--check":
         sys.exit(check(args[1] if len(args) > 1 else None))
-    Live(args[0] if args else None).root.mainloop()
+    if args and args[0] == "--tk":                     # the plain window, without the 3D view
+        Live(args[1] if len(args) > 1 else None).root.mainloop()
+        return
+    import webview                                     # the 3D view in the browser (default)
+    webview.main(args)
 
 
 if __name__ == "__main__":

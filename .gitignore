@@ -5,3 +5,5 @@ usb_watch_*.jsonl
 updater/ManbaOne_V2.21_*.exe
 tools/_build.py
 __pycache__/
+emulator/web/model.glb
+.playwright-mcp/
