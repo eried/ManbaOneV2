@@ -199,7 +199,7 @@ class Machine:
     def call(self, addr, *args, count=5_000_000):
         """Call a firmware function as the CPU would and return a0 (registers other than a0-a7,
         t0-t6 and ra are saved by the callee per the ABI)."""
-        saved = {r: self.reg(r) for r in REG if r != "zero"}
+        saved = self.uc.context_save()           # the whole CPU state in one native call
         for name, v in zip(("a0", "a1", "a2", "a3", "a4", "a5"), args):
             self.reg(name, v)
         self.reg("ra", STOP)
@@ -207,8 +207,7 @@ class Machine:
         if self.reg("pc") != STOP:
             raise Halt(f"call {addr:#x} did not return (pc {self.reg('pc'):#x})")
         out = self.reg("a0")
-        for r, v in saved.items():
-            self.reg(r, v)
+        self.uc.context_restore(saved)
         return out
 
 

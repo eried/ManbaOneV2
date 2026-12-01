@@ -80,6 +80,7 @@ class Sim:
 
     def loop(self):
         last_shot = 0
+        last = time.perf_counter()
         while True:
             t0 = time.perf_counter()
             with self.lock:
@@ -87,12 +88,13 @@ class Sim:
                 for _ in range(2):
                     self.e.run_ms(10)
                     self.scr.update()
-                took = time.perf_counter() - t0
-                self.speed = 0.9 * self.speed + 0.1 * (0.02 / max(took, 1e-3))
                 if time.perf_counter() - last_shot > 0.033:
                     self.snapshot()
                     last_shot = time.perf_counter()
-            time.sleep(max(0.0, 0.02 - (time.perf_counter() - t0)))
+            time.sleep(max(0.0, 0.02 - (time.perf_counter() - t0)))     # no faster than real time
+            now = time.perf_counter()
+            self.speed = 0.9 * self.speed + 0.1 * (0.02 / max(now - last, 1e-3))   # 1.0 = real time
+            last = now
 
     def snapshot(self):
         e = self.e
