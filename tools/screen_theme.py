@@ -56,15 +56,30 @@ def theme_function(theme=None, hue=None):
 def themed_picture(image, fn):
     """A PIL picture of ``image`` (from screen_images) with every color mapped, or None if unchanged."""
     from PIL import Image
+    # One-to-one on RGB565 values: no two colors may merge, or runs would join and the picture's
+    # bytes (and the chain of pictures behind it) would change. A clash is nudged to a free value.
     cache, out, changed = {}, [], False
+    colors = sorted(set(image["pixels"]))
+    used = set()
+    for value in colors:
+        rgb = screen_images.rgb565_to_rgb(value)
+        new = screen_images.rgb_to_565(*recolor(rgb, fn))
+        if new == value:
+            used.add(value)
+            cache[value] = value
+    for value in colors:
+        if value in cache:
+            continue
+        new = screen_images.rgb_to_565(*recolor(screen_images.rgb565_to_rgb(value), fn))
+        step = 0
+        while new in used or new == 0:
+            step += 1
+            new = (new + (1 if step % 2 else 32)) & 0xFFFF
+        used.add(new)
+        cache[value] = new
+        changed = True
     for value in image["pixels"]:
-        if value not in cache:
-            rgb = screen_images.rgb565_to_rgb(value)
-            new = recolor(rgb, fn)
-            # keep the exact 565 value when the color does not change, so the picture stays identical
-            cache[value] = rgb if new == rgb else new
-            changed |= new != rgb
-        out.append(cache[value])
+        out.append(screen_images.rgb565_to_rgb(cache[value]))
     if not changed:
         return None
     pic = Image.new("RGB", (image["width"], image["height"]))
