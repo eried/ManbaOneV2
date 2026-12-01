@@ -482,7 +482,8 @@ BUTTON_MASK = {"buttons": (0xFF, 0xFF, 0x1F, 0x00), "button_a": (0x01, 0, 0, 0),
                "button_home": (0, 0, 0x10, 0), "button_capture": (0, 0, 0x20, 0),
                "button_paddles": (0, 0, 0, 0x1E)}
 REACT_ID = {"none": 0, "triggers": 1, "triggers_glow": 3, "sticks": 4, **{k: 2 for k in BUTTON_MASK},
-            "battery": 5}
+            "battery": 5, "turbo": 6, "macro": 7}
+STATUS_FLAGS = 0x113AB       # screen_buttons[3]: bit 2 turbo active, bit 4 macro playing (v4 reactions)
 REACT = list(REACT_ID)
 BATTERY = 0x17E56            # battery percent from the screen chip (cmd 0C)
 REPORT = 0x112C4             # internal input report: [0] [1] buttons, [2] d-pad + Home, [8] LT, [9] RT
@@ -876,9 +877,10 @@ def _engine_v2():
     return first, loop
 
 
-def _engine():
-    """The LED engine (v3): part one in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick
-    and battery reactions after the loop; a2 = light mode 0..3.
+def _engine(version=4):
+    """The LED engine (v4; ``version=3`` gives the v0.5.1-v0.7.1 one, to read its builds): part one
+    in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and in v4 the turbo and
+    macro reactions) after the loop; a2 = light mode 0..3.
 
     Part one: this frame and the next (blend 0..255 when fading), the button mask in front of the
     frame table, then the reaction as a level per grip and fill or glow, packed with the menu
@@ -909,6 +911,23 @@ def _engine():
                 slli(rd, rd, 1), addi("a0", "zero", 255), ("b", "bge", "a0", rd, f"cl{x}"),
                 addi(rd, "a0", 0), f"cl{x}:"]
 
+    def tail_items(levels):
+        items = [*stick(4, 5, "a1"), *stick(6, 7, "a5"), ("j", levels)]
+        if version < 4:
+            return items
+        f_hi, f_lo = _hi_lo(STATUS_FLAGS)
+        return items + [                                # a0 = 0 turbo, 1 macro: brighter while it is on
+            "flags:",
+            lui("a1", f_hi), lbu("a1", f_lo, "a1"),
+            addi("a5", "zero", 4), ("b", "beq", "a0", "zero", "pick"), addi("a5", "zero", 16),
+            "pick:",
+            and_("a1", "a1", "a5"),
+            addi("a5", "zero", 255), ("b", "bne", "a1", "zero", "lit"), addi("a5", "zero", 48),
+            "lit:",
+            addi("a1", "a5", 0), ("j", levels)]
+    tail_labels = {}
+    _asm(tail_items(tail_at), tail_at, tail_labels)
+    flag_at = tail_labels.get("flags")
     labels = {}
     first = _asm([
         slli("a2", "a2", 3),
@@ -954,7 +973,7 @@ def _engine():
         addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "not4"),                # 4: sticks, after the loop
         ("j", tail_at),
         "not4:",
-        addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "levels"),              # 5: battery
+        addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "levels" if version == 3 else "not5"),  # 5: battery
         lui("a0", b_hi), lbu("a1", b_lo, "a0"),
         addi("a0", "zero", 100), ("b", "bgeu", "a0", "a1", "pct"), addi("a1", "a0", 0),
         "pct:",
@@ -966,8 +985,12 @@ def _engine():
         lui("a5", c_hi), lbu("a7", br_lo, "a5"), or_("a7", "a7", "a1"),         # a7 = packed levels
         addi("a4", "zero", 0),                                                   # a4 = byte 0..29
         ("j", loop_at),
+        *([] if version == 3 else [                                              # 6 turbo, 7 macro
+            "not5:", addi("a0", "a0", -1),
+            addi("a7", "zero", 2), ("b", "bgeu", "a0", "a7", "levels"),           # 0 (none) or unknown: no change
+            ("j", flag_at)]),
     ], first_at, labels)
-    tail = _asm([*stick(4, 5, "a1"), *stick(6, 7, "a5"), ("j", labels["levels"])], tail_at)
+    tail = _asm(tail_items(labels["levels"]), tail_at)
     assert len(first) <= GAPS[FIRST_GAP][1] and len(loop) + len(tail) <= GAPS[0][1], (len(first), len(loop + tail))
     return first, loop + tail
 
@@ -987,7 +1010,7 @@ def _data_gaps(version):
     return [g for n, g in enumerate(GAPS) if n and not (version >= 2 and n == FIRST_GAP)]
 
 
-def led_space(version=3):
+def led_space(version=4):
     """Bytes available for animations (frames, frame tables)."""
     return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
@@ -1007,7 +1030,7 @@ def led_used(s):
     return used
 
 
-def _led_layout(s, version=3):
+def _led_layout(s, version=4):
     """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
 
     ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3), 2 what
@@ -1018,7 +1041,7 @@ def _led_layout(s, version=3):
     if version == 1:
         out = {ENGINE_AT: _engine_v1(), STUBS_AT: _stubs(1)}
     else:
-        first, loop = _engine_v2() if version == 2 else _engine()
+        first, loop = _engine_v2() if version == 2 else _engine(version)
         out = {GAPS[FIRST_GAP][0]: first, ENGINE_AT: loop, STUBS_AT: _stubs()}
     free = [[a, a + size] for a, size, _, _ in _data_gaps(version)]
     free[0][0] += 32
@@ -1039,7 +1062,7 @@ def _led_layout(s, version=3):
             continue
         a = s[ANIM_OF[slot]]
         frames = [_frame_bytes(f, a["menu_color"]) for f in a["frames"]]
-        if version == 3:              # the button mask sits in front of the frame table
+        if version >= 3:              # the button mask sits in front of the frame table
             table = alloc(4 + 4 * len(frames), 4) + 4
             out[table - 4] = bytes(BUTTON_MASK.get(a["react"], (0, 0, 0, 0)))
         else:
@@ -1058,6 +1081,8 @@ def _led_layout(s, version=3):
             if version == 2 and a["react"] not in ("none", "triggers", "buttons", "triggers_glow",
                                                    "sticks", "battery"):
                 raise ModError("v0.4.1 builds had no single-button reactions")
+            if version == 3 and a["react"] in ("turbo", "macro"):
+                raise ModError("v0.7.1 and older builds had no turbo or macro reactions")
             flags |= REACT_ID[a["react"]] << 4
         headers[8 * i:8 * i + 8] = (table.to_bytes(4, "little") + a["ms"].to_bytes(2, "little")
                                     + bytes((len(frames), flags)))
@@ -1348,8 +1373,10 @@ def _read_leds(r, s):
             version = 1
         elif r[f"gap{FIRST_GAP}"][:len(v2)] == v2:
             version = 2
-        else:
+        elif r[f"gap{FIRST_GAP}"][:len(_engine(3)[0])] == _engine(3)[0]:
             version = 3
+        else:
+            version = 4
         try:
             for i, slot in enumerate(LED_SLOTS):
                 if task[LED_SLOTS[slot]:][:4] != _stub_jump(i, slot):
@@ -1369,8 +1396,8 @@ def _read_leds(r, s):
                     react = "triggers" if flags & F_TRIGGERS else "buttons" if flags & F_BUTTONS else "none"
                 else:
                     react = {0: "none", 1: "triggers", 2: "buttons", 3: "triggers_glow", 4: "sticks",
-                             5: "battery"}[flags >> 4]
-                    if version == 3 and react == "buttons":
+                             5: "battery", 6: "turbo", 7: "macro"}[flags >> 4]
+                    if version >= 3 and react == "buttons":
                         mask = tuple(_gap_at(r, table - 4, 4))
                         react = next(k for k, v in BUTTON_MASK.items() if v == mask)
                 s[slot] = True
