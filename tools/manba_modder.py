@@ -32,7 +32,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -673,6 +673,36 @@ def run_gui():
         for name in cats:
             ttk.Radiobutton(cat_row, text=name, value=name, variable=cat, style="Toolbutton",
                             command=show_tiles).pack(side="left", padx=(0, 2))
+
+        # a light show on its own (the four light modes and the rainbow speed), to share
+        show_keys = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed"]
+
+        def export_show():
+            path = filedialog.asksaveasfilename(
+                title="Export light show", initialdir=str(OUT_DIR), initialfile="my_light_show.json",
+                defaultextension=".json", filetypes=[("Light show", "*.json")])
+            if path:
+                save_settings(path, {k: widgets[k]["get"]() for k in show_keys})
+                say(f"Exported the light show to {path}\n")
+
+        def import_show():
+            path = filedialog.askopenfilename(title="Import light show", initialdir=str(OUT_DIR),
+                                              filetypes=[("Light show or settings", "*.json")])
+            if not path:
+                return
+            try:
+                data = load_settings(path)
+                for k in show_keys:
+                    mods._check(mods.BY_KEY[k], data[k])
+            except Exception as error:
+                messagebox.showerror("Not imported", str(error), parent=root)
+                return
+            for k in show_keys:
+                widgets[k]["set"](data[k])
+            place_editor()
+            say(f"Imported the light show from {Path(path).name}; other settings unchanged.\n")
+        ttk.Button(cat_row, text="Import...", command=import_show).pack(side="right")
+        ttk.Button(cat_row, text="Export...", command=export_show).pack(side="right", padx=(0, 4))
 
         def animate_tiles():
             t = int(time.monotonic() * 1000)
