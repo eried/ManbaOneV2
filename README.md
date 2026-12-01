@@ -1,6 +1,6 @@
 # Manba One V2 Mod
 
-<img src="docs/manba_one_v2.webp" alt="Manba One V2 controller with its screen showing Reconnecting" width="360" />
+<img width="700" alt="Manba One V2 mod tool" src="https://github.com/user-attachments/assets/8cfd3f2a-763f-4c3c-8671-c62622aab984" />
 
 Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oEKvolv) game controller.
 
