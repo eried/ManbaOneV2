@@ -125,6 +125,9 @@ class Screen:
         self.send(0x0D, [0xAA])                                # menu open: inputs stay off the host
 
     def close_menu(self):
+        if self.calibrating:                                   # Home in the middle of a calibration ends it
+            self.send(0x0B, [0, 0])
+            self.calibrating = False
         self.page, self.stack = "home", []
         self.send(0x0D, [0x00])
 

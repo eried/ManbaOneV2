@@ -154,8 +154,16 @@ class Live:
                                                                     pady=(4, 0))
         self.keys_open = False
         self.root.bind("<F1>", lambda ev: self.toggle_keys())
-        self.root.bind("<KeyPress>", lambda ev: self.keys.add(ev.keysym if len(ev.keysym) > 1 else ev.keysym.lower()))
-        self.root.bind("<KeyRelease>", lambda ev: self.keys.discard(ev.keysym if len(ev.keysym) > 1 else ev.keysym.lower()))
+        self.key_by_code = {}       # physical key -> the name it went down as (Shift can change the keysym)
+        self.root.bind("<KeyPress>", self.key_down)
+        self.root.bind("<KeyRelease>", self.key_up)
+
+    def key_down(self, ev):
+        name = self.key_by_code.setdefault(ev.keycode, ev.keysym if len(ev.keysym) > 1 else ev.keysym.lower())
+        self.keys.add(name)
+
+    def key_up(self, ev):
+        self.keys.discard(self.key_by_code.pop(ev.keycode, ev.keysym if len(ev.keysym) > 1 else ev.keysym.lower()))
 
     def toggle_keys(self):
         self.keys_open = not self.keys_open

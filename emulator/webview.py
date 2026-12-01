@@ -16,6 +16,8 @@ import json
 import sys
 import threading
 import time
+import traceback
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -40,19 +42,28 @@ class Sim:
         self.frame = {}
         self.frame_id = 0
         self.seen = None             # when the page last asked for a frame
+        self.bye = None              # when the page said it was closing (it may be a reload)
+        self.error = None            # the last error in the emulation thread, shown on the page
         self.speed = 1.0
         self.start(updater)
         threading.Thread(target=self.loop, daemon=True).start()
 
     def start(self, updater=None, xcod=None):
+        """Boot a new emulator; only once it has booted does it replace the running one (an error
+        leaves the running one as it was)."""
+        e = Manba(updater, slice_instr=10000, xcod=xcod)
+        e.boot()
+        scr = Screen(e)
         with self.lock:
-            self.updater = updater
-            self.e = Manba(updater, slice_instr=10000, xcod=xcod)
-            self.e.boot()
-            self.scr = Screen(self.e)
-            self.usb = None
+            self.updater, self.e, self.scr, self.usb, self.error = updater, e, scr, None, None
 
     def apply(self):
+        try:
+            self._apply()
+        except (TypeError, ValueError, KeyError, AttributeError) as error:   # a malformed input from the page
+            self.error = f"input ignored: {error}"
+
+    def _apply(self):
         e, inp = self.e, self.inputs
         e.release()
         names = [b for b in inp.get("buttons", []) if b in Manba.BUTTONS]
@@ -84,13 +95,18 @@ class Sim:
         while True:
             t0 = time.perf_counter()
             with self.lock:
-                self.apply()
-                for _ in range(2):
-                    self.e.run_ms(10)
-                    self.scr.update()
-                if time.perf_counter() - last_shot > 0.033:
-                    self.snapshot()
-                    last_shot = time.perf_counter()
+                try:                          # the thread must outlive any error, or the page freezes
+                    self.apply()
+                    for _ in range(2):
+                        self.e.run_ms(10)
+                        self.scr.update()
+                    if time.perf_counter() - last_shot > 0.033:
+                        self.snapshot()
+                        last_shot = time.perf_counter()
+                except Exception:  # noqa: BLE001
+                    self.error = traceback.format_exc().strip().splitlines()[-1]
+                    traceback.print_exc()
+                    time.sleep(0.5)
             time.sleep(max(0.0, 0.02 - (time.perf_counter() - t0)))     # no faster than real time
             now = time.perf_counter()
             self.speed = 0.9 * self.speed + 0.1 * (0.02 / max(now - last, 1e-3))   # 1.0 = real time
@@ -108,7 +124,7 @@ class Sim:
                       "status": {"battery": f[2], "charging": f[3] == 2, "menu_open": bool(f[19] & 1)},
                       "pc": dict(x, buttons=sorted(x["buttons"])) if x else None,
                       "updater": Path(self.updater).name if self.updater else "stock V2.21",
-                      "crashed": e.crashed}
+                      "crashed": e.crashed, "off": e.off, "error": self.error}
 
 
 def model_path(arg):
@@ -124,6 +140,16 @@ def serve(sim, model, port):
         def log_message(self, *a):
             pass
 
+        def ours(self):
+            """Only this page: the Host must be this server (no DNS rebinding), and a request from
+            another site's page is refused (browsers send its Origin with a cross-site POST)."""
+            port = self.server.server_address[1]
+            mine = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            if self.headers.get("Host") not in mine:
+                return False
+            origin = self.headers.get("Origin")
+            return origin is None or origin.split("://", 1)[-1] in mine
+
         def send(self, body, ctype="application/json", code=200):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -133,12 +159,17 @@ def serve(sim, model, port):
             self.wfile.write(body)
 
         def do_GET(self):
+            if not self.ours():
+                return self.send(b"forbidden", "text/plain", 403)
             path = self.path.split("?")[0]
             if path == "/frame":
-                sim.seen = time.time()
+                sim.seen, sim.bye = time.time(), None
                 return self.send(json.dumps(sim.frame).encode())
             if path == "/events":                     # the event log after ?since=N
-                since = int(self.path.split("since=")[1]) if "since=" in self.path else 0
+                try:
+                    since = int(self.path.split("since=")[1]) if "since=" in self.path else 0
+                except ValueError:
+                    since = 0
                 with sim.lock:
                     ev = [{"t": t, "kind": k, "text": x, "n": n} for t, k, x, n in sim.e.events if n > since]
                 return self.send(json.dumps(ev).encode())
@@ -152,18 +183,32 @@ def serve(sim, model, port):
             self.send(f.read_bytes(), TYPES.get(f.suffix, "application/octet-stream"))
 
         def do_POST(self):
+            if not self.ours():
+                return self.send(b"forbidden", "text/plain", 403)
             n = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(n)
             path = self.path.split("?")[0]
             if path == "/input":
-                sim.inputs = json.loads(body)
+                try:
+                    inp = json.loads(body)
+                except ValueError:
+                    inp = None
+                if not isinstance(inp, dict):
+                    return self.send(json.dumps({"error": "not an input object"}).encode(), code=400)
+                sim.inputs = inp
                 return self.send(b"{}")
             if path == "/restart":
-                sim.start(sim.updater)
+                try:
+                    sim.start(sim.updater)
+                except Exception as error:  # noqa: BLE001 - the running emulator stays
+                    return self.send(json.dumps({"error": str(error)}).encode(), code=400)
+                return self.send(b"{}")
+            if path == "/bye":                        # the page is closing or reloading
+                sim.bye = time.time()
                 return self.send(b"{}")
             if path == "/load":                       # an updater .exe uploaded from the page
                 import tempfile
-                name = self.headers.get("X-Name", "updater.exe")
+                name = urllib.parse.unquote(self.headers.get("X-Name", "updater.exe"))
                 tmp = Path(tempfile.gettempdir()) / ("manba_emulator_" + Path(name).name)
                 tmp.write_bytes(body)
                 try:
@@ -208,7 +253,10 @@ def main(argv=None):
     def watchdog():                           # the page was closed: stop (there may be no console)
         while True:
             time.sleep(2)
-            if sim.seen is not None and time.time() - sim.seen > 10:
+            now = time.time()
+            # closed: the page said bye and no frame came since (a reload asks again within a second);
+            # or nothing for a long time (a hidden tab's timers can slow to one a minute)
+            if sim.bye is not None and now - sim.bye > 5 or sim.seen is not None and now - sim.seen > 180:
                 httpd.shutdown()
                 return
     threading.Thread(target=watchdog, daemon=True).start()
