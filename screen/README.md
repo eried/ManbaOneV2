@@ -47,9 +47,11 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
   `d8eda800`) and fills each line with it, through the color table at
   `0x1c1b2` when flag 8 of `0x15438` is set. A fixed background would replace
   that load with `movz r0,#COLOR` (`40 e0` + color, little-endian). Not
-  offered: the next instruction (`40f04b01`) is decoded inconsistently by the
-  pi32v2 module and there is no emulator to confirm which value ends up as the
-  fill color.
+  The next instruction (`40f04b01`) is the parallel form of `movz` (bit 12; the
+  module ignores it): the store after it still saves the loaded color as the
+  fill color, which matches the decompiler. `screen_theme.py --background
+  RRGGBB` makes that patch (G01 V1.93 only, found by its surrounding bytes):
+  EXPERIMENTAL, not run on a screen yet.
 * Containers: UFW (JieLi update file) holding flash images, app area ciphered
   with the chip key, CRC16s.
 * Names for Ghidra: `tools/ghidra/g01_lcd_symbols.txt`.
