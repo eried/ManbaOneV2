@@ -27,6 +27,14 @@ from screen import Screen  # noqa: E402
 KEYS = {"Up": "up", "Down": "down", "Left": "left", "Right": "right", "z": "a", "x": "b", "c": "x",
         "v": "y", "q": "lb", "e": "rb", "BackSpace": "back", "Return": "start", "h": "home", "f": "capture",
         "1": "m1", "2": "m2", "3": "m3", "4": "m4"}
+# what the key reference shows: (key as printed, what it is on the controller)
+KEY_HELP = [("Arrows", "D-pad"), ("Z", "A"), ("X", "B"), ("C", "X"), ("V", "Y"), ("Q", "LB"), ("E", "RB"),
+            ("T", "LT"), ("G", "RT"), ("Backspace", "- (Back)"), ("Enter", "+ (Start)"),
+            ("H", "Home (hold 3 s: menu)"), ("F", "Capture"), ("I J K L", "Left stick"), ("1", "M1"), ("2", "M2"),
+            ("3", "M3"), ("4", "M4")]
+KEY_OF = {"Up": "Arrows", "Down": "Arrows", "Left": "Arrows", "Right": "Arrows", "BackSpace": "Backspace",
+          "Return": "Enter", "i": "I J K L", "j": "I J K L", "k": "I J K L", "l": "I J K L",
+          **{c: c.upper() for c in "zxcvqetghf"}}
 XI_BUTTONS = {0x0001: "up", 0x0002: "down", 0x0004: "left", 0x0008: "right", 0x0010: "start", 0x0020: "back",
               0x0040: "ls", 0x0080: "rs", 0x0100: "lb", 0x0200: "rb", 0x0400: "home", 0x1000: "a",
               0x2000: "b", 0x4000: "x", 0x8000: "y"}
@@ -101,10 +109,37 @@ class Live:
         ttk.Button(bar, text="Restart", command=self.start).pack(side="left", padx=6)
         ttk.Checkbutton(bar, text="Plugged into a PC (XInput)", variable=self.pc,
                         command=self.plug).pack(side="left", padx=6)
-        self.status = ttk.Label(top, foreground="#555", justify="left")
-        self.status.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        line = ttk.Frame(top)
+        line.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.source = ttk.Label(line, foreground="#0050c0", cursor="hand2", font=("Segoe UI", 9, "underline"))
+        self.source.pack(side="left", anchor="n")
+        self.source.bind("<Button-1>", lambda ev: self.toggle_keys())
+        self.status = ttk.Label(line, foreground="#555", justify="left")
+        self.status.pack(side="left", anchor="n", padx=(10, 0))
+        # the key reference, opened from the input label or F1; a held key lights up
+        self.keys_box = ttk.Frame(top)
+        self.key_cells = {}
+        for k, (key, name) in enumerate(KEY_HELP):
+            cell = tk.Label(self.keys_box, text=key, width=10, relief="groove", bg="#f4f4f4",
+                            font=("Segoe UI", 9, "bold"))
+            cell.grid(row=k % 9, column=(k // 9) * 2, sticky="ew", padx=(0, 4), pady=1)
+            ttk.Label(self.keys_box, text=name, foreground="#555", width=22).grid(
+                row=k % 9, column=(k // 9) * 2 + 1, sticky="w", padx=(0, 14))
+            self.key_cells[key] = cell
+        ttk.Label(self.keys_box, text="M1-M4 never reach a PC in any mode, so they are keys even with a pad. "
+                  "F1 opens or closes this.", foreground="#888").grid(row=9, column=0, columnspan=6, sticky="w",
+                                                                    pady=(4, 0))
+        self.keys_open = False
+        self.root.bind("<F1>", lambda ev: self.toggle_keys())
         self.root.bind("<KeyPress>", lambda ev: self.keys.add(ev.keysym if len(ev.keysym) > 1 else ev.keysym.lower()))
         self.root.bind("<KeyRelease>", lambda ev: self.keys.discard(ev.keysym if len(ev.keysym) > 1 else ev.keysym.lower()))
+
+    def toggle_keys(self):
+        self.keys_open = not self.keys_open
+        if self.keys_open:
+            self.keys_box.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        else:
+            self.keys_box.grid_forget()
 
     def start(self):
         self.e = Manba(self.updater, slice_instr=10000)
@@ -174,8 +209,14 @@ class Live:
         x = e.xinput() if self.pc.get() else None
         pc = ("PC sees: " + (", ".join(sorted(x["buttons"])) or "no buttons")
               + f"   LX {x['lx']} LY {x['ly']}  RX {x['rx']} RY {x['ry']}  LT {x['lt']} RT {x['rt']}") if x else ""
-        self.status.configure(text=f"{'Pad' if has_pad else 'Keyboard'} input   speed x{self.speed:.2f}   "
-                                   f"time {e.now / 1000:.1f} s   page {self.scr.page}\n{pc}")
+        self.source.configure(text=("Pad" if has_pad else "Keyboard") + " input"
+                              + ("" if self.keys_open else " (keys: F1)"))
+        self.status.configure(text=f"speed x{self.speed:.2f}   time {e.now / 1000:.1f} s   page {self.scr.page}"
+                                   + ("\n" + pc if pc else ""))
+        if self.keys_open:
+            held = {KEY_OF.get(k, k) for k in self.keys}
+            for key, cell in self.key_cells.items():
+                cell.configure(bg="#f0a020" if key in held else "#f4f4f4")
 
 
 def check(updater=None):
