@@ -1802,11 +1802,13 @@ def run_gui():
         can_emulate = emulator_command(Path("x.exe")) is not None
         for value, text in (("start", "&Start the updater"), ("emulator", "Open in the &emulator"),
                             ("folder", "&Open the folder"), ("nothing", "Do &nothing")):
+            if value == "emulator" and not can_emulate:
+                text += " (not found)"
             rb = mnemonic(dlg, ttk.Radiobutton(then, value=value, variable=after), text)
             rb.pack(anchor="w", pady=(2, 0))
             if value == "emulator" and not can_emulate:
                 rb.state(["disabled"])
-                ttk.Label(then, text=f"Needs {EMULATOR_EXE} next to this tool (in the release zip).",
+                ttk.Label(then, text=f"Put {EMULATOR_EXE} (in the release zip) next to this tool.",
                           foreground="#888").pack(anchor="w", padx=(22, 0))
         mode = ttk.Label(f, foreground="#666")
         mode.grid(row=8, column=0, columnspan=2, sticky="w", pady=(2, 12))

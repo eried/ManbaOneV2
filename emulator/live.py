@@ -35,6 +35,28 @@ KEY_HELP = [("Arrows", "D-pad"), ("Z", "A"), ("X", "B"), ("C", "X"), ("V", "Y"),
 KEY_OF = {"Up": "Arrows", "Down": "Arrows", "Left": "Arrows", "Right": "Arrows", "BackSpace": "Backspace",
           "Return": "Enter", "i": "I J K L", "j": "I J K L", "k": "I J K L", "l": "I J K L",
           **{c: c.upper() for c in "zxcvqetghf"}}
+# the screen's corners in tools/data/manba_front.png (566 x 458): top left, top right, bottom right,
+# bottom left; the live screen is warped into them
+PHOTO_SCREEN = [(149, 20), (329, 16), (306, 150), (157, 152)]
+PHOTO_WIDTH = 566
+
+
+def perspective(dst, src):
+    """PIL PERSPECTIVE coefficients mapping output points ``dst`` to input points ``src``."""
+    m = []
+    for (x, y), (u, v) in zip(dst, src):
+        m += [[x, y, 1, 0, 0, 0, -u * x, -u * y, u], [0, 0, 0, x, y, 1, -v * x, -v * y, v]]
+    n = 8                                       # Gaussian elimination with partial pivoting (no numpy)
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(m[r][c]))
+        m[c], m[p] = m[p], m[c]
+        for r in range(n):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                m[r] = [a - f * b for a, b in zip(m[r], m[c])]
+    return [m[k][n] / m[k][k] for k in range(n)]
+
+
 XI_BUTTONS = {0x0001: "up", 0x0002: "down", 0x0004: "left", 0x0008: "right", 0x0010: "start", 0x0020: "back",
               0x0040: "ls", 0x0080: "rs", 0x0100: "lb", 0x0200: "rb", 0x0400: "home", 0x1000: "a",
               0x2000: "b", 0x4000: "x", 0x8000: "y"}
@@ -191,6 +213,23 @@ class Live:
         self.draw(has_pad)
         self.root.after(max(1, int(20 - took * 1000)), self.tick)
 
+    def screen_on_photo(self, photo):
+        """The live screen in the controller picture's screen, in perspective."""
+        from PIL import ImageDraw
+        k = photo.size[0] / PHOTO_WIDTH
+        quad = [(x * k, y * k) for x, y in PHOTO_SCREEN]
+        if getattr(self, "_warp", None) is None or self._warp[0] != photo.size:
+            coeffs = perspective(quad, [(0, 0), (320, 0), (320, 240), (0, 240)])
+            mask = Image.new("L", photo.size, 0)
+            ImageDraw.Draw(mask).polygon(quad, fill=255)
+            self._warp = (photo.size, coeffs, mask)
+        _, coeffs, mask = self._warp
+        flat = self.scr.render()
+        warped = flat.transform(photo.size, Image.PERSPECTIVE, coeffs, Image.BILINEAR)
+        out = photo.copy()
+        out.paste(warped, (0, 0), mask)
+        return out
+
     def draw(self, has_pad):
         img = self.scr.render().resize((480, 360), Image.NEAREST)
         self.screen_img = ImageTk.PhotoImage(img)
@@ -203,6 +242,7 @@ class Live:
         for glow, c in zip(glows, self.e.leds):
             if glow is not None and c != "#000000":
                 out = ImageChops.add(out, ImageChops.multiply(Image.new("RGB", base.size, c), glow))
+        out = self.screen_on_photo(out)
         self.leds_img = ImageTk.PhotoImage(out)
         self.leds_lbl.configure(image=self.leds_img)
         e = self.e
