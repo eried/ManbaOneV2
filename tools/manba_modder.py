@@ -377,12 +377,36 @@ TAB_KEYS = {"Buttons": 1, "Light Show": 2, "Sticks": 1, "Rumble": 2, "Power": 0,
             "Names": 0, "Advanced": 0}     # Alt + the letter at this index opens the tab
 
 
+_CUES = {}      # toplevel -> [(set underline, index)]: shortcut letters, underlined only while Alt is held
+
+
+def alt_cues(win):
+    """The list of underlines ``win`` shows while Alt is held (made on first use)."""
+    import tkinter as tk
+    if str(win) not in _CUES:
+        items = _CUES[str(win)] = []
+
+        def show(on):
+            for set_underline, i in items:
+                try:
+                    set_underline(i if on else -1)
+                except tk.TclError:
+                    pass
+        for key in ("Alt_L", "Alt_R"):
+            win.bind(f"<KeyPress-{key}>", lambda e: show(True), add="+")
+            win.bind(f"<KeyRelease-{key}>", lambda e: show(False), add="+")
+        win.bind("<FocusOut>", lambda e: show(False), add="+")
+    return _CUES[str(win)]
+
+
 def mnemonic(win, widget, text):
-    """Show ``text`` with the letter after & underlined; Alt + that letter clicks ``widget`` in ``win``."""
+    """``text`` with & before a letter: Alt + that letter clicks ``widget`` in ``win``; the letter is
+    underlined while Alt is held."""
     import tkinter as tk
     i = text.find("&")
-    widget.configure(text=text.replace("&", "", 1), underline=i)
+    widget.configure(text=text.replace("&", "", 1), underline=-1)
     if i >= 0:
+        alt_cues(win).append((lambda k, w=widget: w.configure(underline=k), i))
         def fire(e):
             try:
                 if widget.winfo_viewable() and not widget.instate(["disabled"]):
@@ -430,9 +454,9 @@ def run_gui():
     except Exception:
         pass
     root.title(f"Manba One V2 Tool v{VERSION}" + (f" ({BUILD})" if BUILD else ""))
-    tall = min(1180, root.winfo_screenheight() - 60)
+    tall = min(1260, root.winfo_screenheight() - 60)
     root.geometry(f"900x{tall}")
-    root.minsize(860, min(1100, tall))
+    root.minsize(860, min(1160, tall))
     style = ttk.Style()
     try:
         style.theme_use("vista")
@@ -466,7 +490,7 @@ def run_gui():
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=8, pady=(8, 0))
-    notebook.enable_traversal()            # Alt + the underlined letter, Ctrl+Tab
+    notebook.enable_traversal()            # Ctrl+Tab
     canvases = []
     preview = {}                           # "hide" and "show" for the Light Show preview window
 
@@ -482,7 +506,13 @@ def run_gui():
         canvas.configure(yscrollcommand=bar.set)
         canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
-        notebook.add(outer, text=name, underline=TAB_KEYS.get(name, -1))
+        notebook.add(outer, text=name)
+        if name in TAB_KEYS:                   # Alt + a letter of the name opens the tab
+            k = TAB_KEYS[name]
+            alt_cues(root).append((lambda u, tab=outer: notebook.tab(tab, underline=u), k))
+            for key in {name[k].lower(), name[k].upper()}:
+                root.bind(f"<Alt-KeyPress-{key}>", lambda e, tab=outer: (notebook.select(tab), "break")[1],
+                          add="+")
         canvases.append(canvas)
         return body
 
@@ -979,8 +1009,8 @@ def run_gui():
         def show():
             a = anim()
             cur[0] = min(cur[0], len(a["frames"]) - 1)
-            for b, c in zip(swatches, a["frames"][cur[0]]):
-                b.configure(bg=c, activebackground=c)
+            for i, c in enumerate(a["frames"][cur[0]]):
+                draw_cell(i, c, a["menu_color"])
             frame_label.configure(text=f"Frame {cur[0] + 1} of {len(a['frames'])}")
             del_btn.state(["!disabled"] if len(a["frames"]) > 1 else ["disabled"])
             for b in (add_btn, dup_btn):
@@ -1007,14 +1037,8 @@ def run_gui():
             frames()[cur[0]] = list(colors)
             edited()
 
-        def grey(c):
-            v = max(int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16))
-            return f"#{v:02x}{v:02x}{v:02x}"
-
         def set_animation(new, ms=None, fade=None):
             a = anim()
-            if a["menu_color"]:
-                new = [[grey(c) for c in f] for f in new]
             a["frames"] = new[:mods.MAX_FRAMES]
             if ms:
                 a["ms"] = ms
@@ -1024,8 +1048,6 @@ def run_gui():
             edited()
 
         def ask(initial, title_):
-            if anim()["menu_color"]:
-                return "#ffffff"            # the menu color fills it in
             return colorchooser.askcolor(initial, title=title_, parent=root)[1]
 
         # frames
@@ -1062,7 +1084,32 @@ def run_gui():
         # the 10 colors of this frame, as they sit on the grips
         colors_row = ttk.Frame(editor)
         colors_row.grid(row=1, column=0, sticky="w", pady=(10, 0))
-        swatches = [None] * 10
+        swatches = [None] * 10             # canvases: the LED as it lights; with the menu color, its
+        px = root.winfo_fpixels("1i") / 96  # brightness in grey and the frame's own color in a circle
+        cell_w, cell_h = round(38 * px), round(36 * px)
+
+        def draw_cell(i, c, menu):
+            cv = swatches[i]
+            cv.delete("all")
+            v = max(int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16))
+            cv.configure(bg=f"#{v:02x}{v:02x}{v:02x}" if menu else c)
+            if menu:
+                r = round(7 * px)
+                x, y = cell_w - r - round(4 * px), cell_h - r - round(4 * px)
+                ring = "#ffffff" if v < 128 else "#202020"
+                cv.create_oval(x - r, y - r, x + r, y + r, fill=c, outline=ring, width=max(1, round(1.5 * px)))
+                cv.create_text(round(5 * px), round(4 * px), text=f"{round(v * 100 / 255)}%", anchor="nw",
+                               fill=ring, font=("Segoe UI", 7))
+
+        def brighter_step(c):
+            """The next brightness of c, keeping its color: 100, 75, 50, 25, 0 %, then 100 % again."""
+            rgb = [int(c[k:k + 2], 16) for k in (1, 3, 5)]
+            v = max(rgb)
+            levels = [255, 191, 128, 64, 0]
+            nxt = next((l for l in levels if l < v - 2), 255) if v else 255
+            if not v:
+                return "#ffffff"
+            return "#%02x%02x%02x" % tuple(round(x * nxt / v) for x in rgb)
         for g, (label, order) in enumerate((("Left grip, top to bottom", range(5, 10)),
                                             ("Right grip, bottom to top", range(0, 5)))):
             grip = ttk.Frame(colors_row)
@@ -1074,21 +1121,20 @@ def run_gui():
                 cell = ttk.Frame(cells)
                 cell.pack(side="left", padx=(0, 3))
 
-                def pick(i=i):
-                    if anim()["menu_color"]:
-                        levels = ["#ffffff", "#c0c0c0", "#808080", "#404040", "#000000"]
-                        now = frames()[cur[0]][i]
-                        f = list(frames()[cur[0]])
-                        f[i] = levels[(levels.index(now) + 1) % 5] if now in levels else "#ffffff"
+                def pick(e=None, i=i, color=False):
+                    f = list(frames()[cur[0]])
+                    if anim()["menu_color"] and not color:      # click: next brightness
+                        f[i] = brighter_step(f[i])
                         edit_frame(f)
                         return
-                    chosen = colorchooser.askcolor(frames()[cur[0]][i], title=f"LED {i + 1}", parent=root)[1]
+                    chosen = colorchooser.askcolor(f[i], title=f"LED {i + 1}", parent=root)[1]
                     if chosen:
-                        f = list(frames()[cur[0]])
                         f[i] = chosen
                         edit_frame(f)
-                b = tk.Button(cell, width=4, height=2, relief="flat", bd=0, cursor="hand2", command=pick,
-                              highlightthickness=1, highlightbackground="#999")
+                b = tk.Canvas(cell, width=cell_w, height=cell_h, highlightthickness=1, highlightbackground="#999",
+                              cursor="hand2", bd=0)
+                b.bind("<Button-1>", pick)
+                b.bind("<Button-3>", lambda e, i=i: pick(i=i, color=True))
                 b.pack()
                 ttk.Label(cell, text=str(i + 1), foreground="#999").pack()
                 swatches[i] = b
@@ -1182,10 +1228,8 @@ def run_gui():
             ms_label.configure(text=f"{v} ms")
 
         def toggle(key, var):
-            anim()[key] = var.get()
-            if key == "menu_color" and var.get():
-                anim()["frames"] = [[grey(c) for c in f] for f in anim()["frames"]]
-            edited()
+            anim()[key] = var.get()             # with the menu color the frames keep their colors: the
+            edited()                            # controller only takes each LED's brightness
         fade_var = tk.BooleanVar()
         ttk.Checkbutton(opts, text="Smooth fade between frames", variable=fade_var,
                         command=lambda: toggle("fade", fade_var)).grid(row=1, column=0, columnspan=3,
@@ -1193,9 +1237,11 @@ def run_gui():
         menu_var = tk.BooleanVar()
         menu_row = ttk.Frame(opts)
         menu_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        ttk.Checkbutton(menu_row, text="Use the color picked in the controller menu (frames become "
-                        "brightness)", variable=menu_var, command=lambda: toggle("menu_color", menu_var)).pack(
-            side="left")
+        ttk.Checkbutton(menu_row, text="Follow the menu color", variable=menu_var,
+                        command=lambda: toggle("menu_color", menu_var)).pack(anchor="w")
+        ttk.Label(menu_row, text="The LEDs take the color picked in the controller menu and the frames set only "
+                  "how bright. Click an LED for its next brightness; right-click changes its own color.",
+                  foreground="#888", wraplength=wrap - 40, justify="left").pack(anchor="w", padx=(20, 0))
         react_row = ttk.Frame(opts)
         react_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(react_row, text="React to").pack(side="left")
@@ -1330,19 +1376,53 @@ def run_gui():
         tint_row = ttk.Frame(inputs)
         tint_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         ttk.Label(tint_row, text="Menu color", foreground="#555").pack(side="left", padx=(0, 6))
-        tint_btns = {}
+        tr = round(9 * px)                       # circles as in the controller menu; the picked one is
+        step = 2 * tr + round(10 * px)           # bigger, ringed and ticked
+        tint_cv = tk.Canvas(tint_row, width=step * 7, height=2 * tr + round(10 * px), highlightthickness=0,
+                            bg=ttk.Style().lookup("TFrame", "background"))
+        tint_cv.pack(side="left")
+        tint_note = ttk.Label(tint_row, foreground="#888")
+        tint_note.pack(side="left", padx=(6, 0))
+        tint_drawn = [None]
 
-        def show_tints():
-            for name_, b in tint_btns.items():
+        def tint_used():
+            s_ = slot()
+            return s_ in mods.STOCK_LIKE and (not custom[s_].get() or anim()["menu_color"])
+
+        def show_tints(force=True):
+            used = tint_used()
+            key = (used, slot(), tint_name[0], tuple(sorted(menu_map.items())))
+            if key == tint_drawn[0] and not force:
+                return
+            tint_drawn[0] = key
+            tint_cv.delete("all")
+            back = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
+            cy = tr + round(5 * px)
+            for k, name_ in enumerate(mods.MENU_COLORS):
                 c = menu_map.get(name_, MENU_SHOWN[name_])
-                b.configure(bg=c, activebackground=c,
-                            highlightbackground="#0078d4" if name_ == tint_name[0] else "#999",
-                            highlightthickness=2 if name_ == tint_name[0] else 1)
-        for name_ in mods.MENU_COLORS:
-            tint_btns[name_] = tk.Button(tint_row, width=2, relief="flat", bd=0, cursor="hand2",
-                                         command=lambda n=name_: (tint_name.__setitem__(0, n), show_tints()))
-            tint_btns[name_].pack(side="left", padx=1)
-        show_tints()
+                if not used:
+                    c = fx.blend(c, "#d8d8d8", 0.75)
+                cx = step * k + step // 2
+                picked = used and name_ == tint_name[0]
+                r = tr + (round(3 * px) if picked else 0)
+                if picked:
+                    tint_cv.create_oval(cx - r - 3, cy - r - 3, cx + r + 3, cy + r + 3, outline="#1a1a1a",
+                                        width=max(2, round(2 * px)))
+                tint_cv.create_oval(cx - r, cy - r, cx + r, cy + r, fill=c, outline="#ffffff" if picked else "#999")
+                if picked:
+                    rgb = [int(c[j:j + 2], 16) for j in (1, 3, 5)]
+                    ink = "#000000" if 0.3 * rgb[0] + 0.6 * rgb[1] + 0.1 * rgb[2] > 140 else "#ffffff"
+                    tint_cv.create_line(cx - r * 0.45, cy, cx - r * 0.1, cy + r * 0.4, cx + r * 0.5, cy - r * 0.4,
+                                        fill=ink, width=max(2, round(2 * px)))
+            tint_cv.configure(cursor="hand2" if used else "")
+            tint_note.configure(text="" if used else "Multicolor mode" if slot() not in mods.STOCK_LIKE
+                                else "the animation has its own colors")
+
+        def pick_tint(e):
+            if tint_used():
+                tint_name[0] = list(mods.MENU_COLORS)[max(0, min(6, e.x // step))]
+                show_tints()
+        tint_cv.bind("<Button-1>", pick_tint)
         tint_hooks.append(show_tints)
 
         def fit_screen():          # keep the bigger window on the screen
@@ -1437,6 +1517,7 @@ def run_gui():
             else:
                 colors = stock_colors(s, t, tint(), speeds[speed_box.current()])
                 pv_title.configure(text=f"{tab_names[s]}: stock")
+            show_tints(force=False)
             k = 1 if compact.get() else 2
             if k not in views:
                 views[k] = led_views(300 * k)
