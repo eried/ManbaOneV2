@@ -13,8 +13,11 @@ From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
 
 * `ManbaOne_V2.21_macro_passthrough.exe`: V2.21 where buttons still reach the
   PC/console while the menu is open, so macros play while you record them.
-* `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`: turbo speed, trigger point,
-  rumble, auto power-off, polling, names, LEDs.
+* `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`: builds your own updater:
+  * Light Show: an animation per LED mode and color, 50 effects, 16 themes,
+    lights that react to triggers, sticks, buttons or the battery;
+  * buttons, sticks, rumble, power, polling and names;
+  * Screen: themes for a screen firmware file (the Manba's needs a dump first).
 * `ManbaOne_V2.21_modded_to_update_already_updated.exe`: back to stock.
 
 ## Flash
@@ -33,5 +36,7 @@ More in [updater/README.md](updater/README.md). Tools and source:
 - [x] Decode and rebuild the main firmware
 - [x] Send keypresses when recording macro
 - [x] Modder tool with tunable settings
+- [x] Custom LED animations and themes (Light Show)
+- [x] Screen themes: recolor and replace pictures (proven on the G01 screen firmware)
 - [ ] Change permanent image while using (needs the screen chip, see [screen/README.md](screen/README.md))
 - [ ] Change boot image (same)

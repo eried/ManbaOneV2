@@ -52,6 +52,11 @@ python tools\firmware_tool.py screen-unpack lcd193.ufw lcd_out               # s
 * `screen_theme.py`: recolors or replaces every screen picture of a screen
   firmware or dump (themes for the screen, see [screen/README.md](../screen/README.md)).
 
+## Tests
+
+`python -m unittest discover tests`: patch sites, round trips, every theme, the LED
+engine in a small RV32IM interpreter, screen themes. CI runs them on every push.
+
 ## Decompiling
 
 See [ghidra/README.md](ghidra/README.md).

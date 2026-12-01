@@ -1,0 +1,19 @@
+name: Tests
+
+# Firmware mods, LED engine (RV32IM interpreter vs model) and screen themes.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pillow
+      - run: python -m unittest discover tests -v
