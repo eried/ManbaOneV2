@@ -453,7 +453,7 @@ for _m in MODS:
         _m.default = {"frames": [list(STOCK_PATTERN)], "ms": 200, "fade": False, "menu_color": False,
                       "react": "none"}
 BY_KEY = {m.key: m for m in MODS}
-GROUPS = ["Buttons", "Light Show", "Sticks", "Rumble", "Power", "Connection", "Names", "Advanced", "Screen"]
+GROUPS = ["Buttons", "Light Show", "Sticks", "Rumble", "Power", "Connection", "Names", "Advanced"]
 
 LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
 LED_BLOCK_LEN = 134

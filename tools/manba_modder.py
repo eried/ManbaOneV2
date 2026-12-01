@@ -32,7 +32,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -50,6 +50,7 @@ STOCK_SHA256 = "8ee648c9d5edbc34632089fef045205fa88e7ad1cae28e077c879b54e1f59f84
 RECOVERY = "ManbaOne_V2.21_modded_to_update_already_updated.exe"
 PROTECTED = {"ManbaOne_V2.21.exe", "ManbaOne_V2.21_macro_passthrough.exe", RECOVERY}
 ISSUES = "https://github.com/eried/ManbaOneV2/issues"
+SCREEN_README = "https://github.com/eried/ManbaOneV2/blob/main/screen/README.md"
 DOWNLOAD_PAGE = "https://www.manba.cc/pages/manba-one-connection-of-switch2"
 DOWNLOAD_FOLDER = "https://drive.google.com/drive/folders/1xQXh8jabB7FnKUf2rDNfSlkkE3Q-S1qu"
 GET_IT = (f"Get ManbaOne_V2.21.exe from this repository (updater folder), Manba's page "
@@ -67,7 +68,7 @@ def _glow(size, segments, core=4, halo=7, strength=2.5):
     m = Image.new("L", size, 0)
     d = ImageDraw.Draw(m)
     for x0, y0, x1, y1 in segments:
-        d.line([(x0, y0), (x1, y1)], fill=255, width=core)
+        d.line([(x0, y0), (x1, y1)], fill=255, width=round(core))
         for x, y in ((x0, y0), (x1, y1)):
             d.ellipse([x - core / 2, y - core / 2, x + core / 2, y + core / 2], fill=255)
     sharp = m.filter(ImageFilter.GaussianBlur(1))
@@ -97,7 +98,8 @@ def _front(width):
         down = grip[j + 1] if j < 4 else (2 * x - grip[3][0], 2 * y - grip[3][1])
         a = (x + (up[0] - x) * 0.42, y + (up[1] - y) * 0.42)
         b = (x + (down[0] - x) * 0.42, y + (down[1] - y) * 0.42)
-        glows.append(_glow(size, [(a[0], a[1], b[0], b[1])], core=5, halo=6, strength=2.4))
+        glows.append(_glow(size, [(a[0], a[1], b[0], b[1])], core=5 * width / 300, halo=6 * width / 300,
+                           strength=2.4))
     return im.resize(size, Image.LANCZOS), glows
 
 
@@ -113,7 +115,8 @@ def _photo(width):
     for n in range(5):
         t0, t1 = 0.2 * n + 0.03, 0.2 * n + 0.17
         glows.append(_glow(size, [((ax + (bx - ax) * t0) * f, (ay + (by - ay) * t0) * f,
-                                   (ax + (bx - ax) * t1) * f, (ay + (by - ay) * t1) * f)]))
+                                   (ax + (bx - ax) * t1) * f, (ay + (by - ay) * t1) * f)],
+                           core=4 * width / 300, halo=7 * width / 300))
     return im.resize(size, Image.LANCZOS), glows + [None] * 5
 
 
@@ -399,6 +402,10 @@ def run_gui():
                     font=("Segoe UI", 9, "underline"))
     link.pack(side="right")
     link.bind("<Button-1>", lambda e: webbrowser.open(ISSUES))
+    screen_link = tk.Label(warn, text="Screen research", bg=bar_bg, fg="#003f9e", cursor="hand2",
+                           font=("Segoe UI", 9, "underline"))
+    screen_link.pack(side="right", padx=(0, 14))
+    screen_link.bind("<Button-1>", lambda e: webbrowser.open(SCREEN_README))
     src = tk.StringVar(value=str(STOCK_UPDATER))
     out_dir = tk.StringVar(value=str(OUT_DIR))
 
@@ -626,7 +633,7 @@ def run_gui():
             if e is not None:
                 theme_open[0] = not theme_open[0]
             theme_toggle.configure(text=("▾" if theme_open[0] else "▸")
-                                   + " Themes: set all four light modes at once")
+                                   + " Themes")
             if theme_open[0]:
                 theme_body.grid(row=2, column=0, sticky="ew", pady=(4, 0))
             else:
@@ -770,6 +777,7 @@ def run_gui():
         tabs.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         pages = {}
         checks = {}
+        stock_rows = {}
         speeds = mods.RAINBOW_SPEEDS
         speed_box = None
         for slot in slots:
@@ -782,11 +790,11 @@ def run_gui():
                                   command=lambda slot=slot: customize(slot))
             chk.pack(side="left")
             checks[slot] = chk
-            info = ttk.Label(top, text=stock_info[slot], foreground="#555")
-            info.pack(side="left", padx=(16, 0))
+            stock_rows[slot] = stock_row = ttk.Frame(top)       # shown only while the stock effect runs
+            ttk.Label(stock_row, text=stock_info[slot], foreground="#555").pack(side="left", padx=(16, 0))
             if slot == "led_breathe_multi":
-                ttk.Label(top, text="Speed:", foreground="#555").pack(side="left", padx=(16, 4))
-                speed_box = ttk.Combobox(top, values=mods.BY_KEY["rainbow_speed"].labels, width=14,
+                ttk.Label(stock_row, text="Rainbow speed:", foreground="#555").pack(side="left", padx=(16, 4))
+                speed_box = ttk.Combobox(stock_row, values=mods.BY_KEY["rainbow_speed"].labels, width=14,
                                          state="readonly")
                 speed_box.pack(side="left")
                 speed_box.current(0)
@@ -820,13 +828,18 @@ def run_gui():
             s = slot()
             for i, sl in enumerate(slots):
                 tabs.tab(i, text=tab_names[sl] + (" *" if custom[sl].get() else ""))
-            fx_box.grid(in_=pages[s], row=1, column=0, sticky="ew", pady=(10, 0))
-            fx_box.lift()
+                if custom[sl].get():
+                    stock_rows[sl].pack_forget()
+                else:
+                    stock_rows[sl].pack(side="left")
             pages[s].columnconfigure(0, weight=1)
             if custom[s].get():
+                fx_box.grid(in_=pages[s], row=1, column=0, sticky="ew", pady=(10, 0))
+                fx_box.lift()
                 editor.grid(in_=pages[s], row=2, column=0, sticky="nw", pady=(12, 0))
                 editor.lift()
             else:
+                fx_box.grid_forget()
                 editor.grid_forget()
             show()
             show_params()
@@ -1075,7 +1088,8 @@ def run_gui():
         except tk.TclError:
             pass
         pw.withdraw()
-        views = led_views(300)
+        views = {1: led_views(300)}          # by size; 2x is made the first time it is picked
+        big = tk.BooleanVar(value=False)
         view = tk.StringVar(value="Front")
         body = ttk.Frame(pw, padding=8)
         body.pack()
@@ -1085,7 +1099,7 @@ def run_gui():
         pv.pack(anchor="w", pady=(4, 0))
         row_ = ttk.Frame(body)
         row_.pack(anchor="w", pady=(6, 0))
-        for name in views:
+        for name in views[1]:
             ttk.Radiobutton(row_, text=name, value=name, variable=view).pack(side="left", padx=(0, 8))
         playing = tk.BooleanVar(value=True)
         ttk.Checkbutton(row_, text="Play", variable=playing).pack(side="left", padx=(8, 0))
@@ -1106,6 +1120,14 @@ def run_gui():
         tint_btn = tk.Button(tint_row, width=3, relief="flat", bd=0, bg=tint[0], activebackground=tint[0],
                              highlightthickness=1, highlightbackground="#999", command=pick_tint, cursor="hand2")
         tint_btn.pack(side="left", padx=(8, 0))
+        ttk.Checkbutton(tint_row, text="2x size", variable=big).pack(side="left", padx=(16, 0))
+
+        def fit_screen():          # keep the bigger window on the screen
+            pw.update_idletasks()
+            right = pw.winfo_screenwidth() - pw.winfo_width() - 8
+            if pw.winfo_x() > right:
+                pw.geometry(f"+{max(0, right)}+{pw.winfo_y()}")
+        big.trace_add("write", lambda *_: root.after(150, fit_screen))
 
         # inputs: simulated until More is opened, then set by hand
         level = {k: tk.IntVar(value=v) for k, v in (("lt", 0), ("rt", 0), ("ls", 0), ("rs", 0), ("battery", 60))}
@@ -1173,7 +1195,10 @@ def run_gui():
             else:
                 colors = stock_colors(s, t, tint[0], speeds[speed_box.current()])
                 pv_title.configure(text=f"{tab_names[s]}: stock")
-            base, glows = views[view.get()]
+            k = 2 if big.get() else 1
+            if k not in views:
+                views[k] = led_views(300 * k)
+            base, glows = views[k][view.get()]
             out = base
             for glow, c in zip(glows, colors):
                 if glow is not None and c != "#000000":
@@ -1188,136 +1213,6 @@ def run_gui():
 
     led_refresh = build_lights(group_frames["Light Show"])
 
-    # ------------------------------------------------------------------ Screen tab
-    def build_screen(parent):
-        import screen_theme
-        bold = ("Segoe UI", 10, "bold")
-        ttk.Label(parent, text="Screen themes recolor every picture of a screen firmware, or swap in your own. "
-                  "They need the screen firmware file: the Manba's is not available yet (it needs a dump "
-                  "from the screen chip, see screen/README.md); the Anbernic RG G01's public .ufw works.",
-                  foreground="#555", wraplength=wrap, justify="left").grid(row=0, column=0, sticky="w")
-        ttk.Label(parent, text="Never flash a G01 screen firmware to a Manba. Nothing here is sent to a device.",
-                  foreground="#b00020", font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=(4, 10))
-        form = ttk.Frame(parent)
-        form.grid(row=2, column=0, sticky="w")
-        source = tk.StringVar()
-        ttk.Label(form, text="Screen firmware").grid(row=0, column=0, sticky="w")
-        ttk.Entry(form, textvariable=source, width=62).grid(row=0, column=1, sticky="w", padx=6)
-        ttk.Button(form, text="...", width=3, command=lambda: source.set(filedialog.askopenfilename(
-            title="Screen firmware (.ufw or flash dump)", filetypes=[("Screen firmware", "*.ufw *.bin"),
-                                                                     ("All files", "*.*")]) or source.get())).grid(
-            row=0, column=2)
-        themes = list(screen_theme.THEMES) + ["hue"]
-        labels = [f"{n}: {screen_theme.THEMES[n][0]}" for n in screen_theme.THEMES] + ["hue: rotate every color"]
-        ttk.Label(form, text="Theme").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        theme_box = ttk.Combobox(form, values=labels, width=40, state="readonly")
-        theme_box.grid(row=1, column=1, sticky="w", padx=6, pady=(8, 0))
-        theme_box.current(0)
-        hue = tk.IntVar(value=120)
-        hue_row = ttk.Frame(form)
-        hue_row.grid(row=2, column=1, sticky="w", padx=6, pady=(4, 0))
-        ttk.Label(hue_row, text="Hue rotation").pack(side="left")
-        ttk.Scale(hue_row, from_=0, to=359, length=200, variable=hue,
-                  command=lambda v: hue_lbl.configure(text=f"{int(float(v))} deg")).pack(side="left", padx=6)
-        hue_lbl = ttk.Label(hue_row, text="120 deg", width=8)
-        hue_lbl.pack(side="left")
-        pictures = tk.StringVar()
-        ttk.Label(form, text="Own pictures").grid(row=3, column=0, sticky="w", pady=(8, 0))
-        ttk.Entry(form, textvariable=pictures, width=62).grid(row=3, column=1, sticky="w", padx=6, pady=(8, 0))
-        ttk.Button(form, text="...", width=3, command=lambda: pictures.set(filedialog.askdirectory(
-            title="Folder of NUMBER.png pictures") or pictures.get())).grid(row=3, column=2, pady=(8, 0))
-        ttk.Label(form, text="Optional: NUMBER.png replaces picture NUMBER (numbers from screen-unpack).",
-                  foreground="#888").grid(row=4, column=1, sticky="w", padx=6)
-        actions = ttk.Frame(parent)
-        actions.grid(row=3, column=0, sticky="w", pady=(10, 0))
-        preview = ttk.Frame(parent)
-        preview.grid(row=4, column=0, sticky="w", pady=(10, 0))
-        state = {"images": None, "app_of": None, "photos": []}
-
-        def choice():
-            name = themes[theme_box.current()]
-            return (None, hue.get()) if name == "hue" else (name, None)
-
-        def load_images(path):
-            import screen_images
-            import screen_tool
-            if state["app_of"] != path:
-                _, app, _ = screen_tool.read_firmware(Path(path).read_bytes())
-                state["images"], state["app_of"] = screen_images.find_images(app), path
-            return state["images"]
-
-        def show_preview(images, error):
-            from PIL import Image, ImageTk
-            import screen_images
-            for w in preview.winfo_children():
-                w.destroy()
-            state["photos"].clear()
-            if error is not None:
-                ttk.Label(preview, text=f"Could not read it: {error}", foreground="#b00020").grid(row=0, column=0)
-                return
-            name, deg = choice()
-            fn = screen_theme.theme_function(name, deg)
-            def colored(img):        # pixels a theme can change: neither grey nor nearly black
-                import colorsys
-                n = 0
-                for v in set(img["pixels"]):
-                    r, g, b = (c / 255 for c in screen_images.rgb565_to_rgb(v))
-                    h, sat, val = colorsys.rgb_to_hsv(r, g, b)
-                    n += sat >= 0.15 and val >= 0.08
-                return n * min(img["width"] * img["height"], 20000)
-            ranked = sorted(range(len(images)), key=lambda n: -colored(images[n]))
-            shown = [n for n in ranked if screen_theme.themed_picture(images[n], fn) is not None][:6]
-            ttk.Label(preview, text=f"{len(images)} pictures. The most colorful ones, before and after:",
-                      foreground="#555").grid(row=0, column=0, columnspan=4, sticky="w")
-            for k, n in enumerate(shown):
-                img = images[n]
-                before = Image.new("RGB", (img["width"], img["height"]))
-                before.putdata([screen_images.rgb565_to_rgb(v) for v in img["pixels"]])
-                after = screen_theme.themed_picture(img, fn)
-                for j, pic in enumerate((before, after)):
-                    pic = pic.copy()
-                    pic.thumbnail((190, 140))
-                    photo = ImageTk.PhotoImage(pic)
-                    state["photos"].append(photo)
-                    tk.Label(preview, image=photo, bd=0, bg="#16181d").grid(
-                        row=1 + (k // 2), column=(k % 2) * 2 + j, padx=2, pady=2)
-
-        def do_preview():
-            path = source.get()
-            if not path:
-                messagebox.showinfo("Screen themes", "Pick a screen firmware file first.", parent=root)
-                return
-            run_busy([root], actions, lambda: load_images(path), show_preview)
-
-        def do_save():
-            path = source.get()
-            if not path:
-                messagebox.showinfo("Screen themes", "Pick a screen firmware file first.", parent=root)
-                return
-            out = filedialog.asksaveasfilename(title="Save themed screen firmware", defaultextension=Path(path).suffix,
-                                               initialfile=f"{Path(path).stem}_themed{Path(path).suffix}")
-            if not out:
-                return
-            out = free_name(Path(out))
-            name, deg = choice()
-
-            def work():
-                data, report, _, _ = screen_theme.make_theme(Path(path).read_bytes(), name, deg,
-                                                             pictures.get() or None)
-                out.write_bytes(data)
-                return len(report)
-
-            def done(count, error):
-                if error is not None:
-                    messagebox.showerror("Not saved", str(error), parent=root)
-                    return
-                say(f"Wrote {out}: {count} pictures changed, every checksum fixed and every picture verified.\n"
-                    "Never flash a G01 screen firmware to a Manba.\n")
-            run_busy([root], actions, work, done)
-        ttk.Button(actions, text="Preview", command=do_preview).pack(side="left")
-        ttk.Button(actions, text="Save themed file...", command=do_save).pack(side="left", padx=(6, 0))
-
-    build_screen(group_frames["Screen"])
 
 
     def get_values():
