@@ -126,6 +126,15 @@ Checked and ruled out (2026-12-01):
 3. Only then: jl-uboot-tool `read` (never write/erase), and `tools/jieli.py`
    on the dump.
 
+Why the main chip cannot dump the screen on its own: the JieLi ROM has a UART
+bootloader, entered with the key 0x68AF on the screen chip's PB5 at power-up,
+then a loader is uploaded at 9600 baud
+([kagaimiq](https://kagaimiq.github.io/jielie/isp/uart/uart-key.html)). No
+read command is documented after that, it needs the screen chip power-cycled
+while the key is sent (the main chip's PF1 is the shared power latch, not a
+screen switch), and the link may not even use the screen chip's PB5. The USB
+route below has a working read tool.
+
 What is left needs the hardware, best first:
 
 1. Listen: RX of a 3.3 V USB-serial adapter on TX1, then RX1, at 115200

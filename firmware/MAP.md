@@ -295,7 +295,9 @@ cfg 0x500.
   `0x17da8` [I: maybe per-LED scaling] → output buffer 0x10fe4.
 * `led_task` 0x10013cc8:
   * the LED peripheral is initialized after 0x32 passes (0x10013ce0);
-  * charging state (`0x12614==3`) → all off;
+  * system state `0x12614 == 3` → all off and LED power off. The state is 1 from boot
+    (0x10012510) and 3 when turning off: next to the shutdown request (0x10004592) and when
+    VBUS appears while off (0x1000e898). It is the off state, not charging;
   * a status color from `0x17e54` (indices 2/5/7);
   * calibration active (`0x1232a` / `0x111dd`) → all white;
   * host flag C9 → color cycle through the table, step every 0x12c, period 0x833;
