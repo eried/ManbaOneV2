@@ -25,6 +25,11 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
 ```
 
 * Both also take a raw flash dump (for a future Manba dump).
+* `tools\screen_theme.py lcd.ufw themed.ufw --theme ocean --sheet ocean.png`
+  recolors every picture at once (ocean, forest, sunset, candy, christmas,
+  halloween, neon, mono, or `--hue DEGREES`) and takes `--images FOLDER` with
+  `NUMBER.png` pictures. Greys and text stay; a recolored picture always fits
+  its slot. Ready for the Manba dump.
 * A new picture must fit the old one's bytes; colors are reduced if not.
 * Rebuilding without changes gives a byte-identical file.
 * `samples/screen` has test pictures (`tools\make_sample_images.py`).
