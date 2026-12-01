@@ -7,3 +7,4 @@ tools/_build.py
 __pycache__/
 emulator/web/model.glb
 .playwright-mcp/
+shots/

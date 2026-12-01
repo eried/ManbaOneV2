@@ -64,6 +64,7 @@ class Machine:
         uc.hook_add(UC_HOOK_MEM_INVALID, self._bad_access)
         uc.hook_add(UC_HOOK_INTR, self._trap)
         self.custom_ops = {}
+        self.fault = None
         self.rom_funcs = dict(ROM_FUNCS)   # this machine's ROM stand-ins (address -> fn(machine))
         self.rom_calls = {}
         self.rom_trace = None      # a list to record every ROM call (addr, ra, a0-a5)
@@ -81,7 +82,10 @@ class Machine:
         return bytes(self.uc.mem_read(addr, n))
 
     def write(self, addr, data):
-        self.uc.mem_write(addr, bytes(data))
+        data = bytes(data)
+        self.uc.mem_write(addr, data)
+        if data:                                 # code already translated there must be redone
+            self.uc.ctl_remove_cache(addr, addr + len(data))
 
     def u8(self, addr):
         return self.read(addr, 1)[0]
@@ -150,6 +154,11 @@ class Machine:
         b = self.uc.reg_read(REG[names[rs2]]) if rs2 else 0
         key = (op, f3, f7)
         fn = CUSTOM_OPS.get(key)
+        custom = op == 0x57 or (op == 0x33 and f7 not in (0x00, 0x01, 0x20))   # Bluetrum's own encodings
+        if fn is None and not custom:            # a real illegal instruction: the firmware crashed
+            self.fault = f"illegal instruction {w:08x} at {pc:#x}"
+            uc.emu_stop()
+            return
         self.custom_ops[key] = self.custom_ops.get(key, 0) + 1
         if fn is None:
             if self.custom_ops[key] == 1:
@@ -184,6 +193,8 @@ class Machine:
             self.uc.emu_start(start, until if until is not None else 0xFFFFFFFF, count=count)
         except UcError as e:
             raise Halt(f"{e} at pc {self.reg('pc'):#x} ra {self.reg('ra'):#x}") from None
+        if self.fault:
+            raise Halt(self.fault)
 
     def call(self, addr, *args, count=5_000_000):
         """Call a firmware function as the CPU would and return a0 (registers other than a0-a7,

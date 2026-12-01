@@ -41,6 +41,17 @@ The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the
 it the page shows the screen flat. `web/rig.json` says where its screen, buttons and LEDs are
 (`web/make_rig.py` makes it from the model). three.js 0.160 is in `web/vendor` (MIT).
 
+## Event log and console
+
+The emulator keeps a timed log of what the controller does (`monitor.py`): what the PC gets and what
+is held back (with the menu open, or by a mod), what the screen sends, the LED mode and color,
+rumble strength (the motors' duty, inverted: `0x1ff - 2 x level`), macros starting and ending,
+turbo, charging, the firmware switching itself off, a main loop that stops passing (the real
+chip's watchdog would reset it) and crashes (an illegal instruction or bad memory access stops the
+CPU and is logged; the emulator itself goes on). The 3D view shows it in a console (` or the
+panel), `run.py --events` prints it, `--repl` answers with the new events of each step, and
+scenarios check it (`event`, `no_event`, `healthy`).
+
 ## Terminal mode and scenarios (automated tests)
 
 `python emulator/run.py tests/scenarios/*.json` runs scenarios without a window and exits 0 if every

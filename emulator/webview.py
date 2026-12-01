@@ -105,7 +105,8 @@ class Sim:
                       "speed": round(self.speed, 2), "screen": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
                       "status": {"battery": f[2], "charging": f[3] == 2, "menu_open": bool(f[19] & 1)},
                       "pc": dict(x, buttons=sorted(x["buttons"])) if x else None,
-                      "updater": Path(self.updater).name if self.updater else "stock V2.21"}
+                      "updater": Path(self.updater).name if self.updater else "stock V2.21",
+                      "crashed": e.crashed}
 
 
 def model_path(arg):
@@ -134,6 +135,11 @@ def serve(sim, model, port):
             if path == "/frame":
                 sim.seen = time.time()
                 return self.send(json.dumps(sim.frame).encode())
+            if path == "/events":                     # the event log after ?since=N
+                since = int(self.path.split("since=")[1]) if "since=" in self.path else 0
+                with sim.lock:
+                    ev = [{"t": t, "kind": k, "text": x, "n": n} for t, k, x, n in sim.e.events if n > since]
+                return self.send(json.dumps(ev).encode())
             if path == "/model.glb":
                 if model is None:
                     return self.send(b"no model", "text/plain", 404)
@@ -172,8 +178,14 @@ def serve(sim, model, port):
                 return self.send(b"{}")
             self.send(b"not found", "text/plain", 404)
 
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    return httpd
+    class Server(http.server.ThreadingHTTPServer):
+        allow_reuse_address = False           # Windows would let a second emulator share the port
+    for p in range(port, port + 20):          # the next free port if this one is taken
+        try:
+            return Server(("127.0.0.1", p), Handler)
+        except OSError:
+            continue
+    raise OSError(f"no free port from {port}")
 
 
 def main(argv=None):
@@ -186,7 +198,7 @@ def main(argv=None):
     sim = Sim(a.updater)
     model = model_path(a.model)
     httpd = serve(sim, model, a.port)
-    url = f"http://127.0.0.1:{a.port}/"
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"Manba One V2 emulator: {url}" + ("" if model else "  (no 3D model found: flat view)"), flush=True)
     if not a.no_browser:
         webbrowser.open(url)

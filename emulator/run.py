@@ -73,9 +73,11 @@ def words(line):
     raise ValueError(f"unknown command {cmd!r}")
 
 
-def state(r, checks=()):
+def state(r, checks=(), since=None):
     e = r.e
     out = {"t": e.now, "leds": e.leds, "page": r.screen.page}
+    if since is not None:
+        out["events"] = [{"t": t, "kind": k, "text": x} for t, k, x, n in e.events if n > since]
     if e.m.u8(0x1101B) == 4:
         x = e.xinput()
         out["xinput"] = dict(x, buttons=sorted(x["buttons"]))
@@ -100,8 +102,9 @@ def repl(fw):
                 continue
             st = json.loads(line) if line.startswith("{") else words(line)
             before = len(r.results)
+            seen = r.e.monitor.seq
             r.step(len(r.results), st)
-            print(json.dumps(state(r, r.results[before:])), flush=True)
+            print(json.dumps(state(r, r.results[before:], seen)), flush=True)
         except Exception as error:  # the session goes on after a bad line
             print(json.dumps({"error": str(error)}), flush=True)
 
@@ -113,6 +116,8 @@ def main(argv=None):
     ap.add_argument("--firmware", help="for --repl: stock, an updater .exe or a settings .json")
     ap.add_argument("--quiet", action="store_true", help="only the verdicts")
     ap.add_argument("--json", action="store_true", help="one JSON result per scenario")
+    ap.add_argument("--events", action="store_true", help="also print the event log (what reached the PC, the screen "
+                                                          "link, LEDs, rumble, macros, crashes)")
     a = ap.parse_args(argv)
     if a.repl:
         repl(a.firmware)
@@ -125,8 +130,12 @@ def main(argv=None):
         log = (lambda line: None) if (a.quiet or a.json) else print
         ok, r = scenario.run_file(path, log=log)
         all_ok &= ok
+        if a.events and not a.json:
+            for t, kind, text, _ in r.e.events:
+                print(f"  {t:7d} ms  {kind:7s} {text}")
         if a.json:
             print(json.dumps({"scenario": path, "ok": ok, "t": r.e.now, "leds": r.e.leds,
+                              "events": [{"t": t, "kind": k, "text": x} for t, k, x, _ in r.e.events] if a.events else None,
                               "checks": [{"step": c[0], "check": c[1], "ok": c[2], "detail": c[3]} for c in r.results]}))
         else:
             fails = [c for c in r.results if not c[2]]

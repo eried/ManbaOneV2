@@ -110,10 +110,11 @@ def main(path):
 
     # LEDs: the light bars on the grips' outer edges, 5 each: LEDs 6-10 left grip from the shoulder
     # toward the player, LEDs 1-5 right grip from the player toward the shoulder (as the firmware counts)
-    def edge(side, z):
+    def edge(side, z):                     # the upper outer rim at this depth (seen from above)
         near = P[np.abs(P[:, 2] - z) < 0.01]
-        k = near[:, 0].argmin() if side < 0 else near[:, 0].argmax()
-        return near[k]
+        x_out = near[:, 0].min() if side < 0 else near[:, 0].max()
+        rim = near[np.abs(near[:, 0] - x_out) < 0.02]
+        return rim[rim[:, 1].argmax()]
     zs = np.linspace(0.0, 0.24, 5)
     right = [r4(edge(1, z)) for z in zs[::-1]]
     left = [r4(edge(-1, z)) for z in zs]
@@ -135,9 +136,9 @@ def main(path):
     u, v = (pts - c0) @ ax, (pts - c0) @ ay
     lo_u, hi_u = np.percentile(u, [1, 99])
     lo_v, hi_v = np.percentile(v, [1, 99])
-    h = (hi_v - lo_v) * 0.96                            # the patch's height, a little inside it
+    h = (hi_v - lo_v) * 0.88                            # inside the patch: the right stick sits close below it
     w = h * 4 / 3                                       # 4:3 like the 320 x 240 panel
-    center = c0 + ax * (lo_u + hi_u) / 2 + ay * (lo_v + hi_v) / 2 + n * 0.006
+    center = c0 + ax * (lo_u + hi_u) / 2 + ay * ((lo_v + hi_v) / 2 + h * 0.06) + n * 0.006
     corners = [center - ax * w / 2 + ay * h / 2, center + ax * w / 2 + ay * h / 2,
                center + ax * w / 2 - ay * h / 2, center - ax * w / 2 - ay * h / 2]
     rig = {"about": "Points on the controller model, model units (see make_rig.py); the screen corners are "

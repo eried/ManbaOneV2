@@ -1,0 +1,16 @@
+{
+  "about": "Stock firmware, plugged into a PC: A reaches the PC; with the menu open, B is held but never sent; the event log shows it, and nothing crashes or gets stuck.",
+  "firmware": "stock",
+  "steps": [
+    {"wait": 1500},
+    {"usb": "xinput"},
+    {"press": "a", "for": 80},
+    {"wait": 40},
+    {"expect": {"event": "pc: PC gets \\+a", "no_event": "held: .*\\ba\\b"}},
+    {"menu": []},
+    {"expect": {"event": "screen: screen sends menu open", "page": "menu"}},
+    {"press": "b", "for": 120},
+    {"expect": {"event": "held: held but not sent to the PC: b", "no_event": "pc: PC gets \\+b"}},
+    {"expect": {"healthy": true}}
+  ]
+}
