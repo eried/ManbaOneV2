@@ -167,6 +167,19 @@ def order_test():
     return [[hue(i / 10) if j == i else OFF for j in range(10)] for i in range(10)], 1000, False
 
 
+def position_test(right="#ff0000", left="#0040ff"):
+    """Which LED is where: the right grip in red (1 alone, 2 and 4, 1 3 5), then the left grip in
+    blue (6 alone, 7 and 9, 6 8 10), each after a dark gap and held 1.2 s; then all ten white, to
+    compare how bright each looks."""
+    def lit(nums, c):
+        return [c if n + 1 in nums else OFF for n in range(10)]
+    frames = []
+    for nums, c in (({1}, right), ({2, 4}, right), ({1, 3, 5}, right), ({6}, left), ({7, 9}, left),
+                    ({6, 8, 10}, left), (set(range(1, 11)), "#ffffff")):
+        frames += [[OFF] * 10, lit(nums, c), lit(nums, c)]
+    return frames, 600, False
+
+
 def spectrum():
     return [[hue(f / 12)] * 10 for f in range(12)], 250, True
 
@@ -401,6 +414,9 @@ EFFECTS = [
     Effect("Easter", "Holidays", easter, about="Pastels rolling around."),
     Effect("Flag colors", "Holidays", tricolor, ["#ff0000", "#ffffff", "#0040ff"], "Three colors running around."),
     Effect("Order test", "Tests", order_test, about="LED 1 to 10, one second each, to see the order."),
+    Effect("Position test", "Tests", position_test, ["#ff0000", "#0040ff"],
+           "Right grip red: 1, then 2 and 4, then 1 3 5. Left grip blue: 6, then 7 and 9, then 6 8 10. "
+           "Then all ten white."),
     Effect("Stock colors", "Tests", lambda: ([["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff",
                                                "#0000ff", "#8000ff", "#ff00ff", "#ff2040", "#ffffff"]], 200, False),
            about="The stock still rainbow, to edit."),
