@@ -49,9 +49,9 @@ new GLTFLoader().load("model.glb", (g) => {
   scene.add(model);
 }, undefined, () => {
   // no model: show the screen flat
-  $("flat").style.display = "block";
+  $("flat").style.display = "flex";
   $("view").style.display = "none";
-  $("hint").textContent = "No 3D model found (emulator/web/model.glb): showing the screen only.";
+  $("hint").textContent = "No 3D model found: showing the screen only. Put manba_model.glb next to the emulator for the 3D view.";
 });
 
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -126,7 +126,7 @@ for (const [name, a] of Object.entries(rig.anchors)) {
 const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", z: "a", x: "b", c: "x", v: "y",
   q: "lb", e: "rb", Backspace: "back", Enter: "start", h: "home", f: "capture", "1": "m1", "2": "m2", "3": "m3", "4": "m4" };
 const KEY_HELP = [["Arrows", "D-pad"], ["Z X C V", "A B X Y"], ["Q E", "LB RB"], ["T G", "LT RT"], ["I J K L", "Left stick"],
-  ["Backspace", "- (Back)"], ["Enter", "+ (Start)"], ["H", "Home (hold 3 s: menu)"], ["F", "Capture"], ["1 2 3 4", "M1 M2 M3 M4"]];
+  ["Backspace", "- (Back)"], ["Enter", "+ (Start)"], ["H", "Home (hold 3 s: menu)"], ["F", "Capture"], ["1 2 3 4", "M1 M2 M3 M4"], ["`", "Console"]];
 $("keys").innerHTML = KEY_HELP.map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join("");
 const held = new Set();
 const heldBy = new Map();           // physical key -> the name it went down as (Shift can change ev.key before keyup)
@@ -153,13 +153,27 @@ for (const [k] of AXES) {
   $("ax_" + k).addEventListener("dblclick", (ev) => { ev.target.value = 0; axisVal[k] = 0; $("ax_" + k + "v").textContent = "0"; });
 }
 const BTN = ["a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "home", "capture", "up", "down", "left", "right", "m1", "m2", "m3", "m4"];
-const toggled = new Set();
+const latched = new Set();          // with "Latch buttons": a click keeps a button pressed
+const mouseHeld = new Set();        // otherwise: pressed while the mouse button is down on it
 $("btns").innerHTML = BTN.map((b) => `<button data-b="${b}">${b.toUpperCase()}</button>`).join("");
-$("btns").addEventListener("click", (ev) => {
+const showOn = (el) => el.classList.toggle("on", latched.has(el.dataset.b) || mouseHeld.has(el.dataset.b));
+$("btns").addEventListener("pointerdown", (ev) => {
   const b = ev.target.dataset.b;
   if (!b) return;
-  toggled.has(b) ? toggled.delete(b) : toggled.add(b);
-  ev.target.classList.toggle("on", toggled.has(b));
+  if ($("latch").checked) latched.has(b) ? latched.delete(b) : latched.add(b);
+  else { mouseHeld.add(b); ev.target.setPointerCapture(ev.pointerId); }
+  showOn(ev.target);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  $("btns").addEventListener(type, (ev) => {
+    const b = ev.target.dataset.b;
+    if (!b || !mouseHeld.delete(b)) return;
+    showOn(ev.target);
+  });
+}
+$("latch").addEventListener("change", () => {       // switching it off lets go of latched buttons
+  if (!$("latch").checked) latched.clear();
+  for (const el of $("btns").children) showOn(el);
 });
 const MOTION = [["tiltx", "Tilt left/right", -90, 90], ["tilty", "Tilt fwd/back", -90, 90], ["gx", "Turn X °/s", -500, 500], ["gy", "Turn Y °/s", -500, 500], ["gz", "Turn Z °/s", -500, 500]];
 const motion = {};
@@ -186,7 +200,7 @@ function padState() {
 }
 
 function inputs() {
-  const pressed = new Set(toggled);
+  const pressed = new Set([...latched, ...mouseHeld]);
   for (const k of held) if (KEYS[k]) pressed.add(KEYS[k]);
   const ax = { ...axisVal };
   const kb = (a, b) => (held.has(a) ? 1 : 0) - (held.has(b) ? 1 : 0);
@@ -231,6 +245,7 @@ async function poll() {
     lastOk = performance.now();
     if (f.id !== lastId && f.id !== undefined) {
       lastId = f.id;
+      $("points").style.display = f.edit_points ? "block" : "none";
       lastNew = performance.now();
       restarted(f.t);
       screenImg.src = f.screen;
