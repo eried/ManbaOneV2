@@ -256,7 +256,7 @@ class Run:
         progress = mods.macro_progress(playing, step, count, elapsed, duration)
         paddles = mods.paddle_bits(f["m_raw"]) if (self.engine_version or 0) >= 7 else None
         raw = mods.engine_frame(anim, f["t"], f["report"], f["color"], f["brightness"], f["battery"], f["flags"],
-                                self.settings.get("menu_colors"), progress, paddles)
+                                self.settings.get("menu_colors"), progress, paddles, f.get("charge", 0x0C))
         if self.scale is None:
             self.scale = list(self.e.m.read(SCALE_TABLE, 10))
         return ["#%02x%02x%02x" % tuple(raw[3 * i + j] * self.scale[i] // 100 for j in (1, 0, 2)) for i in range(10)]

@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.15.1"
+VERSION = "0.16.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -135,7 +135,7 @@ def _mix(a, b, frac):
 
 
 def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0, 0), battery=60, flags=0,
-               progress=0):
+               progress=0, charge=0x0C):
     """The 10 colors the firmware shows ``t`` ms into ``anim`` (same math as the engine).
 
     lt, rt: triggers 0..255; ls, rs: how far each stick is pushed 0..255; buttons: report bytes
@@ -148,7 +148,7 @@ def led_colors(anim, t, tint="#ff8000", lt=0, rt=0, ls=0, rs=0, buttons=(0, 0, 0
     tr, tg, tb = int(tint[1:3], 16), int(tint[3:5], 16), int(tint[5:7], 16)
     report = [buttons[0], buttons[1], buttons[2], 0, min(255, 128 + (ls + 1) // 2), 128,
               min(255, 128 + (rs + 1) // 2), 128, lt, rt, buttons[3]]
-    left, right, fill = mods.react_levels(anim, report, battery, flags, progress)
+    left, right, fill = mods.react_levels(anim, report, battery, flags, progress, charge=charge)
     out = []
     for i in range(10):
         rgb = _mix(frames[idx][i], frames[(idx + 1) % n][i], frac)
@@ -170,8 +170,10 @@ def simulated_inputs(t):
     phase = (t // 800) % 4
     left, right = mods.BUTTON_SIDES
     buttons = tuple((left[k] if phase & 1 else 0) | (right[k] if phase & 2 else 0) for k in range(4))
-    return dict(lt=lt, rt=255 - lt, ls=ls, rs=255 - ls, buttons=buttons, battery=(t // 60) % 101,
-                flags=20 if phase & 1 else 0, progress=(t % 800) * 255 // 800 if phase & 1 else 0)
+    battery = (t // 60) % 101
+    charge = 0x0C if (t // 6060) % 3 == 0 else 4 if battery == 100 else 2   # on battery, then charging
+    return dict(lt=lt, rt=255 - lt, ls=ls, rs=255 - ls, buttons=buttons, battery=battery,
+                flags=20 if phase & 1 else 0, progress=(t % 800) * 255 // 800 if phase & 1 else 0, charge=charge)
 
 
 def stock_colors(slot, t, tint="#ff8000", speed=1.0):
@@ -1378,6 +1380,8 @@ def run_gui():
                        "battery": "Battery: both grips fill to the charge level",
                        "turbo": "Turbo", "macro": "Macro playing",
                        "macro_progress": "Macro progress: both grips fill as the macro plays",
+                       "charging": "Charging: both grips fill to the charge level (off on battery)",
+                       "charging_glow": "Charging: both grips glow with the charge level (off on battery)",
                        **{k: v if k == "buttons" else f"Button: {v}" for k, v in button_names.items()}}
         react_box = ttk.Combobox(react_row, values=[react_names[k] for k in mods.REACT], width=44,
                                  state="readonly", height=24)
@@ -1395,7 +1399,8 @@ def run_gui():
         level_words = {"triggers": ("Released", "Pulled"), "triggers_glow": ("Released", "Pulled"),
                        "sticks": ("Centered", "Pushed"), "battery": ("Empty", "Full"),
                        "turbo": ("Off", "On"), "macro": ("Not playing", "Playing"),
-                       "macro_progress": ("Start", "End")}
+                       "macro_progress": ("Start", "End"), "charging": ("On battery", "Full"),
+                       "charging_glow": ("On battery", "Full")}
         level_vars, level_labels, level_values = {}, {}, {}
         for col, key in enumerate(("low", "high")):
             level_labels[key] = ttk.Label(level_row, width=11)
@@ -1610,6 +1615,11 @@ def run_gui():
         ttk.Checkbutton(flag_row, text="Turbo on", variable=flag_vars[4], command=by_hand).pack(side="left")
         ttk.Checkbutton(flag_row, text="Macro playing", variable=flag_vars[16], command=by_hand).pack(
             side="left", padx=(10, 0))
+        charge_states = (("On battery", 0x0C), ("Charging", 2), ("Full", 4))
+        charge_box = ttk.Combobox(flag_row, values=[n for n, _ in charge_states], width=11, state="readonly")
+        charge_box.current(0)
+        charge_box.pack(side="left", padx=(10, 0))
+        charge_box.bind("<<ComboboxSelected>>", by_hand)
 
         def inputs_reset():                  # back to the start: animated, sliders, buttons and flags as new
             mirroring[0] = True
@@ -1618,6 +1628,7 @@ def run_gui():
                 level[key].set(start)
             for var in list(held.values()) + list(flag_vars.values()):
                 var.set(False)
+            charge_box.current(0)
             mirroring[0] = False
             auto_inputs.set(True)
         reset_link.bind("<Button-1>", lambda e: inputs_reset())
@@ -1701,6 +1712,7 @@ def run_gui():
                             var.set(any(b & mm for b, mm in zip(sim["buttons"], m)))
                         for bit, var in flag_vars.items():
                             var.set(bool(sim["flags"] & bit))
+                        charge_box.current([v for _, v in charge_states].index(sim["charge"]))
                         mirroring[0] = False
                 else:
                     sim = {k: level[k].get() * 255 // 100 for k in ("lt", "rt", "ls", "rs")}
@@ -1708,6 +1720,7 @@ def run_gui():
                     sim["buttons"] = held_bytes()
                     sim["flags"] = sum(bit for bit, var in flag_vars.items() if var.get())
                     sim["progress"] = level["macro"].get() * 255 // 100 if sim["flags"] & 16 else 0
+                    sim["charge"] = charge_states[charge_box.current()][1]
                 colors = dimmed(led_colors(a, t, tint(), **sim))
                 pv_title.configure(text=f"{tab_names[s]}: custom")
             else:

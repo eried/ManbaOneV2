@@ -122,7 +122,7 @@ class RoundTrip(unittest.TestCase):
 
     def test_older_engines_still_read(self):
         r = random.Random(5)
-        for version in (3, 4, 5, 6):
+        for version in (3, 4, 5, 6, 7):
             for i in range(15):
                 s = mods.stock_settings()
                 for slot, key in mods.ANIM_OF.items():
@@ -131,7 +131,9 @@ class RoundTrip(unittest.TestCase):
                         if version < 5:
                             for k in ("low", "high", "react_right"):
                                 a.pop(k, None)
-                        if (a["react"] == "macro_progress" or (version < 5 and a["react"] == "buttons_sides")
+                        if (a["react"] == "macro_progress" and version < 6
+                                or a["react"] in ("charging", "charging_glow") and version < 8
+                                or (version < 5 and a["react"] == "buttons_sides")
                                 or (version == 3 and a["react"] in ("turbo", "macro"))):
                             a["react"] = "none"
                             for k in ("low", "high", "react_right"):
@@ -222,6 +224,8 @@ class LedEngine(unittest.TestCase):
                     durations = [r.choice([0, 20, 500, 65535, r.randrange(65536)]) for _ in range(4)]
                     m_raw = r.choice([0xFF, 0xFE, 0xF7, 0xF0, r.randrange(256)])   # M1-M4, 0 = held
                     ram[mods.M_BUTTONS_RAW] = m_raw
+                    charge = r.choice([2, 4, 0x0C, r.randrange(256)])
+                    ram[mods.CHARGE_STATE] = charge
                     ram[mods.MACRO_PLAYING] = playing
                     for k in range(4):
                         ram[mods.MACRO_STEP + k], ram[mods.MACRO_COUNT + k] = steps[k], counts[k]
@@ -231,7 +235,7 @@ class LedEngine(unittest.TestCase):
                     riscv_emu.run(y, ram, mods.LEDTASK_AT + mods.LED_SLOTS[slot], {"s0": 0x11388}, mods.LED_RETURN)
                     got = bytes(ram.get(0x11388 + k, 0) for k in range(30))
                     want = riscv_emu.model(eff[mods.ANIM_OF[slot]], t, report, color, bright, battery, flags,
-                                           s["menu_colors"], progress, mods.paddle_bits(m_raw))
+                                           s["menu_colors"], progress, mods.paddle_bits(m_raw), charge)
                     self.assertEqual(got, want, (trial, slot, t))
                     runs += 1
         self.assertGreater(runs, 100)

@@ -97,6 +97,7 @@ class Screen:
         now = e.now
         if self.t0 is None:
             self.t0 = now
+        self.e.board.charge_done = self.battery >= 100         # the charger stops when it is full
         if now - self.last_battery_ms >= 1000:                 # the screen reports the battery level
             self.send(0x0C, [max(0, min(100, int(self.battery)))])
             self.last_battery_ms = now
