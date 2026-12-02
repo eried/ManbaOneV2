@@ -264,6 +264,29 @@ class Manba:
         self.m.w8(USB_MODE, {"switch": 0x59, "hid": 0x5A, "xinput": 0x5B}[mode])
         self.m.w8(LINK_STATE, 4)
 
+    def usb_view(self):
+        """What a PC or phone is told about the controller, from the firmware this runs (its USB
+        descriptors and Bluetooth name, no USB traffic): names, and how often the PC asks for input
+        (bInterval, ms) in DInput and Switch Pro mode. None for a field not found."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import mods
+        image = self.m.read(FLASH, self.m.flash_size)
+
+        def slot(key):
+            try:
+                return mods.SITES[key].read(image)
+            except Exception:  # noqa: BLE001 - not this firmware's layout
+                return None
+
+        def usb_text(b):
+            return b[2:b[0]].decode("utf-16-le", "replace") if b and 2 <= b[0] <= len(b) else None
+        bt = slot("name_bt_android")
+        poll = {k: (slot(k) or [None])[0] for k in ("poll_hid", "poll_switch")}
+        return {"maker": usb_text(slot("name_xinput_maker")), "product_xinput": usb_text(slot("name_xinput_product")),
+                "product_dinput": usb_text(slot("name_hid_product")),
+                "bt_android": bt.split(b"\0")[0].decode("ascii", "replace").rstrip() if bt else None,
+                "poll_ms_dinput": poll["poll_hid"], "poll_ms_switch": poll["poll_switch"]}
+
     def xinput(self):
         """The last XInput report: dict of buttons (set of names), lt, rt, lx, ly, rx, ry."""
         import struct

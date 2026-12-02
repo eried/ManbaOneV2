@@ -292,7 +292,11 @@ async function poll() {
         + `${(f.t / 1000).toFixed(1)} s   x${f.speed}   ${f.page}   battery ${f.status.battery}%`
         + `${f.status.menu_open ? "   menu open" : ""}\n${padName ? "Pad: " + padName : "Keyboard / panel input"}`;
       $("fw").textContent = "Firmware: " + f.updater;
-      $("pc").textContent = f.pc ? `PC sees: ${f.pc.buttons.join(", ") || "no buttons"}\nLX ${f.pc.lx} LY ${f.pc.ly} RX ${f.pc.rx} RY ${f.pc.ry} LT ${f.pc.lt} RT ${f.pc.rt}` : "";
+      const u = f.usb_view || {};
+      const said = (v) => (v == null ? "?" : `"${v}"`);
+      $("pc").textContent = f.pc ? `PC sees: ${f.pc.buttons.join(", ") || "no buttons"}\nLX ${f.pc.lx} LY ${f.pc.ly} RX ${f.pc.rx} RY ${f.pc.ry} LT ${f.pc.lt} RT ${f.pc.rt}` +
+        `\nNamed ${said(u.maker)} ${said(u.product_xinput)} (XInput), ${said(u.product_dinput)} (DInput); Bluetooth ${said(u.bt_android)}` +
+        `\nPolled every 1 ms (XInput), ${u.poll_ms_dinput ?? "?"} ms (DInput), ${u.poll_ms_switch ?? "?"} ms (Switch Pro)` : "";
     }
   } catch (e) { /* the emulator is restarting */ }
   const now = performance.now();
