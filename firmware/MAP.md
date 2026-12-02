@@ -182,12 +182,19 @@ located by pattern, as in `tools/patches.py`.
 ### 1.7 Macros [C structure, I timing]
 * `macro_tables` 0x56870: **4 tables × 0xd5 bytes, one per back button M1-M4** (loop over 4 with
   stride 0xd5 in `macro_play` 0x10015b6e).
-* Table byte 0 == 7 means "macro"; other values are presumably "mapped button" via table
-  0x1004e4d8. Step decoding is in 0x1004bf40.
+* Table byte 0 is the length in bytes: steps = (length - 2) / 5 (0x10015f9c), the steps from
+  byte 3 on, 5 bytes each (two button bytes, direction, u16 duration). Length 7 (one step) is
+  handled apart in the first loop of `macro_play` (the step held while the button is); 2 or less
+  means no macro. Step decoding is in 0x1004bf40 (buttons through table 0x1004e4d8). Seen in the
+  emulator: a 3-step macro sent with cmd 08 plays when its button is pressed.
 * Steps come from the screen (G01: up to 40 steps of buttons(2) + direction + u16 duration, so
   5 bytes × 40 = 200 + header). cmd 08 accepts up to `len 0xd6` → 0xd5 bytes.
 * `macro_playing` bitmask 0x10fdd (also reported to the screen in buttons byte 3, bit 4).
-* Duration unit not confirmed; probably ms ticks [I].
+* Duration unit: about 4.8 ms (150 gave a 720 ms step in the emulator) [C in the emulator, not
+  timed on the controller].
+* The buttons: `m_buttons 0x112f5` bit k starts table k. 0x10016b6e fills it from the shift
+  register `0x11629` (bits 0-3, 0 = held) with pairs swapped: bit 0 → 1, 1 → 0, 2 → 3, 3 → 2.
+  Which physical paddle is on which shift register bit is not confirmed [I].
 
 ### 1.8 Rumble [C]
 * Motors on **PB6/PB7** as PWM outputs (init 0x10013094: PWMCON `0x940`=0, `0x948`=0, period
@@ -326,7 +333,9 @@ cfg 0x500.
   4-byte button mask (report bytes 0, 1, 2, 10) in front of each frame table. v0.4.0 had a
   one-part engine at `0x10019468`, v0.4.1 the two-part one without masks.
 * Report byte 10 (`0x112ce`): back buttons M1-M4 in bits 1-4 (set at 0x10017654-0x100176da),
-  Home in bit 7.
+  Home in bit 7. The M bits are only set while `0x1103b` is set (checked at 0x100175d0; set by a
+  host command 0xc9 at 0x10001278, cleared at 0x1000a532 and others), so in normal use they stay
+  0 [C in the emulator]; the macro player skips while it is set.
 * `screen_buttons[3]` (`0x113ab`): bits 0/1 trigger stops (0x1001711e/0x10017134), bit 2 turbo
   active (`turbo()` 0x1001619c), bit 3 set and cleared by the macro code (0x1001415c, 0x100142fa),
   bit 4 macro playing (from `0x10fdd`, 0x1001714e), bit 5 low battery (cleared at 0x10004002).
@@ -342,6 +351,9 @@ cfg 0x500.
   `0x11aa8 + 2k` and the step's length `0x11a98 + 2k` (u16) [C: from the code, not seen running].
   For the first macro playing (`0x10fdd` bits 0-3): (step + ms / (length + 1)) × 255 / steps, as
   a fill on both grips.
+* Engine v7 (v0.14.0): the button reaction reads M1-M4 from the shift register `0x11629`
+  (inverted) instead of report byte 10, which never has them in normal use, so the paddles
+  reaction lights. The 4th mask byte is stored for those bits (0-3); the tool translates it.
 * Menu colors (v0.10.0): the menu sends one of 7 colors (red, orange, yellow, green, cyan, blue,
   purple), the same values as entries 1-7 of the color table `0x1004e400` [I: not captured on the
   wire yet]. With menu colors set, the stubs jump to remap code at `0x10010a30` (after the

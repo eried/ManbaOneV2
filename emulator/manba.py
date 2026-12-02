@@ -47,6 +47,7 @@ BATTERY, STATUS_FLAGS = 0x17E56, 0x113AB
 LED_MODE, LED_COLOR, LED_BRIGHTNESS = 0x115F9, 0x1136D, 0x11372
 MACRO_PLAYING, MACRO_STEP, MACRO_COUNT = 0x10FDD, 0x11AB4, 0x11AD8
 MACRO_ELAPSED, MACRO_DURATION = 0x11AA8, 0x11A98
+M_BUTTONS_RAW = 0x11629          # M1-M4 from the shift register, bits 0-3, 0 = held
 IMU_RAW = 0x11790                # 12 bytes read from the motion sensor
 IMU_ADDR = 0x11759               # its I2C address byte once found (0xd4 = LSM6DS3 at 0x6A)
 XINPUT_REPORT = 0x11308          # 20 bytes, built by usb_xinput_report 0x1000ccac
@@ -132,7 +133,7 @@ class Manba:
             self.recording.append({
                 "t": t, "leds": list(self.leds), "report": m.read(REPORT, 11),
                 "battery": m.u8(BATTERY), "flags": m.u8(STATUS_FLAGS), "mode": m.u8(LED_MODE),
-                "color": m.read(LED_COLOR, 3), "brightness": m.u8(LED_BRIGHTNESS),
+                "color": m.read(LED_COLOR, 3), "brightness": m.u8(LED_BRIGHTNESS), "m_raw": m.u8(M_BUTTONS_RAW),
                 "macro": (m.u8(MACRO_PLAYING), m.read(MACRO_STEP, 4), m.read(MACRO_COUNT, 4),
                           [m.u16(MACRO_ELAPSED + 2 * k) for k in range(4)],
                           [m.u16(MACRO_DURATION + 2 * k) for k in range(4)])})

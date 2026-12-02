@@ -111,6 +111,10 @@ def andi(rd, rs1, imm):
     return _i(0x13, 7, rd, rs1, imm)
 
 
+def xori(rd, rs1, imm):
+    return _i(0x13, 4, rd, rs1, imm)
+
+
 def sltu(rd, rs1, rs2):
     return _r(0, 3, rd, rs1, rs2)
 
@@ -506,6 +510,24 @@ MACRO_PLAYING = 0x10FDD
 MACRO_STEP, MACRO_COUNT = 0x11AB4, 0x11AD8
 MACRO_ELAPSED, MACRO_DURATION = 0x11AA8, 0x11A98
 PROGRESS_AT = GAPS[2][0] + 24  # v6: macro progress, after the stubs, when an animation uses it
+# v7: M1-M4 as the shift register gives them (bits 0-3, 0 = held), read every pass. Report byte 10,
+# which v5 and v6 read for them, only gets the M bits while 0x1103b is set (a host command, 0xc9),
+# so the paddles reaction never lit in normal use.
+M_BUTTONS_RAW = 0x11629
+
+
+def paddle_bits(raw):
+    """M1-M4 held, in report byte 10's positions (bits 1-4), from the shift register byte (v7)."""
+    return (~raw & 0x0F) << 1
+
+
+def _mask_out(mask, version):
+    """A button mask as the engine stores it: from v7 its 4th byte is for the shift register bits."""
+    return (*mask[:3], (mask[3] >> 1) & 0x0F) if version >= 7 else tuple(mask)
+
+
+def _mask_in(mask, version):
+    return (*mask[:3], (mask[3] & 0x0F) << 1) if version >= 7 else tuple(mask)
 
 
 def macro_progress(playing, step, count, elapsed, duration):
@@ -535,9 +557,9 @@ def react_masks(a):
     return (0, 0, 0, 0), (0, 0, 0, 0)
 
 
-def react_levels(a, report, battery=60, flags=0, progress=0):
+def react_levels(a, report, battery=60, flags=0, progress=0, paddles=None):
     """(left level, right level, fill) the engine computes: report = the 11 input report bytes,
-    progress = macro_progress() 0..255."""
+    progress = macro_progress() 0..255, paddles = paddle_bits() for v7 (None: report byte 10)."""
     react = a["react"]
     raw_l = raw_r = 255
     fill = react in ("triggers", "battery", "macro_progress")
@@ -545,7 +567,8 @@ def react_levels(a, report, battery=60, flags=0, progress=0):
         raw_l, raw_r = report[8], report[9]
     elif react in BUTTON_REACTS:
         def hit(m):
-            return 255 if (report[0] & m[0]) | (report[1] & m[1]) | (report[2] & m[2]) | (report[10] & m[3]) else 0
+            r10 = report[10] if paddles is None else paddles
+            return 255 if (report[0] & m[0]) | (report[1] & m[1]) | (report[2] & m[2]) | (r10 & m[3]) else 0
         ml, mr = react_masks(a)
         raw_l, raw_r = hit(ml), hit(mr)
     elif react == "sticks":
@@ -608,7 +631,8 @@ def _effective(s):
     return s
 
 
-def engine_frame(anim, t, report, color, brightness, battery=60, flags=0, menu_colors=None, progress=0):
+def engine_frame(anim, t, report, color, brightness, battery=60, flags=0, menu_colors=None, progress=0,
+                 paddles=None):
     """The 30 bytes (G R B per LED, LED 1 first) the LED engine writes for ``anim`` at ``t`` ms, from
     the inputs it reads: the 11-byte input report, the menu color and brightness, the battery, the
     turbo / macro flags and macro progress. The stock per-LED scaling comes after this."""
@@ -618,7 +642,7 @@ def engine_frame(anim, t, report, color, brightness, battery=60, flags=0, menu_c
     idx = (t // ms) % n
     frac = ((t % ms) << 8) // ms if anim["fade"] else 0
     cur, nxt = frames[idx], frames[(idx + 1) % n]
-    left, right, fill = react_levels(anim, report, battery, flags, progress)
+    left, right, fill = react_levels(anim, report, battery, flags, progress, paddles)
     out = []
     for k in range(30):
         j = k // 3 if anim["menu_color"] else k
@@ -1027,7 +1051,7 @@ def _engine_v2(remap=False):
     return first, loop
 
 
-def _engine(version=6, labels_out=None, remap=False):
+def _engine(version=7, labels_out=None, remap=False):
     """The LED engine (v5; 3 and 4 give the v0.5.1-v0.7.1 and v0.8 ones, to read their builds): part
     one in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and from v4 the
     turbo and macro reactions) after the loop; in v5 the button reaction is at BUTTONS_AT.
@@ -1165,16 +1189,23 @@ def _engine(version=6, labels_out=None, remap=False):
     return first, loop + tail
 
 
-def _buttons_v5(remap=False, version=6):
+def _buttons_v5(remap=False, version=7):
     """The v5 button reaction at BUTTONS_AT: each grip 255 while a button of its mask is held, else 0."""
     labels = {}
     _engine(version, labels, remap)
     r0 = REPORT - (_hi_lo(REPORT)[0] << 12)
 
+    m0 = M_BUTTONS_RAW - (_hi_lo(REPORT)[0] << 12)
+
+    def byte(k):                     # a0 = report byte k; for byte 10 from v7 the M buttons, inverted
+        if k == 10 and version >= 7:
+            return [lbu("a0", m0, "a4"), xori("a0", "a0", -1)]
+        return [lbu("a0", r0 + k, "a4")]
+
     def any_held(off, out):          # out = 255 if (report & mask at a7 + off) != 0, else 0
         return [lw("t0", off, "a7"),
                 lbu("a5", r0, "a4"), and_("a5", "a5", "t0"),
-                *[x for k in (1, 2, 10) for x in (srli("t0", "t0", 8), lbu("a0", r0 + k, "a4"),
+                *[x for k in (1, 2, 10) for x in (srli("t0", "t0", 8), *byte(k),
                                                    and_("a0", "a0", "t0"), or_("a5", "a5", "a0"))],
                 sltu(out, "zero", "a5"), sub(out, "zero", out), andi(out, out, 255)]
     code = _asm([*any_held(-8, "a1"), *any_held(-4, "a5"), addi("t0", "zero", 0), ("j", labels["levels"])],
@@ -1274,7 +1305,7 @@ def _data_gaps(version):
             and not (version >= 5 and GAPS[n][0] == BUTTONS_AT)]
 
 
-def led_space(version=6):
+def led_space(version=7):
     """Bytes available for animations (frames, frame tables) and menu colors."""
     return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
@@ -1297,7 +1328,7 @@ def led_used(s):
     return used
 
 
-def _led_layout(s, version=6):
+def _led_layout(s, version=7):
     """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
 
     ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3), 2 what
@@ -1351,7 +1382,7 @@ def _led_layout(s, version=6):
         if version >= 5:              # low, high, 0, 0, left and right masks before the frame table
             table = alloc(12 + 4 * len(frames), 4) + 12
             left, right = react_masks(a)
-            out[table - 12] = bytes((*react_range(a), 0, 0, *left, *right))
+            out[table - 12] = bytes((*react_range(a), 0, 0, *_mask_out(left, version), *_mask_out(right, version)))
         elif version >= 3:            # the button mask sits in front of the frame table
             if set(a) - {"frames", "ms", "fade", "menu_color", "react"} or a["react"] == "buttons_sides":
                 raise ModError("v0.8.1 and older builds had no reaction levels or buttons per grip")
@@ -1617,6 +1648,26 @@ def apply(xcod, settings):
     return bytes(data), [c for c in changes if c[0]]
 
 
+def engine_version(xcod):
+    """The LED engine version an XCOD carries (1..7), or None when its light modes are stock."""
+    r = {key: site.read(xcod) for key, site in SITES.items()}
+    task = r["ledtask"]
+    if not any(task[LED_SLOTS[slot]:][:4] == _stub_jump(i, slot) for i, slot in enumerate(LED_SLOTS)):
+        return None
+    if r["gap0"][:len(_engine_v1())] == _engine_v1():
+        return 1
+    if r[f"gap{FIRST_GAP}"][:len(_engine_v2()[0])] == _engine_v2()[0]:
+        return 2
+    for version in (3, 4):
+        if r[f"gap{FIRST_GAP}"][:len(_engine(version)[0])] == _engine(version)[0]:
+            return version
+    if any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(5)[0], _engine(5, remap=True)[0])):
+        return 5
+    if any(r["gap3"][:len(b)] == b for b in (_buttons_v5(False, 7), _buttons_v5(True, 7))):
+        return 7
+    return 6
+
+
 def read(xcod):
     """Return the settings a stock or modded V2.21 XCOD holds."""
     r = {key: site.read(xcod) for key, site in SITES.items()}
@@ -1695,6 +1746,8 @@ def _read_leds(r, s):
             version = 4
         elif any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(5)[0], _engine(5, remap=True)[0])):
             version = 5
+        elif any(r["gap3"][:len(b)] == b for b in (_buttons_v5(False, 7), _buttons_v5(True, 7))):
+            version = 7
         else:
             version = 6
         try:
@@ -1726,7 +1779,7 @@ def _read_leds(r, s):
                 extra = {}
                 if version >= 5:
                     low, high, _, _, *masks = _gap_at(r, table - 12, 12)
-                    left, right = tuple(masks[:4]), tuple(masks[4:])
+                    left, right = _mask_in(masks[:4], version), _mask_in(masks[4:], version)
                     if react == "buttons":
                         if (left, right) == BUTTON_SIDES:
                             react = "buttons_sides"
