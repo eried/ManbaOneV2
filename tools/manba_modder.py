@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.15.0"
+VERSION = "0.15.1"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -1487,19 +1487,23 @@ def run_gui():
                 side="left", padx=(0, 8))
         playing = tk.BooleanVar(value=True)
         mnemonic(pw, ttk.Checkbutton(row_, variable=playing), "&Play").pack(side="left", padx=(8, 0))
-        mnemonic(pw, ttk.Checkbutton(row_, variable=compact), "&Compact").pack(side="left", padx=(8, 0))
         tint_name = ["orange"]
 
         def tint():                          # the preview's menu color, as menu colors change it
             return menu_map.get(tint_name[0], MENU_SHOWN[tint_name[0]])
         inputs_open = tk.BooleanVar(value=False)
         auto_inputs = tk.BooleanVar(value=True)  # the inputs move by themselves until one is set by hand
-        inputs_head = ttk.Frame(body)
-        inputs_head.pack(anchor="w", pady=(8, 0))
-        inputs_toggle = ttk.Label(inputs_head, foreground="#555", cursor="hand2")
-        inputs_toggle.pack(side="left")
-        ttk.Checkbutton(inputs_head, text="Animate inputs", variable=auto_inputs).pack(side="left", padx=(12, 0))
-        inputs = ttk.Frame(body)
+        inputs_toggle = ttk.Label(row_, foreground="#555", cursor="hand2")      # More: the last in the row
+        inputs_toggle.pack(side="left", padx=(12, 0))
+        more = ttk.Frame(body)                   # what More opens: options, then the inputs
+        more_top = ttk.Frame(more)
+        more_top.pack(anchor="w", pady=(0, 6))
+        mnemonic(pw, ttk.Checkbutton(more_top, variable=compact), "&Compact").pack(side="left")
+        ttk.Checkbutton(more_top, text="Animate inputs", variable=auto_inputs).pack(side="left", padx=(12, 0))
+        reset_link = ttk.Label(more_top, text="Reset", foreground="#0050c0", cursor="hand2",
+                               font=("Segoe UI", 9, "underline"))
+        inputs = ttk.Frame(more)
+        inputs.pack(anchor="w")
         tint_row = ttk.Frame(inputs)
         tint_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         ttk.Label(tint_row, text="Menu color", foreground="#555").pack(side="left", padx=(0, 6))
@@ -1607,6 +1611,24 @@ def run_gui():
         ttk.Checkbutton(flag_row, text="Macro playing", variable=flag_vars[16], command=by_hand).pack(
             side="left", padx=(10, 0))
 
+        def inputs_reset():                  # back to the start: animated, sliders, buttons and flags as new
+            mirroring[0] = True
+            for key, _, start in sliders:
+                scales[key].set(start)
+                level[key].set(start)
+            for var in list(held.values()) + list(flag_vars.values()):
+                var.set(False)
+            mirroring[0] = False
+            auto_inputs.set(True)
+        reset_link.bind("<Button-1>", lambda e: inputs_reset())
+
+        def show_reset(*_):                  # only when the inputs were set by hand
+            if auto_inputs.get():
+                reset_link.pack_forget()
+            elif not reset_link.winfo_ismapped():
+                reset_link.pack(side="left", padx=(10, 0))
+        auto_inputs.trace_add("write", show_reset)
+
         def held_bytes():
             out = [0, 0, 0, 0]
             for key, var in held.items():
@@ -1619,10 +1641,10 @@ def run_gui():
                 inputs_open.set(not inputs_open.get())
             if inputs_open.get():
                 inputs_toggle.configure(text="▾ More")
-                inputs.pack(anchor="w", pady=(4, 0), after=inputs_head)
+                more.pack(anchor="w", pady=(8, 0), after=row_)
             else:
                 inputs_toggle.configure(text="▸ More")
-                inputs.pack_forget()
+                more.pack_forget()
         inputs_toggle.bind("<Button-1>", toggle_inputs)
         toggle_inputs()
         placed = [False]
