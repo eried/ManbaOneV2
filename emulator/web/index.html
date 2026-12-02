@@ -70,16 +70,22 @@
   <h2>PC</h2>
   <label class="check"><input type="checkbox" id="usb"> Plugged into a PC (XInput)</label>
   <div id="pc"></div>
-  <h2>Firmware</h2>
+  <h2 id="fwhead">Firmware</h2>
   <div class="bar"><button id="load">Load updater...</button><button id="restart">Restart</button><button id="quit">Quit</button></div>
   <div class="bar" style="margin-top:6px"><button id="toggleconsole" title="Console (` key)">Console</button></div>
   <input type="file" id="file" accept=".exe" style="display:none">
   <h2>Keys</h2>
   <table class="keys" id="keys"></table>
-  <div id="points" style="display:none">
-  <h2>Points on the model</h2>
-  <div class="small">Move a button or LED point: pick it, click the model where it is, then save.</div>
-  <div class="bar" style="margin-top:6px"><select id="anchor"></select><button id="place">Place</button><button id="saverig">Save</button></div>
+  <div id="dev" hidden>
+  <h2>Dev mode</h2>
+  <div class="small">Camera now (drag and zoom, then copy):</div>
+  <div class="small" id="camnow" style="overflow-wrap:anywhere;margin:4px 0"></div>
+  <div class="bar"><button id="copycam">Copy camera</button><button id="reframe">Start view</button></div>
+  <div class="small" style="margin-top:10px">Points on the model: pick one, Place, click the model where it is.</div>
+  <div class="bar" style="margin-top:6px"><select id="anchor"></select><button id="place">Place</button></div>
+  <div class="bar" style="margin-top:6px"><button id="copyrig">Copy points</button><button id="saverig">Save</button></div>
+  <div class="small" id="devmsg" style="margin-top:6px"></div>
+  <textarea id="devout" rows="3" style="width:100%;margin-top:6px;background:#15181d;color:inherit;border:1px solid var(--line)" readonly></textarea>
   </div>
 </div>
 <script type="module" src="./app.js"></script>
