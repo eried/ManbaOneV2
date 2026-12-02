@@ -25,6 +25,7 @@ SHOWN = {"Orange": "#ff8000", "Blue": "#0040ff", "Purple": "#d000ff", "Multicolo
 LED_MODES = ["Off", "Always on", "Breathing"]          # cmd 01 p0: 0 off, 1 static, 2 effect
 HOLD_MS = 3000
 BOOT_MS, DOTS_MS = 800, 1200     # faint logo, then the dots before the big logo [I: guessed, not timed]
+OFF_MS = 2000                    # "Switching off" shown before the screen sends power off [I: not timed]
 SEND_GAP_MS = 10
 
 # status frame byte 14 (hat): up 02, down 01, left 08, right 04, home 10, capture 20; byte 13: back 04, start 08
@@ -51,6 +52,7 @@ class Screen:
         self.stack = []
         self.held = set()
         self.home_since = None
+        self.off_at = None           # when this screen sends power off (the main chip asked for it)
         self.frame = bytes(21)
         self.seen = 0
         self.led = {"mode": 1, "color": 7, "brightness": 100}     # Always on, multicolor, 100 %
@@ -103,6 +105,16 @@ class Screen:
         pressed = {k for k, (i, m) in KEYS.items() if self.frame[i] & m}
         new = pressed - self.held
         self.held = pressed
+        # The main chip asks to be switched off (idle time or low battery, without USB power) with
+        # status bit 5 (screen_buttons[3], set at 0x50236 when power_flags bit 7 is set); the screen
+        # answers with power off (cmd F0), which the main chip carries out [C: F0 -> POWER_OFF].
+        if self.frame[15] & 0x20 and self.off_at is None and self.page != "boot":
+            self.off_at, self.page, self.stack = now + OFF_MS, "off", []
+        if self.off_at is not None and now >= self.off_at:
+            self.send(0xF0, [])
+            self.off_at = float("inf")                         # once
+        if self.page == "off":
+            return
         if self.page == "boot" and now - self.t0 > BOOT_MS:
             self.page = "home"
             self.send_led()                                    # its saved LED settings, once booted
@@ -225,6 +237,11 @@ class Screen:
         if self.page == "boot":
             a = min(1.0, (now - (self.t0 or now)) / 800) * 0.45
             self.logo(d, W // 2, H // 2, 52, a)
+            return im
+        if self.page == "off":
+            self.logo(d, W // 2, 104, 40, 0.5)
+            msg = "Switching off"
+            d.text(((W - d.textlength(msg, font=self.f_mid)) // 2, 168), msg, fill=FG, font=self.f_mid)
             return im
         if self.page == "home":
             self.header(d)
