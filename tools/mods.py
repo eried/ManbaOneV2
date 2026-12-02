@@ -282,6 +282,9 @@ SITES = {
     # 0x10013b8e in the flowing rainbow (Breathing + Multicolor): addi a2,zero,99, the number of
     # led_task passes each color step lasts
     "rainbow_hold": Site("adbfc56683d766fc", "13063006", "45678507c207c183"),
+    # the per-LED brightness (percent) applied after every light effect, LED 1 first; copied to
+    # RAM 0x17da8 at startup and only read (0x10013eb4): stock dims all but LEDs 5 and 6 to 20%
+    "led_scale": Site("000a00270007010f53010000", "14141414646414141414", "00003232"),
     # 0x10013f4c-0x10014070 in led_task: the four lit LED paths of the controller menu
     #   +0x00 three 'color is black' c.bnez, +0x0e Always on + Multicolor (still rainbow),
     #   +0x96 Always on + a color, +0x11a jal Breathing + Multicolor (flowing rainbow),
@@ -457,6 +460,9 @@ MODS = [
     Mod("rainbow_speed", "Light Show", "Flowing rainbow speed",
         "Breathing + Multicolor, when it is not replaced above.", "choice", 1.0,
         choices=RAINBOW_SPEEDS, labels=[_speed_label(v) for v in RAINBOW_SPEEDS], advanced=True),
+    Mod("led_even", "Light Show", "Same brightness on all LEDs",
+        "Stock dims LEDs 1-4 and 7-10 to 20% after every light effect, so only the two LEDs by the "
+        "shoulders shine at full. On: all ten at full, as the preview shows.", "bool", False),
     Mod("anim_on_multi", "Light Show", "Custom animation: Always on + Multicolor", "", "anim", None),
     Mod("anim_on_color", "Light Show", "Custom animation: Always on + any other color", "", "anim", None),
     Mod("anim_breathe_multi", "Light Show", "Custom animation: Breathing + Multicolor", "", "anim", None),
@@ -471,6 +477,7 @@ for _m in MODS:
 BY_KEY = {m.key: m for m in MODS}
 GROUPS = ["Buttons", "Light Show", "Sticks", "Rumble", "Power", "Connection", "Names", "Advanced"]
 
+LED_SCALE_STOCK = (20, 20, 20, 20, 100, 100, 20, 20, 20, 20)   # % per LED after the effect, LED 1 first
 LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
 LED_BLOCK_LEN = 134
 LED_BRANCHES = 14            # the three c.bnez in front of it
@@ -1602,6 +1609,9 @@ def _writes(s, legacy=False):
         put("stop_lt", 0, addi("a5", "zero", round(0x120 * m)), f"trigger stop press point x{m:g}")
         put("stop_rt", 0, addi("a5", "zero", round(0x230 * m)), "")
 
+    if s["led_even"]:
+        put("led_scale", 0, bytes([100] * 10), "LEDs: all ten at full brightness")
+
     speed = s["rainbow_speed"]
     if speed != 1.0:
         hold = round(100 / speed) - 1
@@ -1712,6 +1722,7 @@ def read(xcod):
         raise ModError(f"this updater has the flowing rainbow {_speed_label(speed)}, an option "
                        "removed because it only made the colors paler; rebuild it with this version")
     s["rainbow_speed"] = speed
+    s["led_even"] = r["led_scale"] == bytes([100] * 10)
     _verify(r, s)
     _read_leds(r, s)
     return s

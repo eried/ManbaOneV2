@@ -18,6 +18,7 @@ From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
     lights that react to triggers, sticks, buttons (a different one per grip, or
     each grip its side), the battery, turbo, macro or how far a macro is, with their own brightness levels;
   * menu colors: pick what each color of the controller menu shows as on the LEDs;
+  * all ten LEDs at the same brightness (stock dims all but the two by the shoulders to 20%);
   * buttons, sticks, rumble, power, polling and names;
 * `ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip`: the tool above plus an emulator that runs
   the controller's real firmware on the PC, with its screen, LEDs and your pad or keyboard as input.
