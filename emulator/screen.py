@@ -193,8 +193,8 @@ class Screen:
         elif item in ("Brightness", "LED Colors", "LED Modes", "Vibration", "Calibrate sticks", "Button test"):
             self.page = item
             self.sel = {"LED Colors": self.led["color"], "LED Modes": self.led["mode"]}.get(item, 0)
-        else:
-            self.page, self.note = "Not emulated", f"{item}: not emulated yet"
+        else:                                                   # the real page's title, its content not drawn
+            self.page, self.note = item, "Not emulated yet"
 
     def adjust(self, k):
         p = self.page
@@ -244,7 +244,8 @@ class Screen:
             d.text((x0, 206), msg, fill=DIM, font=self.f_small)
             self.home_icon(d, x0 + d.textlength("Press ", font=self.f_small) + 9, 214)
             return im
-        self.menu_header(d, "Menu" if self.page == "menu" else self.page)
+        # Config 1 / 2 also offer Reset in the header [I: the real screen shows it only sometimes]
+        self.menu_header(d, "Menu" if self.page == "menu" else self.page, reset=self.page in ("Config 1", "Config 2"))
         if self.page == "menu":                                  # as in photos of the real menu
             boxes = [(14, 42, 306, 74), (14, 82, 156, 176), (164, 82, 306, 176)]
             for k, (name, box) in enumerate(zip(self.MAIN[:3], boxes)):
@@ -322,25 +323,39 @@ class Screen:
         mode, link = f[4], f[5]
         label = {0x5B: "PC", 0x5A: "PC", 0x59: "Switch"}.get(mode, "BT") if link == 4 else "BT"
         x = 252
-        d.rectangle((x - 30, 10, x - 22, 20), outline=FG)                 # a small USB / radio icon
+        cx, cy = x - 26, 15
+        if link == 4:                                                     # wired: a small plug
+            d.rectangle((cx - 4, cy - 6, cx + 4, cy + 1), outline=FG, width=2)
+            d.line((cx - 2, cy - 9, cx - 2, cy - 6), fill=FG, width=2)
+            d.line((cx + 2, cy - 9, cx + 2, cy - 6), fill=FG, width=2)
+            d.line((cx, cy + 1, cx, cy + 7), fill=FG, width=2)
+        else:                                                             # wireless: the Bluetooth rune
+            d.line([(cx - 4, cy - 3), (cx + 4, cy + 3), (cx, cy + 7), (cx, cy - 7), (cx + 4, cy - 3), (cx - 4, cy + 3)],
+                   fill=FG, width=2, joint="curve")
         d.text((x - 18, 6), label, fill=FG, font=self.f_small)
         lvl = f[2] if f[2] <= 100 else 0
         d.rounded_rectangle((276, 9, 306, 22), 3, outline=FG)
         d.rectangle((306, 13, 308, 18), fill=FG)
-        d.rectangle((278, 11, 278 + 26 * lvl / 100, 20), fill="#40d070" if lvl > 20 else "#e04040")
+        # the fill is the level: green while USB power is in (charging), white on battery
+        d.rectangle((278, 11, 278 + 26 * lvl / 100, 20), fill="#40d070" if f[3] == 2 else FG)
 
     def title(self, d, text):
         pass                                                     # the header shows it
 
-    def menu_header(self, d, text):
+    def menu_header(self, d, text, reset=False):
         self.logo(d, 16, 16, 9, 1.0)
         d.text((31, 6), text, fill=FG, font=self.f_small)
-        x = 216
-        for sign, word in (("-", "Back"), ("+", "Yes")):
+        keys = ([("x", "Reset")] if reset else []) + [("-", "Back"), ("+", "Yes")]
+        x = 216 - (60 if reset else 0)
+        for sign, word in keys:
             d.ellipse((x, 8, x + 15, 23), fill="#5a5e66")
-            d.text((x + 4 if sign == "+" else x + 5, 5), sign, fill=FG, font=self.f_small)
+            if sign == "x":                                      # a small X drawn, the font's is off-center
+                d.line((x + 5, 12, x + 10, 19), fill=FG, width=2)
+                d.line((x + 10, 12, x + 5, 19), fill=FG, width=2)
+            else:
+                d.text((x + 4 if sign == "+" else x + 5, 5), sign, fill=FG, font=self.f_small)
             d.text((x + 19, 6), word, fill=DIM, font=self.f_small)
-            x += 52
+            x += 60 if sign == "x" else 52
         d.line((10, 31, 310, 31), fill=GOLD, width=2)
 
     def icon(self, d, name, cx, cy, ink, big=False):

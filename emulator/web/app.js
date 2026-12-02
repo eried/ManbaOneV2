@@ -393,7 +393,7 @@ let placing = false;
 $("place").onclick = () => { placing = true; $("hint").textContent = "Click the model where " + $("anchor").value + " is."; };
 function place(r) {
   placing = false;
-  $("hint").textContent = "Drag to turn, wheel to zoom. Click the screen to look at it; click again to go back.";
+  $("hint").textContent = "";
   if (!model) return;
   const hit = r.intersectObject(model, true)[0];
   if (!hit) return;
