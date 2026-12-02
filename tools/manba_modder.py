@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.14.4"
+VERSION = "0.15.0"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -287,6 +287,8 @@ def suggested_name(settings, limit=6):
         tags.append("names")
     if "rainbow_speed" in d:
         tags.append(f"rainbow{d['rainbow_speed']:g}x")
+    if d.get("led_even"):
+        tags.append("even")
     n = sum(bool(full[k]) for k in mods.LED_SLOTS)
     if n:
         tags.append(f"leds{n}")
@@ -714,6 +716,14 @@ def run_gui():
         ttk.Label(head, text="One tab per LED mode and color of the controller menu, each with its own effects. "
                   "A theme sets all four.", foreground="#555", wraplength=wrap, justify="left").grid(
             row=0, column=0, sticky="w")
+        even = tk.BooleanVar(value=False)       # all ten LEDs at full (stock: all but two at 20%)
+        even_row = ttk.Frame(head)
+        even_row.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        even_chk = ttk.Checkbutton(even_row, text=mods.BY_KEY["led_even"].title, variable=even, command=refresh)
+        even_chk.pack(side="left")
+        ttk.Label(even_row, text="Stock dims all but the two LEDs by the shoulders to 20%.",
+                  foreground="#888").pack(side="left", padx=(8, 0))
+        widgets["led_even"] = dict(get=even.get, set=lambda v: even.set(bool(v)), mark=even_chk)
 
         # strips of small animated tiles, scrolled sideways (mouse wheel over a strip scrolls it)
         tiles = []           # [canvas, dots, anim] to animate
@@ -966,7 +976,7 @@ def run_gui():
                             command=show_effects).pack(side="left", padx=(0, 2))
 
         # a light show on its own (the four light modes and the rainbow speed), to share
-        show_keys = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed", "menu_colors"]
+        show_keys = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed", "menu_colors", "led_even"]
 
         def export_show():
             path = filedialog.asksaveasfilename(
@@ -1639,6 +1649,15 @@ def run_gui():
         root.bind("<Unmap>", lambda e: e.widget is root and pw.withdraw(), add="+")
         root.bind("<Map>", lambda e: e.widget is root and follow(), add="+")
 
+        def dimmed(colors):                 # as the controller shows them: the per-LED brightness, as
+            if even.get():                  # bright as it looks (20% looks about half)
+                return colors
+            out = []
+            for c, pct in zip(colors, mods.LED_SCALE_STOCK):
+                f = (pct / 100) ** (1 / 2.2)
+                out.append("#%02x%02x%02x" % tuple(round(int(c[k:k + 2], 16) * f) for k in (1, 3, 5)))
+            return out
+
         def render():
             from PIL import Image, ImageChops, ImageTk
             s = slot()
@@ -1667,10 +1686,10 @@ def run_gui():
                     sim["buttons"] = held_bytes()
                     sim["flags"] = sum(bit for bit, var in flag_vars.items() if var.get())
                     sim["progress"] = level["macro"].get() * 255 // 100 if sim["flags"] & 16 else 0
-                colors = led_colors(a, t, tint(), **sim)
+                colors = dimmed(led_colors(a, t, tint(), **sim))
                 pv_title.configure(text=f"{tab_names[s]}: custom")
             else:
-                colors = stock_colors(s, t, tint(), speeds[speed_box.current()])
+                colors = dimmed(stock_colors(s, t, tint(), speeds[speed_box.current()]))
                 pv_title.configure(text=f"{tab_names[s]}: stock")
             show_tints(force=False)
             k = 1 if compact.get() else 2
