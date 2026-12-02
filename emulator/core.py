@@ -59,6 +59,7 @@ class Machine:
         self.log = log
         self.uc = uc = Uc(UC_ARCH_RISCV, UC_MODE_RISCV32)
         size = (len(xcod) + 0xFFF) & ~0xFFF
+        self.flash_size = len(xcod)
         uc.mem_map(FLASH, size)
         uc.mem_write(FLASH, xcod)
         uc.mem_map(RAM, RAM_END - RAM)

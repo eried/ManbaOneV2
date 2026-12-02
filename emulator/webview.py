@@ -57,8 +57,9 @@ class Sim:
         e = Manba(updater, slice_instr=10000, xcod=xcod)
         e.boot()
         scr = Screen(e)
+        usbv = e.usb_view()
         with self.lock:
-            self.updater, self.e, self.scr, self.usb, self.error = updater, e, scr, None, None
+            self.updater, self.e, self.scr, self.usb, self.error, self.usbv = updater, e, scr, None, None, usbv
 
     def apply(self):
         try:
@@ -127,7 +128,8 @@ class Sim:
                       "status": {"battery": f[2], "charging": f[3] == 2, "menu_open": bool(f[19] & 1)},
                       "pc": dict(x, buttons=sorted(x["buttons"])) if x else None,
                       "updater": Path(self.updater).name if self.updater else "stock V2.21",
-                      "crashed": e.crashed, "off": e.off, "error": self.error, "edit_points": self.edit_points}
+                      "crashed": e.crashed, "off": e.off, "error": self.error, "edit_points": self.edit_points,
+                      "usb_view": self.usbv}
 
 
 def model_path(arg):
