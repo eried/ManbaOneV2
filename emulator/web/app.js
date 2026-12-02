@@ -372,7 +372,7 @@ renderer.domElement.addEventListener("pointerup", (ev) => {
   if (!down || Math.hypot(ev.clientX - down[0], ev.clientY - down[1]) > 4) return;   // a drag, not a click
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
-  if (placing) return place(ray);
+  if (devOn() && selected) return place(ray);
   if (zoomed) {
     const back = zoomed;
     zoomed = null;
@@ -391,18 +391,65 @@ renderer.domElement.addEventListener("pointerup", (ev) => {
 });
 
 // ------------------------------------------------------------------ edit mode: move the points
+// In dev mode every point shows on the model as a dot with a label; the picked one is gold.
 const names = [...Object.keys(rig.anchors), ...rig.leds.map((_, i) => "LED " + (i + 1))];
-$("anchor").innerHTML = names.map((n) => `<option>${n}</option>`).join("");
-let placing = false;
-$("place").onclick = () => { placing = true; $("hint").textContent = "Click the model where " + $("anchor").value + " is."; };
+$("anchor").innerHTML = `<option value="">(none)</option>` + names.map((n) => `<option>${n}</option>`).join("");
+const pointPos = (name) => V(name.startsWith("LED ") ? rig.leds[+name.slice(4) - 1] : rig.anchors[name].p);
+const markers = new THREE.Group();
+markers.visible = false;
+scene.add(markers);
+const labels = document.createElement("div");
+labels.id = "labels";
+labels.hidden = true;
+view.appendChild(labels);
+const markerOf = {}, labelOf = {};
+for (const name of names) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.9, toneMapped: false }));
+  m.renderOrder = 10;
+  m.position.copy(pointPos(name));
+  markers.add(m);
+  markerOf[name] = m;
+  const el = document.createElement("button");
+  el.className = "plabel";
+  el.textContent = name.startsWith("LED ") ? "L" + name.slice(4) : name.toUpperCase();
+  el.title = name;
+  el.addEventListener("click", () => select(selected === name ? "" : name));
+  labels.appendChild(el);
+  labelOf[name] = el;
+}
+let selected = "";
+function select(name) {
+  selected = name;
+  $("anchor").value = name;
+  for (const n of names) {
+    labelOf[n].classList.toggle("sel", n === name);
+    markerOf[n].material.color.set(n === name ? 0xe8b830 : 0xffffff);
+    markerOf[n].scale.setScalar(n === name ? 1.7 : 1);
+  }
+  $("devmsg").textContent = name ? `Click the model where ${name} goes.` : "";
+}
+$("anchor").addEventListener("change", () => select($("anchor").value));
+const devOn = () => !$("dev").hidden;
+function drawPoints() {                 // labels follow their dots on screen
+  const on = devOn() && !!model;
+  markers.visible = on;
+  labels.hidden = !on;
+  if (!on) return;
+  const w = view.clientWidth, h = view.clientHeight;
+  for (const n of names) {
+    const p = markerOf[n].position.clone().project(camera), el = labelOf[n];
+    el.hidden = p.z > 1;
+    el.style.transform = `translate(${Math.round(((p.x + 1) / 2) * w + 7)}px, ${Math.round(((1 - p.y) / 2) * h - 9)}px)`;
+  }
+}
 function place(r) {
-  placing = false;
-  $("hint").textContent = "";
   if (!model) return;
   const hit = r.intersectObject(model, true)[0];
   if (!hit) return;
   const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-  const name = $("anchor").value;
+  const name = selected;
+  markerOf[name].position.copy(hit.point);
   const p = [hit.point.x, hit.point.y, hit.point.z].map((v) => +v.toFixed(4));
   if (name.startsWith("LED ")) {
     const i = +name.slice(4) - 1;
@@ -412,9 +459,8 @@ function place(r) {
   } else {
     rig.anchors[name] = { p, n: [n.x, n.y, n.z].map((v) => +v.toFixed(3)) };
     rings[name].position.copy(hit.point).addScaledVector(n, 0.012);
-    rings[name].visible = true;
-    setTimeout(() => (rings[name].visible = false), 800);
   }
+  $("devmsg").textContent = `${name} moved. Click again to adjust, or pick another point.`;
 }
 $("saverig").onclick = async () => {
   const r = await fetch("rig", { method: "POST", body: JSON.stringify(rig) });
@@ -426,7 +472,7 @@ let devClicks = [];
 $("fwhead").addEventListener("click", () => {
   const now = performance.now();
   devClicks = devClicks.filter((t) => now - t < 2500).concat(now);
-  if (devClicks.length >= 5) { devClicks = []; $("dev").hidden = !$("dev").hidden; }
+  if (devClicks.length >= 5) { devClicks = []; $("dev").hidden = !$("dev").hidden; if (!devOn()) select(""); }
 });
 const r4 = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(4));
 function cameraJSON() {
@@ -447,5 +493,6 @@ renderer.setAnimationLoop((now) => {
   controls.update();
   const pulse = 0.065 + 0.01 * Math.sin(now / 120);
   for (const s of Object.values(rings)) if (s.visible) s.scale.setScalar(pulse);
+  drawPoints();
   renderer.render(scene, camera);
 });

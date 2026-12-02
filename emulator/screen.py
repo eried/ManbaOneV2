@@ -25,6 +25,7 @@ SHOWN = {"Orange": "#ff8000", "Blue": "#0040ff", "Purple": "#d000ff", "Multicolo
 LED_MODES = ["Off", "Always on", "Breathing"]          # cmd 01 p0: 0 off, 1 static, 2 effect
 HOLD_MS = 3000
 BOOT_MS, DOTS_MS = 800, 1200     # faint logo, then the dots before the big logo [I: guessed, not timed]
+USB_POWER = (2, 4)               # status byte 3 with USB power in: 2 charging, 4 fully charged (12 on battery)
 OFF_MS = 2000                    # "Switching off" shown before the screen sends power off [I: not timed]
 SEND_GAP_MS = 10
 
@@ -105,15 +106,26 @@ class Screen:
         pressed = {k for k, (i, m) in KEYS.items() if self.frame[i] & m}
         new = pressed - self.held
         self.held = pressed
-        # The main chip asks to be switched off (idle time or low battery, without USB power) with
-        # status bit 5 (screen_buttons[3], set at 0x50236 when power_flags bit 7 is set); the screen
-        # answers with power off (cmd F0), which the main chip carries out [C: F0 -> POWER_OFF].
-        if self.frame[15] & 0x20 and self.off_at is None and self.page != "boot":
+        # Status bit 5 (screen_buttons[3]): the main chip wants to be off. It sets it for idle time
+        # and low battery (power_flags bit 7, at 0x50236) and while the power switch is OFF. On
+        # battery the screen answers with power off (cmd F0), which the main chip carries out
+        # [C: F0 -> POWER_OFF]; with USB power in the main chip keeps running and the screen shows
+        # the charge, as the real one does (a big battery) [I: its exact look]. The switch back ON
+        # clears the bit and the home page returns.
+        want_off, charging = bool(self.frame[15] & 0x20), self.frame[3] in USB_POWER
+        if self.page == "boot":
+            pass
+        elif want_off and charging:
+            if self.page != "charge":
+                self.page, self.stack, self.off_at = "charge", [], None
+        elif want_off and self.off_at is None:
             self.off_at, self.page, self.stack = now + OFF_MS, "off", []
+        elif not want_off and self.page == "charge":
+            self.page = "home"
         if self.off_at is not None and now >= self.off_at:
             self.send(0xF0, [])
             self.off_at = float("inf")                         # once
-        if self.page == "off":
+        if self.page in ("off", "charge"):
             return
         if self.page == "boot" and now - self.t0 > BOOT_MS:
             self.page = "home"
@@ -231,12 +243,21 @@ class Screen:
 
     # ------------------------------------------------------------------ drawing
     def render(self):
+        if self.e.off:                                           # powered down: the screen is dark
+            return Image.new("RGB", (W, H), (0, 0, 0))
         im = Image.new("RGB", (W, H), BG)
         d = ImageDraw.Draw(im)
         now = self.e.now
         if self.page == "boot":
             a = min(1.0, (now - (self.t0 or now)) / 800) * 0.45
             self.logo(d, W // 2, H // 2, 52, a)
+            return im
+        if self.page == "charge":                                # off, charging: a big battery
+            lvl = self.frame[2] if self.frame[2] <= 100 else 0
+            x0, y0, x1, y1 = W // 2 - 70, H // 2 - 34, W // 2 + 62, H // 2 + 34
+            d.rounded_rectangle((x0, y0, x1, y1), 10, outline=FG, width=4)
+            d.rounded_rectangle((x1 + 2, H // 2 - 14, x1 + 12, H // 2 + 14), 3, fill=FG)
+            d.rectangle((x0 + 8, y0 + 8, x0 + 8 + (x1 - x0 - 16) * lvl / 100, y1 - 8), fill="#40d070")
             return im
         if self.page == "off":
             self.logo(d, W // 2, 104, 40, 0.5)
@@ -354,7 +375,7 @@ class Screen:
         d.rounded_rectangle((276, 9, 306, 22), 3, outline=FG)
         d.rectangle((306, 13, 308, 18), fill=FG)
         # the fill is the level: green while USB power is in (charging), white on battery
-        d.rectangle((278, 11, 278 + 26 * lvl / 100, 20), fill="#40d070" if f[3] == 2 else FG)
+        d.rectangle((278, 11, 278 + 26 * lvl / 100, 20), fill="#40d070" if f[3] in USB_POWER else FG)
 
     def title(self, d, text):
         pass                                                     # the header shows it

@@ -37,8 +37,9 @@ or kept pressed with "Latch buttons"), motion (tilt and turn), battery, USB powe
 switch, "plugged into a PC" with the report the PC gets, loading another updater. The view
 starts with the whole model in sight, and the screen fills the view when clicked. Clicking
 "Firmware" five times opens dev mode: the camera position to copy (a `"view"` entry in `rig.json`
-makes it the start view) and the points editor, which moves a button or LED point by clicking the
-model; Copy points gives the rig, Save writes `rig.json` when started with `--edit-points`. The page stops the emulator about 5 s after it is closed, or
+makes it the start view) and the points editor: every point shows on the model with a label;
+click a label (or pick it in the list), then click the model where it goes. Copy points gives the
+rig, Save writes `rig.json` when started with `--edit-points`. The page stops the emulator about 5 s after it is closed, or
 right away with Quit. `--tk` gives the plain window.
 
 The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without

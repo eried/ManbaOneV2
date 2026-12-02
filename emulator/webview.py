@@ -125,7 +125,7 @@ class Sim:
         self.frame_id += 1
         self.frame = {"id": self.frame_id, "t": e.now, "leds": e.leds, "page": self.scr.page,
                       "speed": round(self.speed, 2), "screen": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
-                      "status": {"battery": f[2], "charging": f[3] == 2, "menu_open": bool(f[19] & 1)},
+                      "status": {"battery": f[2], "charging": f[3] in (2, 4), "menu_open": bool(f[19] & 1)},
                       "pc": dict(x, buttons=sorted(x["buttons"])) if x else None,
                       "updater": Path(self.updater).name if self.updater else "stock V2.21",
                       "crashed": e.crashed, "off": e.off, "error": self.error, "edit_points": self.edit_points,
