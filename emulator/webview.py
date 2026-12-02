@@ -46,8 +46,10 @@ class Sim:
         self.error = None            # the last error in the emulation thread, shown on the page
         self.speed = 1.0
         self.edit_points = False     # --edit-points: the page shows the points editor
+        self.running = True
         self.start(updater)
-        threading.Thread(target=self.loop, daemon=True).start()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
 
     def start(self, updater=None, xcod=None):
         """Boot a new emulator; only once it has booted does it replace the running one (an error
@@ -93,7 +95,7 @@ class Sim:
     def loop(self):
         last_shot = 0
         last = time.perf_counter()
-        while True:
+        while self.running:
             t0 = time.perf_counter()
             with self.lock:
                 try:                          # the thread must outlive any error, or the page freezes
@@ -269,6 +271,10 @@ def main(argv=None):
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    # let the emulation thread finish its slice: Python exiting while it is inside Unicorn's native
+    # code could end the process with a native error instead of exit code 0
+    sim.running = False
+    sim.thread.join(timeout=5)
 
 
 if __name__ == "__main__":
