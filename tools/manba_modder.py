@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.14.2"
+VERSION = "0.14.3"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -444,12 +444,13 @@ def tooltip(widget, text):
     tip = {}
 
     def show(e):
-        if tip:
+        words = text() if callable(text) else text
+        if tip or not words:
             return
         w = tip["w"] = tk.Toplevel(widget)
         w.wm_overrideredirect(True)
         w.attributes("-topmost", True)
-        tk.Label(w, text=text, bg="#ffffe1", fg="#222", relief="solid", bd=1, padx=6, pady=2,
+        tk.Label(w, text=words, bg="#ffffe1", fg="#222", relief="solid", bd=1, padx=6, pady=2,
                  font=("Segoe UI", 9)).pack()
         w.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty() + widget.winfo_height() + 2}")
 
@@ -776,9 +777,15 @@ def run_gui():
         theme_about = ttk.Label(theme_body, foreground="#555")
         theme_about.pack(anchor="w", pady=(2, 0))
 
+        theme_base = [None]                 # the four light modes as the last theme, import or load left them
+
+        def light_state():
+            return json.dumps([(custom[s].get(), anims[mods.ANIM_OF[s]]) for s in slots], sort_keys=True)
+
         def load_theme(name):
-            if any(custom[s].get() for s in slots) and not messagebox.askyesno(
-                    "Load theme", f"Replace all four light modes with “{name}”?", parent=root):
+            edited_by_hand = theme_base[0] is not None and light_state() != theme_base[0]
+            if edited_by_hand and not messagebox.askyesno(
+                    "Load theme", f"Replace your changes to the light modes with “{name}”?", parent=root):
                 return
             if name == "Stock":
                 for s in slots:
@@ -791,6 +798,7 @@ def run_gui():
                 theme_about.configure(text=f"{name}: {fx.THEMES[name][0]}")
             cur[0] = 0
             place_editor()
+            theme_base[0] = light_state()
 
         stock_tile = {"frames": [list(mods.STOCK_PATTERN)], "ms": 200, "fade": False, "menu_color": False,
                       "react": "none"}
@@ -961,6 +969,7 @@ def run_gui():
             for k in show_keys:
                 widgets[k]["set"](data.get(k, mods.BY_KEY[k].default))
             place_editor()
+            theme_base[0] = light_state()
             say(f"Imported the light show from {Path(path).name}; other settings unchanged.\n")
 
         def animate_tiles():
@@ -1459,12 +1468,10 @@ def run_gui():
         tint_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         ttk.Label(tint_row, text="Menu color", foreground="#555").pack(side="left", padx=(0, 6))
         tr = round(9 * px)                       # circles as in the controller menu; the picked one is
-        step = 2 * tr + round(10 * px)           # bigger, ringed and ticked
+        step = 2 * tr + round(10 * px)           # ringed and ticked
         tint_cv = tk.Canvas(tint_row, width=step * 7, height=2 * tr + round(10 * px), highlightthickness=0,
                             bg=ttk.Style().lookup("TFrame", "background"))
         tint_cv.pack(side="left")
-        tint_note = ttk.Label(tint_row, foreground="#888")
-        tint_note.pack(side="left", padx=(6, 0))
         tint_drawn = [None]
 
         def tint_used():
@@ -1486,7 +1493,7 @@ def run_gui():
                     c = fx.blend(c, "#d8d8d8", 0.75)
                 cx = step * k + step // 2
                 picked = used and name_ == tint_name[0]
-                r = tr + (round(3 * px) if picked else 0)
+                r = tr
                 if picked:
                     tint_cv.create_oval(cx - r - 3, cy - r - 3, cx + r + 3, cy + r + 3, outline="#1a1a1a",
                                         width=max(2, round(2 * px)))
@@ -1497,14 +1504,14 @@ def run_gui():
                     tint_cv.create_line(cx - r * 0.45, cy, cx - r * 0.1, cy + r * 0.4, cx + r * 0.5, cy - r * 0.4,
                                         fill=ink, width=max(2, round(2 * px)))
             tint_cv.configure(cursor="hand2" if used else "")
-            tint_note.configure(text="" if used else "Multicolor mode" if slot() not in mods.STOCK_LIKE
-                                else "the animation has its own colors")
 
         def pick_tint(e):
             if tint_used():
                 tint_name[0] = list(mods.MENU_COLORS)[max(0, min(6, e.x // step))]
                 show_tints()
         tint_cv.bind("<Button-1>", pick_tint)
+        tooltip(tint_cv, lambda: "" if tint_used() else "Multicolor mode: no menu color"
+                if slot() not in mods.STOCK_LIKE else "This animation has its own colors")
         tint_hooks.append(show_tints)
 
         def fit_screen():          # keep the bigger window on the screen
@@ -1624,7 +1631,12 @@ def run_gui():
         root.after(300, render)
         show_effects()
         place_editor()
-        return place_editor
+        theme_base[0] = light_state()
+
+        def loaded():                       # settings loaded or reset: the new starting point
+            place_editor()
+            theme_base[0] = light_state()
+        return loaded
 
     led_refresh = build_lights(group_frames["Light Show"])
 
@@ -1756,6 +1768,9 @@ def run_gui():
         set_values(mods.stock_settings())
         say("Every setting is back to stock (macro pass-through off too).\n")
 
+    build_after = tk.StringVar(value="start")    # what to do when done: kept for the next build
+    build_last = {}                               # the settings and file name of the last Build dialog
+
     def do_build():
         settings = get_values()
         if not changed(settings):
@@ -1764,9 +1779,7 @@ def run_gui():
         dlg = tk.Toplevel(root)
         dlg.withdraw()                         # shown once it is placed
         dlg.title("Build")
-        dlg.transient(root)
-        preview.get("hide", lambda: None)()    # the dialog is modal; the preview comes back after it
-        dlg.bind("<Destroy>", lambda e: e.widget is dlg and preview.get("show", lambda: None)())
+        dlg.transient(root)                    # modal over the main window; the preview stays open
         dlg.resizable(False, False)
         f = ttk.Frame(dlg, padding=16)
         f.pack(fill="both")
@@ -1790,16 +1803,22 @@ def run_gui():
         ttk.Entry(f, textvariable=out_dir, width=64).grid(row=4, column=0, sticky="ew", pady=(2, 0))
         ttk.Button(f, text="...", width=3, command=lambda: out_dir.set(filedialog.askdirectory(
             parent=dlg, initialdir=out_dir.get()) or out_dir.get())).grid(row=4, column=1, padx=(4, 0))
-        name = tk.StringVar(value=suggested_name(settings))
+        same = build_last.get("settings") == settings      # nothing changed: keep the name as it was
+        name = tk.StringVar(value=build_last["name"] if same and build_last.get("name") else suggested_name(settings))
+        dlg.bind("<Destroy>", lambda e: e.widget is dlg and build_last.update(settings=settings, name=name.get()),
+                 add="+")
         ttk.Label(f, text="File name", font=("Segoe UI", 9, "bold")).grid(
             row=5, column=0, sticky="w", pady=(10, 0))
         ttk.Entry(f, textvariable=name, width=64).grid(row=6, column=0, sticky="ew", pady=(2, 10))
 
-        after = tk.StringVar(value="start")
+        after = build_after
         then = ttk.Frame(f)
         then.grid(row=7, column=0, columnspan=2, sticky="w")
         ttk.Label(then, text="When done", font=("Segoe UI", 9, "bold")).pack(anchor="w")
         can_emulate = emulator_command(Path("x.exe")) is not None
+        if after.get() == "emulator" and not can_emulate:
+            after.set("start")
+        mode = None
         for value, text in (("start", "&Start the updater"), ("emulator", "Open in the &emulator"),
                             ("folder", "&Open the folder"), ("nothing", "Do &nothing")):
             if value == "emulator" and not can_emulate:
@@ -1808,10 +1827,10 @@ def run_gui():
             rb.pack(anchor="w", pady=(2, 0))
             if value == "emulator" and not can_emulate:
                 rb.state(["disabled"])
-                ttk.Label(then, text=f"Put {EMULATOR_EXE} (in the release zip) next to this tool.",
-                          foreground="#888").pack(anchor="w", padx=(22, 0))
-        mode = ttk.Label(f, foreground="#666")
-        mode.grid(row=8, column=0, columnspan=2, sticky="w", pady=(2, 12))
+            if value == "start":                # whether the controller is ready for it
+                mode = ttk.Label(then, foreground="#666")
+                mode.pack(anchor="w", padx=(22, 0))
+        ttk.Frame(f, height=12).grid(row=8, column=0)
 
         def poll():
             if not dlg.winfo_exists():
@@ -1866,11 +1885,19 @@ def run_gui():
         mnemonic(dlg, ttk.Button(row, command=go), "&Build").pack(side="right", padx=(0, 6))
         dlg.bind("<Return>", lambda e: go())
         dlg.bind("<Escape>", lambda e: dlg.destroy())
-        dlg.update_idletasks()                 # center on the main window
-        x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2
-        y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2
-        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        def center(w, h):                      # its inside centered on the main window's inside
+            cx = root.winfo_rootx() + root.winfo_width() // 2
+            cy = root.winfo_rooty() + root.winfo_height() // 2
+            fx = dlg.winfo_rootx() - dlg.winfo_x() if dlg.winfo_ismapped() else root.winfo_rootx() - root.winfo_x()
+            fy = dlg.winfo_rooty() - dlg.winfo_y() if dlg.winfo_ismapped() else root.winfo_rooty() - root.winfo_y()
+            dlg.geometry(f"+{max(cx - w // 2 - fx, 0)}+{max(cy - h // 2 - fy, 0)}")
+        dlg.update_idletasks()
+        center(dlg.winfo_reqwidth(), dlg.winfo_reqheight())
         dlg.deiconify()
+        dlg.update_idletasks()
+        center(dlg.winfo_width(), dlg.winfo_height())     # again with its real size and frame
+        dlg.lift()                             # above the preview too
+        dlg.focus_force()
         dlg.grab_set()
 
     buttons = ttk.Frame(bottom)

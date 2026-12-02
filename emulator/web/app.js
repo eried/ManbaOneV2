@@ -278,13 +278,16 @@ async function poll() {
       restarted(f.t);
       screenImg.src = f.screen;
       f.leds.forEach((c, i) => {
-        const col = new THREE.Color(c);
-        const lvl = Math.max(col.r, col.g, col.b);
-        leds[i].dot.material.color.copy(col).multiplyScalar(lvl > 0 ? 1 / lvl : 0);
-        leds[i].dot.material.color.lerp(new THREE.Color(0x202020), 1 - Math.min(1, lvl * 1.6));
-        leds[i].halo.material.color.copy(col).multiplyScalar(lvl > 0 ? 1 / lvl : 0);
-        leds[i].halo.material.opacity = Math.min(1, lvl * 1.3);
-        leds[i].dot.visible = lvl > 0.03;                 // an LED that is off is just the clear bar
+        // the bytes are how hard each LED is driven: light, already linear (not an sRGB color)
+        const v = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16) / 255);
+        const col = new THREE.Color().setRGB(v[0], v[1], v[2]);
+        const lvl = Math.max(v[0], v[1], v[2]);
+        const seen = Math.pow(lvl, 1 / 2.2);                // how bright it looks: 20% looks about half
+        const hue = lvl > 0 ? col.clone().multiplyScalar(1 / lvl) : col;
+        leds[i].dot.material.color.copy(hue).lerp(new THREE.Color(0x202020), 1 - Math.min(1, seen * 1.4));
+        leds[i].halo.material.color.copy(hue);
+        leds[i].halo.material.opacity = Math.min(1, seen * 1.2);
+        leds[i].dot.visible = lvl > 0.01;                 // an LED that is off is just the clear bar
       });
       $("status").textContent = (f.crashed ? "CRASHED: " + f.crashed + "\n" : "")
         + (f.off ? "OFF: the firmware switched the controller off (Restart switches it on)\n" : "")
