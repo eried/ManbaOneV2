@@ -10,6 +10,10 @@
   #view { position: absolute; inset: 0 320px 0 0; }
   #view canvas { display: block; width: 100%; height: 100%; outline: none; }
   #hint { position: absolute; left: 12px; bottom: 10px; color: var(--dim); pointer-events: none; }
+  #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .plabel { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; font-family: inherit; font-size: 11px; line-height: 1.4; color: #e6e6e6;
+            background: rgba(18, 20, 24, .82); border: 1px solid #4a4f57; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+  .plabel.sel { background: var(--gold); color: #111; border-color: var(--gold); }
   #status { position: absolute; left: 12px; top: 10px; color: var(--dim); pointer-events: none; white-space: pre; }
   #flat { position: absolute; inset: 0 320px 0 0; display: none; align-items: center; justify-content: center; }
   #flat img { width: min(640px, calc(100% - 48px)); image-rendering: pixelated; border: 6px solid #000; border-radius: 10px; }
@@ -81,8 +85,8 @@
   <div class="small">Camera now (drag and zoom, then copy):</div>
   <div class="small" id="camnow" style="overflow-wrap:anywhere;margin:4px 0"></div>
   <div class="bar"><button id="copycam">Copy camera</button><button id="reframe">Start view</button></div>
-  <div class="small" style="margin-top:10px">Points on the model: pick one, Place, click the model where it is.</div>
-  <div class="bar" style="margin-top:6px"><select id="anchor"></select><button id="place">Place</button></div>
+  <div class="small" style="margin-top:10px">Points on the model: click a label on the model (or pick it here), then click the model where it goes. Click the label again to stop.</div>
+  <div class="bar" style="margin-top:6px"><select id="anchor"></select></div>
   <div class="bar" style="margin-top:6px"><button id="copyrig">Copy points</button><button id="saverig">Save</button></div>
   <div class="small" id="devmsg" style="margin-top:6px"></div>
   <textarea id="devout" rows="3" style="width:100%;margin-top:6px;background:#15181d;color:inherit;border:1px solid var(--line)" readonly></textarea>
