@@ -29,7 +29,7 @@ Unicorn's generated code; `no_cfg.py` clears that flag in the built exe.
 
 `python emulator\live.py [updater.exe]` (and the emulator .exe) opens the 3D view in the browser
 (`webview.py`; it only listens on 127.0.0.1). The page shows a controller model with the live
-screen under a glass layer, the 10 LEDs glowing on the light bars and a gold ring on each button
+screen under a glass layer, the 10 LEDs glowing on the light bars ("LED halos" adds a halo to each) and a gold ring on each button
 being pressed. Drag to turn it; click the screen to fly in and look at it (turning stops); click
 again to fly back. Input: any gamepad the browser sees (all systems, analog triggers too), the
 keyboard, or the panel: sticks and triggers, every button (pressed while the mouse is down on it,

@@ -128,16 +128,51 @@ const ringTex = spriteTexture((x) => {
   x.fillStyle = g; x.fillRect(0, 0, 128, 128);
 });
 const center = new THREE.Vector3(0, 0.1, 0.05);
-const leds = rig.leds.map((p) => {
-  const pos = V(p);
-  const out = pos.clone().sub(center).setY(0).normalize();
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 12), new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false }));
-  dot.position.copy(pos).addScaledVector(out, 0.004);
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
-  halo.position.copy(pos).addScaledVector(out, 0.01);
+// An LED is a soft glow lying on the light bar, facing out of it; "LED halos" adds a halo that faces
+// the camera, as a bright LED looks to the eye.
+const additive = (map) => ({ map, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false });
+const grip = (i) => (i < 5 ? [0, 1, 2, 3, 4] : [5, 6, 7, 8, 9]);
+function tangentAt(i) {                            // along the light bar, from the LED before to the one after
+  const g = grip(i), k = g.indexOf(i);
+  const a = V(rig.leds[g[Math.max(0, k - 1)]]), b = V(rig.leds[g[Math.min(4, k + 1)]]);
+  return b.sub(a).normalize();
+}
+let halosOn = false;
+try { halosOn = localStorage.getItem("ledHalos") === "1"; } catch (e) { /* no storage */ }
+function makeLed(i) {
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ ...additive(glowTex), side: THREE.DoubleSide }));
+  glow.scale.set(0.1, 0.1, 1);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial(additive(glowTex)));
   halo.scale.setScalar(0.11);
-  scene.add(dot, halo);
-  return { dot, halo };
+  halo.visible = halosOn;
+  scene.add(glow, halo);
+  return {
+    glow, halo,
+    move(pos, out) {
+      const t = tangentAt(i), up = out.clone().cross(t).normalize();
+      glow.position.copy(pos).addScaledVector(out, 0.006);
+      glow.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(t, up, out));
+      halo.position.copy(pos).addScaledVector(out, 0.01);
+    },
+    show(hue, seen) {
+      for (const o of [glow, halo]) {
+        o.material.color.copy(hue);
+        o.material.opacity = Math.min(1, seen * 1.2);
+      }
+    },
+  };
+}
+const leds = rig.leds.map((p, i) => {
+  const led = makeLed(i);
+  const pos = V(p);
+  led.move(pos, pos.clone().sub(center).setY(0).normalize());
+  return led;
+});
+$("halos").checked = halosOn;
+$("halos").addEventListener("change", () => {
+  halosOn = $("halos").checked;
+  for (const led of leds) led.halo.visible = halosOn;
+  try { localStorage.setItem("ledHalos", halosOn ? "1" : "0"); } catch (e) { /* no storage */ }
 });
 const rings = {};
 for (const [name, a] of Object.entries(rig.anchors)) {
@@ -284,10 +319,7 @@ async function poll() {
         const lvl = Math.max(v[0], v[1], v[2]);
         const seen = Math.pow(lvl, 1 / 2.2);                // how bright it looks: 20% looks about half
         const hue = lvl > 0 ? col.clone().multiplyScalar(1 / lvl) : col;
-        leds[i].dot.material.color.copy(hue).lerp(new THREE.Color(0x202020), 1 - Math.min(1, seen * 1.4));
-        leds[i].halo.material.color.copy(hue);
-        leds[i].halo.material.opacity = Math.min(1, seen * 1.2);
-        leds[i].dot.visible = lvl > 0.01;                 // an LED that is off is just the clear bar
+        leds[i].show(hue, seen);
       });
       $("status").textContent = (f.crashed ? "CRASHED: " + f.crashed + "\n" : "")
         + (f.off ? "OFF: the firmware switched the controller off (Restart switches it on)\n" : "")
@@ -457,8 +489,7 @@ function place(r) {
   if (name.startsWith("LED ")) {
     const i = +name.slice(4) - 1;
     rig.leds[i] = p;
-    leds[i].dot.position.copy(hit.point);
-    leds[i].halo.position.copy(hit.point).addScaledVector(n, 0.01);
+    leds[i].move(hit.point.clone(), n.clone());
   } else {
     rig.anchors[name] = { p, n: [n.x, n.y, n.z].map((v) => +v.toFixed(3)) };
     rings[name].position.copy(hit.point).addScaledVector(n, 0.012);
