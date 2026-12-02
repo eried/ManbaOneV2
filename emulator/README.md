@@ -34,9 +34,11 @@ being pressed. Drag to turn it; click the screen to fly in and look at it (turni
 again to fly back. Input: any gamepad the browser sees (all systems, analog triggers too), the
 keyboard, or the panel: sticks and triggers, every button (pressed while the mouse is down on it,
 or kept pressed with "Latch buttons"), motion (tilt and turn), battery, USB power, the power
-switch, "plugged into a PC" with the report the PC gets, loading another updater. With
-`--edit-points` the panel also has "Points on the model", which moves a button or LED point by
-clicking the model and saves it. The page stops the emulator about 5 s after it is closed, or
+switch, "plugged into a PC" with the report the PC gets, loading another updater. The view
+starts with the whole model in sight, and the screen fills the view when clicked. Clicking
+"Firmware" five times opens dev mode: the camera position to copy (a `"view"` entry in `rig.json`
+makes it the start view) and the points editor, which moves a button or LED point by clicking the
+model; Copy points gives the rig, Save writes `rig.json` when started with `--edit-points`. The page stops the emulator about 5 s after it is closed, or
 right away with Quit. `--tk` gives the plain window.
 
 The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without

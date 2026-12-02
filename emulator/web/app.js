@@ -30,11 +30,37 @@ controls.maxDistance = 4;
 
 window.view3d = { camera, controls, scene };     // for scripted views and screenshots
 
+// The start view: the whole model across the view with a margin, from above the player's side
+// (rig.view, when the rig has one, overrides it). Zooming in stops where the model fills the width.
+const ELEVATION = THREE.MathUtils.degToRad(64);
+let modelBox = null;
+function fitDistance(width, height, margin) {
+  const v = THREE.MathUtils.degToRad(camera.fov / 2), hz = Math.atan(Math.tan(v) * camera.aspect);
+  return Math.max((width / 2) * margin / Math.tan(hz), (height / 2) * margin / Math.tan(v));
+}
+function frame(reset) {
+  if (!modelBox) return;
+  const size = modelBox.getSize(new THREE.Vector3()), center = modelBox.getCenter(new THREE.Vector3());
+  const seenH = size.z * Math.sin(ELEVATION) + size.y * Math.cos(ELEVATION);       // its height as seen from there
+  controls.minDistance = fitDistance(size.x, seenH, 1.0) + size.y / 2;
+  controls.maxDistance = controls.minDistance * 4;
+  if (!reset) return;
+  if (rig.view) {
+    camera.position.set(...rig.view.position);
+    controls.target.set(...rig.view.target);
+  } else {
+    const dist = fitDistance(size.x, seenH, 1.18) + size.y / 2;
+    controls.target.copy(center);
+    camera.position.copy(center).add(new THREE.Vector3(0, Math.sin(ELEVATION), Math.cos(ELEVATION)).multiplyScalar(dist));
+  }
+  controls.update();
+}
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  frame(false);
 }
 window.addEventListener("resize", resize);
 resize();
@@ -47,6 +73,8 @@ new GLTFLoader().load("model.glb", (g) => {
     if (o.isMesh) o.material.envMapIntensity = 0.9;
   });
   scene.add(model);
+  modelBox = new THREE.Box3().setFromObject(model);
+  frame(true);
 }, undefined, () => {
   // no model: show the screen flat
   $("flat").style.display = "flex";
@@ -245,7 +273,7 @@ async function poll() {
     lastOk = performance.now();
     if (f.id !== lastId && f.id !== undefined) {
       lastId = f.id;
-      $("points").style.display = f.edit_points ? "block" : "none";
+      if (f.edit_points) $("dev").hidden = false;
       lastNew = performance.now();
       restarted(f.t);
       screenImg.src = f.screen;
@@ -323,12 +351,14 @@ $("file").onchange = async () => {
 const ray = new THREE.Raycaster();
 let zoomed = null;
 let tween = null;
-function animateTo(pos, target, done) {
-  const p0 = camera.position.clone(), t0 = controls.target.clone(), start = performance.now();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+function animateTo(pos, target, up, done) {
+  const p0 = camera.position.clone(), t0 = controls.target.clone(), u0 = camera.up.clone(), start = performance.now();
   tween = (now) => {
     const k = Math.min(1, (now - start) / 650), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
     camera.position.lerpVectors(p0, pos, e);
     controls.target.lerpVectors(t0, target, e);
+    camera.up.lerpVectors(u0, up, e).normalize();          // roll so the screen stays upright
     if (k >= 1) { tween = null; done && done(); }
   };
 }
@@ -342,16 +372,17 @@ renderer.domElement.addEventListener("pointerup", (ev) => {
   if (zoomed) {
     const back = zoomed;
     zoomed = null;
-    animateTo(back.pos, back.target, () => { controls.enabled = true; });
+    animateTo(back.pos, back.target, WORLD_UP, () => { camera.up.copy(WORLD_UP); frame(false); controls.enabled = true; });
     return;
   }
   if (ray.intersectObject(screenMesh).length) {
     zoomed = { pos: camera.position.clone(), target: controls.target.clone() };
     controls.enabled = false;
+    controls.minDistance = 0;                       // the zoom limit is for turning the model, not this
     const mid = corners.reduce((a, c) => a.add(c), new THREE.Vector3()).multiplyScalar(0.25);
-    const h = corners[0].distanceTo(corners[3]);
-    const dist = (h * 0.62) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    animateTo(mid.clone().addScaledVector(normal, dist), mid);
+    const w = corners[0].distanceTo(corners[1]), h = corners[0].distanceTo(corners[3]);
+    const up = corners[0].clone().sub(corners[3]).normalize();          // bottom edge to top edge
+    animateTo(mid.clone().addScaledVector(normal, fitDistance(w, h, 1.12)), mid, up);
   }
 });
 
@@ -381,7 +412,30 @@ function place(r) {
     setTimeout(() => (rings[name].visible = false), 800);
   }
 }
-$("saverig").onclick = () => fetch("rig", { method: "POST", body: JSON.stringify(rig) });
+$("saverig").onclick = async () => {
+  const r = await fetch("rig", { method: "POST", body: JSON.stringify(rig) });
+  $("devmsg").textContent = r.ok ? "Saved to rig.json." : "Saving needs the emulator started with --edit-points; use Copy points.";
+};
+
+// ------------------------------------------------------------------ dev mode: click "Firmware" 5 times
+let devClicks = [];
+$("fwhead").addEventListener("click", () => {
+  const now = performance.now();
+  devClicks = devClicks.filter((t) => now - t < 2500).concat(now);
+  if (devClicks.length >= 5) { devClicks = []; $("dev").hidden = !$("dev").hidden; }
+});
+const r4 = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(4));
+function cameraJSON() {
+  return JSON.stringify({ view: { position: r4(camera.position), target: r4(controls.target) } });
+}
+async function copyText(text, what) {
+  try { await navigator.clipboard.writeText(text); $("devmsg").textContent = what + " copied: paste it to Claude."; }
+  catch (e) { $("devout").value = text; $("devout").select(); $("devmsg").textContent = "Copying is blocked: the text is selected below."; }
+}
+$("copycam").onclick = () => copyText(cameraJSON(), "Camera");
+$("copyrig").onclick = () => copyText(JSON.stringify(rig, null, 1), "Points");
+$("reframe").onclick = () => frame(true);
+setInterval(() => { if (!$("dev").hidden) $("camnow").textContent = cameraJSON(); }, 300);
 
 // ------------------------------------------------------------------ draw
 renderer.setAnimationLoop((now) => {
