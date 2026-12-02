@@ -94,5 +94,7 @@ def run(flash, ram, pc, regs, stop, limit=200000):
     return R
 
 
-def model(anim, t, report, color, brightness, battery, flags=0, menu_colors=None, progress=0, paddles=None):
-    return mods.engine_frame(anim, t, report, color, brightness, battery, flags, menu_colors, progress, paddles)
+def model(anim, t, report, color, brightness, battery, flags=0, menu_colors=None, progress=0, paddles=None,
+          charge=0x0C):
+    return mods.engine_frame(anim, t, report, color, brightness, battery, flags, menu_colors, progress, paddles,
+                             charge)

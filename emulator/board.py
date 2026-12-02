@@ -13,7 +13,8 @@ Wiring (firmware/MAP.md 1.3):
 * LS PB0, RS PA3, Capture PE4: pull low.
 * D-pad: PF0 low = down, PF0 high = up, PF5 low = right, PF5 high = left (checked against the
   XInput report).
-* Trigger stops PF2 / PF3: pull low. Charger status PF4.
+* Trigger stops PF2 / PF3: pull low. Charger status PF4: low while charging (USB power in and the
+  battery under 100%, as the screen reports it), else released (high: full, or on battery) [I].
 * Power switch PA0 [I]: high when off; 2 s off without USB power turns the controller off.
 * Home: analog, ADC channel 12 (8-bit value 22..79 = released, outside = held).
 * USB power (VBUS): SFR 0x6c bit 20.
@@ -70,7 +71,8 @@ class Board:
         self.loaded = 0xFF
         self.last_clk = 1
         self.last_load = 1
-        self.vbus = True            # USB power present (plugged in)
+        self._vbus = True           # USB power present (plugged in)
+        self._charge_done = False   # the charger has filled the battery (set from the battery level)
         self._power_on = True       # the power switch
         self.imu = Lsm6()
         self.i2c = I2cBus(self.imu)
@@ -96,6 +98,25 @@ class Board:
 
     def changed(self):
         self._ext.clear()
+
+    @property
+    def vbus(self):
+        return self._vbus
+
+    @vbus.setter
+    def vbus(self, on):
+        self._vbus = bool(on)
+        self.changed()
+
+    @property
+    def charge_done(self):
+        return self._charge_done
+
+    @charge_done.setter
+    def charge_done(self, done):
+        if bool(done) != self._charge_done:
+            self._charge_done = bool(done)
+            self.changed()
 
     def _driven(self, port):
         """(mask, levels): the pins of a port the board drives now (not PE1, which changes as it shifts)."""
@@ -147,6 +168,8 @@ class Board:
             return 0 if "lt_stop" in p else None
         if pin == "PF3":
             return 0 if "rt_stop" in p else None
+        if pin == "PF4":                       # charger status: low while it charges
+            return 0 if self._vbus and not self._charge_done else None
         return None
 
     def master_level(self, port, bit):
@@ -166,7 +189,7 @@ class Board:
             v &= self.i2c.out
         return v
 
-    EXTERNAL_PINS = {"A": (0, 1, 2, 3, 4), "B": (0,), "E": (1, 3, 4), "F": (0, 2, 3, 5)}
+    EXTERNAL_PINS = {"A": (0, 1, 2, 3, 4), "B": (0,), "E": (1, 3, 4), "F": (0, 2, 3, 4, 5)}
 
     def read_port(self, port, sensor=True):
         """All pins of a port at once (outputs from the latch, inputs from the board or the pulls)."""

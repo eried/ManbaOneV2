@@ -354,6 +354,11 @@ cfg 0x500.
 * Engine v7 (v0.14.0): the button reaction reads M1-M4 from the shift register `0x11629`
   (inverted) instead of report byte 10, which never has them in normal use, so the paddles
   reaction lights. The 4th mask byte is stored for those bits (0-3); the tool translates it.
+* Engine v8 (v0.16.0): reactions 9 (charging, fill) and 10 (charging, glow) read the charge state
+  `0x11335` (2 charging, 4 full, 0x0c on battery): full 255, charging the battery level (the
+  battery reaction's math, shared), on battery 0. In part one (424 of 452 bytes).
+* Charger status PF4 is low while the charger IC charges [I: from the firmware's reading; pulled
+  high it reads as full], so the charge state follows it with USB power in.
 * Menu colors (v0.10.0): the menu sends one of 7 colors (red, orange, yellow, green, cyan, blue,
   purple), the same values as entries 1-7 of the color table `0x1004e400` [I: not captured on the
   wire yet]. With menu colors set, the stubs jump to remap code at `0x10010a30` (after the

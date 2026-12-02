@@ -508,7 +508,9 @@ BUTTON_MASK = {"buttons": (0xFF, 0xFF, 0x1F, 0x00), "button_a": (0x01, 0, 0, 0),
 BUTTON_SIDES = ((0x40, 0x24, 0x2F, 0x1E),       # left: LB, Back, LS, D-pad, Capture
                 (0x9B, 0x48, 0x10, 0x1E))       # right: A, B, X, Y, RB, Start, RS, Home
 REACT_ID = {"none": 0, "triggers": 1, "triggers_glow": 3, "sticks": 4, "buttons": 2, "buttons_sides": 2,
-            **{k: 2 for k in BUTTON_MASK}, "battery": 5, "turbo": 6, "macro": 7, "macro_progress": 8}
+            **{k: 2 for k in BUTTON_MASK}, "battery": 5, "turbo": 6, "macro": 7, "macro_progress": 8,
+            "charging": 9, "charging_glow": 10}
+CHARGE_STATE = 0x11335       # battery_task: 2 charging, 4 full (both with USB power), 0x0c on battery
 BUTTON_REACTS = ("buttons_sides", *BUTTON_MASK)
 STATUS_FLAGS = 0x113AB       # screen_buttons[3]: bit 2 turbo active, bit 4 macro playing (v4 reactions)
 REACT = list(REACT_ID)
@@ -566,12 +568,18 @@ def react_masks(a):
     return (0, 0, 0, 0), (0, 0, 0, 0)
 
 
-def react_levels(a, report, battery=60, flags=0, progress=0, paddles=None):
+def charge_level(charge, battery):
+    """0..255 for the charging reactions (v8): full 255, charging the battery level, else 0."""
+    return 255 if charge == 4 else min(battery, 100) * 255 // 100 if charge == 2 else 0
+
+
+def react_levels(a, report, battery=60, flags=0, progress=0, paddles=None, charge=0x0C):
     """(left level, right level, fill) the engine computes: report = the 11 input report bytes,
-    progress = macro_progress() 0..255, paddles = paddle_bits() for v7 (None: report byte 10)."""
+    progress = macro_progress() 0..255, paddles = paddle_bits() for v7 (None: report byte 10),
+    charge = the charge state (CHARGE_STATE)."""
     react = a["react"]
     raw_l = raw_r = 255
-    fill = react in ("triggers", "battery", "macro_progress")
+    fill = react in ("triggers", "battery", "macro_progress", "charging")
     if react in ("triggers", "triggers_glow"):
         raw_l, raw_r = report[8], report[9]
     elif react in BUTTON_REACTS:
@@ -590,6 +598,8 @@ def react_levels(a, report, battery=60, flags=0, progress=0, paddles=None):
         raw_l = raw_r = min(battery, 100) * 255 // 100
     elif react == "macro_progress":
         raw_l = raw_r = progress
+    elif react in ("charging", "charging_glow"):
+        raw_l = raw_r = charge_level(charge, battery)
     low, high = react_range(a)
 
     def level(r):
@@ -641,7 +651,7 @@ def _effective(s):
 
 
 def engine_frame(anim, t, report, color, brightness, battery=60, flags=0, menu_colors=None, progress=0,
-                 paddles=None):
+                 paddles=None, charge=0x0C):
     """The 30 bytes (G R B per LED, LED 1 first) the LED engine writes for ``anim`` at ``t`` ms, from
     the inputs it reads: the 11-byte input report, the menu color and brightness, the battery, the
     turbo / macro flags and macro progress. The stock per-LED scaling comes after this."""
@@ -651,7 +661,7 @@ def engine_frame(anim, t, report, color, brightness, battery=60, flags=0, menu_c
     idx = (t // ms) % n
     frac = ((t % ms) << 8) // ms if anim["fade"] else 0
     cur, nxt = frames[idx], frames[(idx + 1) % n]
-    left, right, fill = react_levels(anim, report, battery, flags, progress, paddles)
+    left, right, fill = react_levels(anim, report, battery, flags, progress, paddles, charge)
     out = []
     for k in range(30):
         j = k // 3 if anim["menu_color"] else k
@@ -1060,7 +1070,7 @@ def _engine_v2(remap=False):
     return first, loop
 
 
-def _engine(version=7, labels_out=None, remap=False):
+def _engine(version=8, labels_out=None, remap=False):
     """The LED engine (v5; 3 and 4 give the v0.5.1-v0.7.1 and v0.8 ones, to read their builds): part
     one in gap FIRST_GAP, the per-LED loop at ENGINE_AT, then the stick reaction (and from v4 the
     turbo and macro reactions) after the loop; in v5 the button reaction is at BUTTONS_AT.
@@ -1085,6 +1095,7 @@ def _engine(version=7, labels_out=None, remap=False):
     c_hi, c_lo = _hi_lo(LED_COLOR)
     br_lo = LED_BRIGHTNESS - (c_hi << 12)
     b_hi, b_lo = _hi_lo(BATTERY)
+    ch_hi, ch_lo = _hi_lo(CHARGE_STATE)
     first_at, loop_at = GAPS[FIRST_GAP][0], ENGINE_AT
     _, loop = _engine_v2(remap)                  # the per-LED loop (with menu colors: color from t1)
     tail_at = loop_at + len(loop)
@@ -1166,11 +1177,12 @@ def _engine(version=7, labels_out=None, remap=False):
         ("j", tail_at),
         "not4:",
         addi("a0", "a0", -1), ("b", "bne", "a0", "zero", "levels" if version == 3 else "not5"),  # 5: battery
+        *([] if version < 8 else [addi("t0", "zero", 1), "batt:"]),             # v8: charging comes here too
         lui("a0", b_hi), lbu("a1", b_lo, "a0"),
         addi("a0", "zero", 100), ("b", "bgeu", "a0", "a1", "pct"), addi("a1", "a0", 0),
         "pct:",
         addi("a0", "zero", 255), mul("a1", "a1", "a0"), addi("a0", "zero", 100), divu("a1", "a1", "a0"),
-        addi("a5", "a1", 0), addi("t0", "zero", 1),
+        addi("a5", "a1", 0), *([] if version >= 8 else [addi("t0", "zero", 1)]),
         "levels:",
         *([] if version < 5 else [                                               # low + r' x (high - low)
             lbu("a0", -12, "a7"), lbu("a4", -11, "a7"), sub("a4", "a4", "a0"),
@@ -1189,6 +1201,15 @@ def _engine(version=7, labels_out=None, remap=False):
                 addi("a7", "zero", 2), ("b", "bgeu", "a0", "a7", "levels")]),     # 0 (none) or unknown: no change
             *([] if version < 6 else [                                           # v6: 8 macro progress
                 addi("a5", "zero", 2), ("b", "bne", "a0", "a5", "not8"), ("j", PROGRESS_AT), "not8:"]),
+            *([] if version < 8 else [                                           # v8: 9 charging, 10 glow
+                addi("a5", "zero", 3), ("b", "bgeu", "a0", "a5", "charge"), ("j", flag_at),
+                "charge:",
+                addi("t0", "a0", -3), xori("t0", "t0", 1),                       # fill for 9, not for 10
+                lui("a0", ch_hi), lbu("a0", ch_lo, "a0"),
+                addi("a1", "zero", 255), addi("a5", "zero", 4), ("b", "beq", "a0", "a5", "same"),   # full
+                addi("a1", "zero", 0), addi("a5", "zero", 2), ("b", "bne", "a0", "a5", "same"),     # on battery
+                ("j", "batt"),                                                   # charging: the battery level
+                "same:", addi("a5", "a1", 0), ("j", "levels")]),
             ("j", flag_at)]),
     ], first_at, labels)
     if labels_out is not None:
@@ -1198,7 +1219,7 @@ def _engine(version=7, labels_out=None, remap=False):
     return first, loop + tail
 
 
-def _buttons_v5(remap=False, version=7):
+def _buttons_v5(remap=False, version=8):
     """The v5 button reaction at BUTTONS_AT: each grip 255 while a button of its mask is held, else 0."""
     labels = {}
     _engine(version, labels, remap)
@@ -1314,7 +1335,7 @@ def _data_gaps(version):
             and not (version >= 5 and GAPS[n][0] == BUTTONS_AT)]
 
 
-def led_space(version=7):
+def led_space(version=8):
     """Bytes available for animations (frames, frame tables) and menu colors."""
     return sum(size for _, size, _, _ in _data_gaps(version)) - 32 - 24
 
@@ -1337,7 +1358,7 @@ def led_used(s):
     return used
 
 
-def _led_layout(s, version=7):
+def _led_layout(s, version=8):
     """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
 
     ``version`` 1 is what v0.4.0 wrote (one-part engine, reactions as flag bits 2 and 3), 2 what
@@ -1352,6 +1373,8 @@ def _led_layout(s, version=7):
     progress = any(s[slot] and s[ANIM_OF[slot]]["react"] == "macro_progress" for slot in LED_SLOTS)
     if progress and version < 6:
         raise ModError("v0.10.0 and older builds had no macro progress")
+    if version < 8 and any(s[slot] and s[ANIM_OF[slot]]["react"] in ("charging", "charging_glow") for slot in LED_SLOTS):
+        raise ModError("v0.15.1 and older builds had no charging reactions")
     labels = {}
     if version == 1:
         out = {ENGINE_AT: _engine_v1(), STUBS_AT: _stubs(1)}
@@ -1675,6 +1698,8 @@ def engine_version(xcod):
             return version
     if any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(5)[0], _engine(5, remap=True)[0])):
         return 5
+    if any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(8)[0], _engine(8, remap=True)[0])):
+        return 8
     if any(r["gap3"][:len(b)] == b for b in (_buttons_v5(False, 7), _buttons_v5(True, 7))):
         return 7
     return 6
@@ -1759,6 +1784,8 @@ def _read_leds(r, s):
             version = 4
         elif any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(5)[0], _engine(5, remap=True)[0])):
             version = 5
+        elif any(r[f"gap{FIRST_GAP}"][:len(e)] == e for e in (_engine(8)[0], _engine(8, remap=True)[0])):
+            version = 8
         elif any(r["gap3"][:len(b)] == b for b in (_buttons_v5(False, 7), _buttons_v5(True, 7))):
             version = 7
         else:
@@ -1788,7 +1815,8 @@ def _read_leds(r, s):
                     react = "triggers" if flags & F_TRIGGERS else "buttons" if flags & F_BUTTONS else "none"
                 else:
                     react = {0: "none", 1: "triggers", 2: "buttons", 3: "triggers_glow", 4: "sticks",
-                             5: "battery", 6: "turbo", 7: "macro", 8: "macro_progress"}[flags >> 4]
+                             5: "battery", 6: "turbo", 7: "macro", 8: "macro_progress", 9: "charging",
+                             10: "charging_glow"}[flags >> 4]
                 extra = {}
                 if version >= 5:
                     low, high, _, _, *masks = _gap_at(r, table - 12, 12)
