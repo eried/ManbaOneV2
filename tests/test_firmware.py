@@ -122,7 +122,7 @@ class RoundTrip(unittest.TestCase):
 
     def test_older_engines_still_read(self):
         r = random.Random(5)
-        for version in (3, 4, 5):
+        for version in (3, 4, 5, 6):
             for i in range(15):
                 s = mods.stock_settings()
                 for slot, key in mods.ANIM_OF.items():
@@ -220,6 +220,8 @@ class LedEngine(unittest.TestCase):
                     counts = [r.choice([0, 1, 5, 40, r.randrange(256)]) for _ in range(4)]
                     elapsed = [r.choice([0, 17, 500, 65535, r.randrange(65536)]) for _ in range(4)]
                     durations = [r.choice([0, 20, 500, 65535, r.randrange(65536)]) for _ in range(4)]
+                    m_raw = r.choice([0xFF, 0xFE, 0xF7, 0xF0, r.randrange(256)])   # M1-M4, 0 = held
+                    ram[mods.M_BUTTONS_RAW] = m_raw
                     ram[mods.MACRO_PLAYING] = playing
                     for k in range(4):
                         ram[mods.MACRO_STEP + k], ram[mods.MACRO_COUNT + k] = steps[k], counts[k]
@@ -229,7 +231,7 @@ class LedEngine(unittest.TestCase):
                     riscv_emu.run(y, ram, mods.LEDTASK_AT + mods.LED_SLOTS[slot], {"s0": 0x11388}, mods.LED_RETURN)
                     got = bytes(ram.get(0x11388 + k, 0) for k in range(30))
                     want = riscv_emu.model(eff[mods.ANIM_OF[slot]], t, report, color, bright, battery, flags,
-                                           s["menu_colors"], progress)
+                                           s["menu_colors"], progress, mods.paddle_bits(m_raw))
                     self.assertEqual(got, want, (trial, slot, t))
                     runs += 1
         self.assertGreater(runs, 100)
