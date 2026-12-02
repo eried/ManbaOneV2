@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.14.3"
+VERSION = "0.14.4"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -462,6 +462,28 @@ def tooltip(widget, text):
     widget.bind("<Leave>", hide, add="+")
     widget.bind("<ButtonPress>", hide, add="+")
     return widget
+
+
+def monitor_area(win):
+    """(left, top, right, bottom) of the work area of the screen ``win`` is on (Windows, any of
+    several screens, coordinates may be negative); elsewhere the main screen."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Info(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+        info = Info()
+        info.cbSize = ctypes.sizeof(Info)
+        if user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):   # 2: nearest
+            r = info.rcWork
+            return r.left, r.top, r.right, r.bottom
+    except Exception:  # noqa: BLE001 - not Windows
+        pass
+    return 0, 0, win.winfo_screenwidth(), win.winfo_screenheight()
 
 
 def hide_close_button(win):
@@ -1461,8 +1483,12 @@ def run_gui():
         def tint():                          # the preview's menu color, as menu colors change it
             return menu_map.get(tint_name[0], MENU_SHOWN[tint_name[0]])
         inputs_open = tk.BooleanVar(value=False)
-        inputs_toggle = ttk.Label(body, foreground="#555", cursor="hand2")
-        inputs_toggle.pack(anchor="w", pady=(8, 0))
+        auto_inputs = tk.BooleanVar(value=True)  # the inputs move by themselves until one is set by hand
+        inputs_head = ttk.Frame(body)
+        inputs_head.pack(anchor="w", pady=(8, 0))
+        inputs_toggle = ttk.Label(inputs_head, foreground="#555", cursor="hand2")
+        inputs_toggle.pack(side="left")
+        ttk.Checkbutton(inputs_head, text="Animate inputs", variable=auto_inputs).pack(side="left", padx=(12, 0))
         inputs = ttk.Frame(body)
         tint_row = ttk.Frame(inputs)
         tint_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
@@ -1516,22 +1542,37 @@ def run_gui():
 
         def fit_screen():          # keep the bigger window on the screen
             pw.update_idletasks()
-            right = pw.winfo_screenwidth() - pw.winfo_width() - 8
+            left, _, edge, _ = monitor_area(pw)
+            right = edge - pw.winfo_width() - 8
             if pw.winfo_x() > right:
-                pw.geometry(f"+{max(0, right)}+{pw.winfo_y()}")
+                pw.geometry(f"+{max(left, right)}+{pw.winfo_y()}")
         compact.trace_add("write", lambda *_: root.after(150, fit_screen))
 
-        # inputs: simulated until More is opened, then set by hand
+        # inputs: animated while "Animate inputs" is on (the controls follow), else as set by hand;
+        # setting one by hand turns the animation off. More only shows or hides the controls.
         sliders = (("lt", "LT", 0), ("rt", "RT", 0), ("ls", "Left stick", 0), ("rs", "Right stick", 0),
                    ("battery", "Battery", 60), ("macro", "Macro progress", 0))     # all in %
         level = {k: tk.IntVar(value=v) for k, _, v in sliders}
+        scales = {}
+        mirroring = [False]                      # True while the animation moves the controls
+
+        def by_hand(*_):
+            if not mirroring[0]:
+                auto_inputs.set(False)
+
+        def moved_input(v, key, shown):
+            level[key].set(round(float(v)))
+            shown.configure(text=f"{level[key].get()}%")
+            by_hand()
         for r, (key, text, start) in enumerate(sliders):
             ttk.Label(inputs, text=text, foreground="#555").grid(row=r + 1, column=0, sticky="w")
             shown = ttk.Label(inputs, text=f"{start}%", width=5, foreground="#555")
             scale = ttk.Scale(inputs, from_=0, to=100, length=190,
-                              command=lambda v, key=key, shown=shown: (level[key].set(round(float(v))),
-                                                                       shown.configure(text=f"{level[key].get()}%")))
+                              command=lambda v, key=key, shown=shown: moved_input(v, key, shown))
+            scales[key] = scale
+            mirroring[0] = True
             scale.set(start)
+            mirroring[0] = False
             scale.grid(row=r + 1, column=1, padx=6)
             shown.grid(row=r + 1, column=2, sticky="w")
         ttk.Label(inputs, text="Macro progress counts while Macro playing is on.", foreground="#888").grid(
@@ -1547,12 +1588,14 @@ def run_gui():
             for c, key in enumerate(keys):
                 held[key] = tk.BooleanVar(value=False)
                 ttk.Checkbutton(pads, text=button_names[f"button_{key}"].replace("Back buttons ", ""),
-                                variable=held[key], style="Toolbutton").grid(row=r, column=c + 1, padx=1, pady=1)
+                                variable=held[key], style="Toolbutton", command=by_hand).grid(
+                    row=r, column=c + 1, padx=1, pady=1)
         flag_vars = {4: tk.BooleanVar(value=False), 16: tk.BooleanVar(value=False)}
         flag_row = ttk.Frame(inputs)
         flag_row.grid(row=len(sliders) + 3, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        ttk.Checkbutton(flag_row, text="Turbo on", variable=flag_vars[4]).pack(side="left")
-        ttk.Checkbutton(flag_row, text="Macro playing", variable=flag_vars[16]).pack(side="left", padx=(10, 0))
+        ttk.Checkbutton(flag_row, text="Turbo on", variable=flag_vars[4], command=by_hand).pack(side="left")
+        ttk.Checkbutton(flag_row, text="Macro playing", variable=flag_vars[16], command=by_hand).pack(
+            side="left", padx=(10, 0))
 
         def held_bytes():
             out = [0, 0, 0, 0]
@@ -1566,7 +1609,7 @@ def run_gui():
                 inputs_open.set(not inputs_open.get())
             if inputs_open.get():
                 inputs_toggle.configure(text="▾ More")
-                inputs.pack(anchor="w", pady=(4, 0), after=inputs_toggle)
+                inputs.pack(anchor="w", pady=(4, 0), after=inputs_head)
             else:
                 inputs_toggle.configure(text="▸ More")
                 inputs.pack_forget()
@@ -1581,9 +1624,10 @@ def run_gui():
                     pw.transient(root)
                     root.update_idletasks()
                     width = (300 if compact.get() else 600) + 24
+                    left, _, right, _ = monitor_area(root)
                     x = root.winfo_rootx() + root.winfo_width() + 8
-                    if x + width > root.winfo_screenwidth():
-                        x = max(0, root.winfo_screenwidth() - width - 8)
+                    if x + width > right:
+                        x = max(left, right - width - 8)
                     pw.geometry(f"+{x}+{root.winfo_rooty() + 40}")
                     placed[0] = True
                 pw.deiconify()
@@ -1603,14 +1647,26 @@ def run_gui():
                 a = anim()
                 if not playing.get():
                     t = cur[0] * a["ms"]
-                if inputs_open.get():
+                if auto_inputs.get():
+                    sim = simulated_inputs(int(time.monotonic() * 1000))
+                    if inputs_open.get():           # the controls show what the animation does
+                        mirroring[0] = True
+                        for k in ("lt", "rt", "ls", "rs"):
+                            scales[k].set(sim[k] * 100 // 255)
+                        scales["battery"].set(sim["battery"])
+                        scales["macro"].set(sim["progress"] * 100 // 255)
+                        for key, var in held.items():
+                            m = mods.BUTTON_MASK[f"button_{key}"]
+                            var.set(any(b & mm for b, mm in zip(sim["buttons"], m)))
+                        for bit, var in flag_vars.items():
+                            var.set(bool(sim["flags"] & bit))
+                        mirroring[0] = False
+                else:
                     sim = {k: level[k].get() * 255 // 100 for k in ("lt", "rt", "ls", "rs")}
                     sim["battery"] = level["battery"].get()
                     sim["buttons"] = held_bytes()
                     sim["flags"] = sum(bit for bit, var in flag_vars.items() if var.get())
                     sim["progress"] = level["macro"].get() * 255 // 100 if sim["flags"] & 16 else 0
-                else:
-                    sim = simulated_inputs(int(time.monotonic() * 1000))
                 colors = led_colors(a, t, tint(), **sim)
                 pv_title.configure(text=f"{tab_names[s]}: custom")
             else:
@@ -1885,12 +1941,15 @@ def run_gui():
         mnemonic(dlg, ttk.Button(row, command=go), "&Build").pack(side="right", padx=(0, 6))
         dlg.bind("<Return>", lambda e: go())
         dlg.bind("<Escape>", lambda e: dlg.destroy())
-        def center(w, h):                      # its inside centered on the main window's inside
-            cx = root.winfo_rootx() + root.winfo_width() // 2
+        def center(w, h):                      # its inside centered on the main window's inside, on
+            cx = root.winfo_rootx() + root.winfo_width() // 2      # the main window's screen
             cy = root.winfo_rooty() + root.winfo_height() // 2
             fx = dlg.winfo_rootx() - dlg.winfo_x() if dlg.winfo_ismapped() else root.winfo_rootx() - root.winfo_x()
             fy = dlg.winfo_rooty() - dlg.winfo_y() if dlg.winfo_ismapped() else root.winfo_rooty() - root.winfo_y()
-            dlg.geometry(f"+{max(cx - w // 2 - fx, 0)}+{max(cy - h // 2 - fy, 0)}")
+            left, top, right, bottom = monitor_area(root)
+            x = min(max(cx - w // 2 - fx, left), right - w - 2 * fx)
+            y = min(max(cy - h // 2 - fy, top), bottom - h - fy - fx)
+            dlg.geometry(f"+{x}+{y}")
         dlg.update_idletasks()
         center(dlg.winfo_reqwidth(), dlg.winfo_reqheight())
         dlg.deiconify()
