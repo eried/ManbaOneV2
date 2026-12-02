@@ -60,6 +60,7 @@
   <div id="axes"></div>
   <h2>Buttons</h2>
   <div class="btns" id="btns"></div>
+  <label class="check"><input type="checkbox" id="latch"> Latch buttons (a click keeps them pressed)</label>
   <h2>Motion</h2>
   <div id="motion"></div>
   <h2>Power</h2>
@@ -71,13 +72,15 @@
   <div id="pc"></div>
   <h2>Firmware</h2>
   <div class="bar"><button id="load">Load updater...</button><button id="restart">Restart</button><button id="quit">Quit</button></div>
-  <div class="bar" style="margin-top:6px"><button id="toggleconsole">Console (`)</button></div>
+  <div class="bar" style="margin-top:6px"><button id="toggleconsole" title="Console (` key)">Console</button></div>
   <input type="file" id="file" accept=".exe" style="display:none">
   <h2>Keys</h2>
   <table class="keys" id="keys"></table>
+  <div id="points" style="display:none">
   <h2>Points on the model</h2>
   <div class="small">Move a button or LED point: pick it, click the model where it is, then save.</div>
   <div class="bar" style="margin-top:6px"><select id="anchor"></select><button id="place">Place</button><button id="saverig">Save</button></div>
+  </div>
 </div>
 <script type="module" src="./app.js"></script>
 </body>

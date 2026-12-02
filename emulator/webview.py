@@ -45,6 +45,7 @@ class Sim:
         self.bye = None              # when the page said it was closing (it may be a reload)
         self.error = None            # the last error in the emulation thread, shown on the page
         self.speed = 1.0
+        self.edit_points = False     # --edit-points: the page shows the points editor
         self.start(updater)
         threading.Thread(target=self.loop, daemon=True).start()
 
@@ -124,7 +125,7 @@ class Sim:
                       "status": {"battery": f[2], "charging": f[3] == 2, "menu_open": bool(f[19] & 1)},
                       "pc": dict(x, buttons=sorted(x["buttons"])) if x else None,
                       "updater": Path(self.updater).name if self.updater else "stock V2.21",
-                      "crashed": e.crashed, "off": e.off, "error": self.error}
+                      "crashed": e.crashed, "off": e.off, "error": self.error, "edit_points": self.edit_points}
 
 
 def model_path(arg):
@@ -220,7 +221,9 @@ def serve(sim, model, port):
                 self.send(b"{}")
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
-            if path == "/rig":                        # the edit mode saves moved points
+            if path == "/rig":                        # the points editor saves moved points
+                if not sim.edit_points:
+                    return self.send(b"start with --edit-points", "text/plain", 403)
                 (WEB / "rig.json").write_text(json.dumps(json.loads(body), indent=1), encoding="utf-8")
                 return self.send(b"{}")
             self.send(b"not found", "text/plain", 404)
@@ -241,8 +244,10 @@ def main(argv=None):
     ap.add_argument("--model")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--edit-points", action="store_true", help="show the editor that moves the points on the model")
     a = ap.parse_args(argv)
     sim = Sim(a.updater)
+    sim.edit_points = a.edit_points
     model = model_path(a.model)
     httpd = serve(sim, model, a.port)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"

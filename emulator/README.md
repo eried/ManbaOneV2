@@ -32,10 +32,12 @@ Unicorn's generated code; `no_cfg.py` clears that flag in the built exe.
 screen under a glass layer, the 10 LEDs glowing on the light bars and a gold ring on each button
 being pressed. Drag to turn it; click the screen to fly in and look at it (turning stops); click
 again to fly back. Input: any gamepad the browser sees (all systems, analog triggers too), the
-keyboard, or the panel: sticks and triggers, every button, motion (tilt and turn), battery, USB
-power, the power switch, "plugged into a PC" with the report the PC gets, loading another
-updater. "Points on the model" moves a button or LED point by clicking the model, and saves it.
-The page stops the emulator when it is closed (10 s) or with Quit. `--tk` gives the plain window.
+keyboard, or the panel: sticks and triggers, every button (pressed while the mouse is down on it,
+or kept pressed with "Latch buttons"), motion (tilt and turn), battery, USB power, the power
+switch, "plugged into a PC" with the report the PC gets, loading another updater. With
+`--edit-points` the panel also has "Points on the model", which moves a button or LED point by
+clicking the model and saves it. The page stops the emulator about 5 s after it is closed, or
+right away with Quit. `--tk` gives the plain window.
 
 The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without
 it the page shows the screen flat. `web/rig.json` says where its screen, buttons and LEDs are
