@@ -388,7 +388,9 @@ MODS = [
         "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
     Mod("turbo_duty", "Buttons", "Turbo press time",
-        "How much of each turbo cycle the button stays pressed.", "choice", 0.5, choices=DUTY,
+        "How much of each turbo cycle the button stays pressed. A cycle has a whole number of steps, so "
+        "at some turbo speeds 25% and 75% come out as about 20% and 80% (the default speed has 10).",
+        "choice", 0.5, choices=DUTY,
         labels=["25% of the cycle", "50% of the cycle", "75% of the cycle"]),
     Mod("trigger_point", "Buttons", "Trigger press point",
         "How far LT/RT must travel before they count as a digital press (ZL/ZR on Switch). Lower "
@@ -398,8 +400,8 @@ MODS = [
         "calibrated range; the menu's dead zone works on top of this.", "choice", 0x1400, choices=OUTER,
         labels=["84% of the travel", "87% of the travel", "91% of the travel", "95% of the travel"]),
     Mod("stick_curve", "Sticks", "Stick response",
-        "Stock boosts small movements: 10% of the travel gives 15%, half gives 74%. Linear gives 13% and "
-        "64%. The curve set in the controller menu still applies on top.", "choice", "boosted",
+        "Stock boosts small movements: 10% of the travel gives 15%, half gives 74%. Linear gives about 10% "
+        "and 58%. The curve set in the controller menu still applies on top.", "choice", "boosted",
         choices=["boosted", "linear"], labels=["Boosted", "Linear"]),
     Mod("dpad", "Sticks", "D-pad diagonals",
         "4-way removes diagonals: when two directions are held, one of them wins.", "choice", "stock",
