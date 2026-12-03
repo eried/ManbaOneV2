@@ -119,6 +119,19 @@ modder's LED engine, rumble, the screen link both ways, the XInput report.
 | USB | `usb_connect()` sets the state a PC would; no USB traffic |
 | Motion sensor | an LSM6DS3 on the bit-banged I2C bus (PA2 / PA4); `set_motion()` feeds it |
 
+## Known differences
+
+Seen in the settings sweep (all settings built and checked one by one):
+
+* Sticks: about 1 in 70 readings is stale or crossed (cause not found yet). Checks use the most
+  common reading over a short time.
+* Digital trigger bit (LT/RT pressed): past the press point it reads on only about 75% of the
+  time. Checks use a majority of reads.
+* The screen's "Switching off" before it sends power off (idle time, low battery) is a guess:
+  2 s, not timed on the controller.
+* The power switch cuts the battery: OFF without USB power goes dark at once, as on the
+  controller. The firmware's own forced power-off timer never gets to run there.
+
 ## Board model (`board.py`)
 
 From the firmware's own pin reads, checked through the XInput report: A, B, X, Y and M1-M4 on a

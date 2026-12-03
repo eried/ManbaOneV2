@@ -17,8 +17,7 @@ python tools\manba_modder.py --list                            # settings keys
 * Options are in `mods.py`: each is a unique byte pattern, checked first.
 
 Release `.exe` (stock updater built in; the emulator exe is built the same way in
-`.github/workflows/build-modder.yml`, then `emulator
-o_cfg.py` clears Control Flow Guard so
+`.github/workflows/build-modder.yml`, then `emulator\no_cfg.py` clears Control Flow Guard so
 Unicorn's JIT can run):
 
 ```powershell
@@ -29,6 +28,18 @@ python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIME
     --icon tools\data\manba_modder.ico --add-data "tools\data\manba_modder.ico;." `
     --add-data "tools\data\manba_leds.png;." --add-data "tools\data\manba_front.png;." --add-data "updater\ManbaOne_V2.21.exe;." tools\manba_modder.py
 ```
+
+## Emulator
+
+The controller's real firmware running on the PC, with its screen, LEDs and a pad or the keyboard
+as input. Nothing is sent to a controller.
+
+```powershell
+python emulator\live.py [updater.exe]           # 3D view in the browser
+python emulator\run.py tests\scenarios\*.json   # scenarios, no window
+```
+
+Details, what is real and what stands in: [emulator/README.md](../emulator/README.md).
 
 ## Firmware
 
