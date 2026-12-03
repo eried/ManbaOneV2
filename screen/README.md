@@ -29,9 +29,8 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
   recolors every picture at once (ocean, forest, sunset, candy, christmas,
   halloween, neon, mono, or `--hue DEGREES`) and takes `--images FOLDER` with
   `NUMBER.png` pictures. Greys and text stay; a recolored picture always fits
-  its slot. Ready for the Manba dump. Proven on the G01 V1.93 `.ufw` (2026-12-01):
-  all eight themes rebuild with every checksum fixed and all 1,051 pictures
-  verified (about 426 recolored each); not flashed.
+  its slot. Tested on the G01 V1.93 `.ufw`: every theme rebuilds with all
+  checksums fixed; not flashed yet.
 * A new picture must fit the old one's bytes; colors are reduced if not.
 * Rebuilding without changes gives a byte-identical file.
 * `samples/screen` has test pictures (`tools\make_sample_images.py`).
@@ -45,13 +44,12 @@ python tools\firmware_tool.py screen-replace lcd193.ufw custom.ufw `
   `draw_clear` copies the caller's value (all pass 0, black) to `bg_color`
   (`0x154e2`); `render_task` loads it at `0x01030284` (`lh.z r0,[r10 + r0]`,
   `d8eda800`) and fills each line with it, through the color table at
-  `0x1c1b2` when flag 8 of `0x15438` is set. A fixed background would replace
-  that load with `movz r0,#COLOR` (`40 e0` + color, little-endian). Not
-  The next instruction (`40f04b01`) is the parallel form of `movz` (bit 12; the
-  module ignores it): the store after it still saves the loaded color as the
-  fill color, which matches the decompiler. `screen_theme.py --background
-  RRGGBB` makes that patch (G01 V1.93 only, found by its surrounding bytes):
-  EXPERIMENTAL, not run on a screen yet.
+  `0x1c1b2` when flag 8 of `0x15438` is set. A fixed background replaces
+  that load with `movz r0,#COLOR` (`40 e0` + color, little-endian). The next
+  instruction (`40f04b01`) is the parallel form of `movz` (bit 12): the store
+  after it still saves the loaded color as the fill color.
+  `screen_theme.py --background RRGGBB` makes that patch (G01 V1.93 only):
+  EXPERIMENTAL, not flashed yet.
 * Containers: UFW (JieLi update file) holding flash images, app area ciphered
   with the chip key, CRC16s.
 * Names for Ghidra: `tools/ghidra/g01_lcd_symbols.txt`.
@@ -160,25 +158,14 @@ Checked and ruled out (2026-12-01):
 3. Only then: jl-uboot-tool `read` (never write/erase), and `tools/jieli.py`
    on the dump.
 
-Why the main chip cannot dump the screen on its own: the JieLi ROM has a UART
-bootloader, entered with the key 0x68AF on the screen chip's PB5 at power-up,
-then a loader is uploaded at 9600 baud
-([kagaimiq](https://kagaimiq.github.io/jielie/isp/uart/uart-key.html)). No
-read command is documented after that, it needs the screen chip power-cycled
-while the key is sent (the main chip's PF1 is the shared power latch, not a
-screen switch), and the link may not even use the screen chip's PB5. The USB
-route below has a working read tool.
+Why the main chip can't dump the screen: the JieLi UART bootloader needs the
+key 0x68AF on the screen chip's PB5 at power-up
+([kagaimiq](https://kagaimiq.github.io/jielie/isp/uart/uart-key.html)), with
+the screen chip power-cycled while it is sent (the main chip's PF1 is the
+shared power latch), and no read command is documented. The USB route above
+has a working read tool.
 
-What is left needs the hardware, best first:
-
-1. Listen: RX of a 3.3 V USB-serial adapter on TX1, then RX1, at 115200
-   while the controller boots. Shows the `55 AA` / `A5 5A` frames and maybe a
-   boot log. Read only.
-2. Find USBDP/USBDM of the screen chip (chip markings and board photos), then
-   jl-uboot-tool `read` only. This is the way to a dump, and a dump is the way
-   to new pictures and themes (`tools/screen_images.py` already rebuilds G01
-   images).
-3. A used KP50A to practise on first: likely the same screen board.
+A used KP50A would be a good one to practise on first: likely the same screen board.
 
 Do not use the G01 "LCD Firmware Flashing Tool" on a Manba: it erases the
 whole flash by default and has no backup.

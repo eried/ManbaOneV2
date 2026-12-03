@@ -418,7 +418,7 @@ MODS = [
     Mod("idle_off_min", "Power", "Turn off when idle",
         "Time without any input before the controller turns itself off.",
         "choice", 10, choices=IDLE, labels=["never" if m == 0 else f"after {m} min" for m in IDLE]),
-    Mod("force_off_s", "Power", "Forced power-off hold",
+    Mod("force_off_s", "Power", "Forced power-off wait",
         "How long the firmware waits after asking to be off before it cuts the power itself. "
         "The power switch already cuts the battery, so on the controller this has no visible effect.",
         "int", 10, 4, 10, unit=" s",
