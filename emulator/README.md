@@ -1,7 +1,7 @@
 # Emulator
 
-The Manba One V2's main chip running its real firmware (stock V2.21 or any updater built by the
-tool), on [Unicorn](https://www.unicorn-engine.org/). No controller needed.
+The Manba One V2's main chip running its real firmware (stock V2.21 or any updater from the tool)
+on [Unicorn](https://www.unicorn-engine.org/). No controller needed.
 
 ```python
 from manba import Manba
@@ -19,90 +19,86 @@ e.screen_frames[-1]                           # the last status frame sent to th
 
 ## Release exe
 
-`ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe` (in the release zip, next to the tool) is `live.py`
-frozen with PyInstaller. Run it alone for the stock firmware, drop an updater on it, or pick
-"When done: Open in the emulator" in the tool's Build dialog. `--check` boots the firmware without
-a window and exits 0 if it ran. PyInstaller's launcher has Control Flow Guard on, which stops
-Unicorn's generated code; `no_cfg.py` clears that flag in the built exe.
+`ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe` (in the release zip) is `live.py` built with
+PyInstaller. Run it for the stock firmware, drop an updater on it, or pick "When done: Open in the
+emulator" in the tool. `--check` boots without a window and exits 0 if it ran. `no_cfg.py` turns
+off Control Flow Guard in the built exe, otherwise Unicorn's generated code can't run.
 
 ## 3D view
 
-`python emulator\live.py [updater.exe]` (and the emulator .exe) opens the 3D view in the browser
-(`webview.py`; it only listens on 127.0.0.1). The page shows a controller model with the live
-screen under a glass layer, the 10 LEDs glowing on the light bars ("LED halos" adds a halo to each) and a gold ring on each button
-being pressed. Drag to turn it; click the screen to fly in and look at it (turning stops); click
-again to fly back. Input: any gamepad the browser sees (all systems, analog triggers too), the
-keyboard, or the panel: sticks and triggers, every button (pressed while the mouse is down on it,
-or kept pressed with "Latch buttons"), motion (tilt and turn), battery, USB power, the power
-switch, "plugged into a PC" with the report the PC gets, loading another updater. The view
-starts with the whole model in sight, and the screen fills the view when clicked. Clicking
-"Firmware" five times opens dev mode: the camera position to copy (a `"view"` entry in `rig.json`
-makes it the start view) and the points editor: every point shows on the model with a label;
-click a label (or pick it in the list), then click the model where it goes. Copy points gives the
-rig, Save writes `rig.json` when started with `--edit-points`. The page stops the emulator about 5 s after it is closed, or
-right away with Quit. `--tk` gives the plain window.
+`python emulator\live.py [updater.exe]` (or the .exe) opens the 3D view in the browser, only on
+127.0.0.1 (`webview.py`):
+
+* The controller model with the live screen, the LEDs on the light bars ("LED halos" adds a halo)
+  and a gold ring on each pressed button.
+* Drag to turn it. Click the screen to fly in, click again to go back.
+* Input: any gamepad the browser sees, the keyboard, or the panel (sticks, triggers, buttons,
+  "Latch buttons", motion, battery, USB power, the power switch, "plugged into a PC" with the
+  report the PC gets, another updater).
+* Click "Firmware" five times for dev mode: the camera position (a `"view"` in `rig.json` makes it
+  the start view) and the points editor (click a label, then where it goes on the model). Save
+  writes `rig.json` when started with `--edit-points`.
+* Closing the page or Quit stops the emulator. `--tk` gives the plain window.
 
 The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without
-it the page shows the screen flat. `web/rig.json` says where its screen, buttons and LEDs are
-(`web/make_rig.py` makes it from the model). three.js 0.160 is in `web/vendor` (MIT).
+it the screen shows flat. `web/rig.json` says where the screen, buttons and LEDs are
+(`web/make_rig.py` makes it). three.js 0.160 is in `web/vendor` (MIT).
 
-## Event log and console
+The status line says OFF, CRASHED, ERROR (a problem in the emulator or an input; it keeps running),
+NOT RESPONDING (no new frames) or DISCONNECTED (the emulator is gone). The page refuses requests
+from other sites.
 
-The emulator keeps a timed log of what the controller does (`monitor.py`): what the PC gets and what
-is held back (with the menu open, or by a mod), what the screen sends, the LED mode and color,
-rumble strength (the motors' duty, inverted: `0x1ff - 2 x level`), macros starting and ending,
-turbo, charging, the firmware switching itself off, a main loop that stops passing (the real
-chip's watchdog would reset it) and crashes (an illegal instruction or bad memory access stops the
-CPU and is logged; the emulator itself goes on). The 3D view shows it in a console (` or the
-panel), `run.py --events` prints it, `--repl` answers with the new events of each step, and
-scenarios check it (`event`, `no_event`, `healthy`).
+## Event log
 
-The power switch OFF without USB power goes dark at once, as on the real controller (the switch
-cuts the battery). When the firmware switches itself off (idle time, low battery, the menu) the
-emulator stops there, as the real one loses power. Restart switches it on. The 3D view's status
-line also says OFF, CRASHED, ERROR (something went wrong in the emulator itself or with an input;
-it keeps running), NOT RESPONDING (no new frames) or DISCONNECTED (the emulator is gone). Closing
-the page stops the emulator; a hidden tab can stay open. The page only answers itself: requests
-from other sites' pages are refused.
+`monitor.py` keeps a timed log: what the PC gets and what is held back (menu open, or a mod), what
+the screen sends, LED mode and color, rumble, macros, turbo, charging, power off, a stuck main loop
+(the real watchdog would reset it) and crashes (the emulator itself goes on). See it in the 3D
+view's console (` key), with `run.py --events`, or check it in scenarios (`event`, `no_event`,
+`healthy`).
 
-## Terminal mode and scenarios (automated tests)
+Power: the switch OFF without USB power goes dark at once, as on the controller. When the firmware
+turns itself off (idle, low battery, the menu) the emulator stops there. Restart turns it on.
 
-`python emulator/run.py tests/scenarios/*.json` runs scenarios without a window and exits 0 if every
-check passed. A scenario picks the firmware (stock, an updater, or tool settings built on the spot),
-then steps: wait, press, set or ramp sticks and triggers, motion, battery, USB power, the screen's
-LED settings or menu keys, record, and checks. The checks cover LED colors and which are lit, the
-XInput report, the screen page and status, `changing` / `steady`, and `engine`: every recorded
-LED frame equals the LED engine's own math for what the firmware saw at that moment (its clock,
-the input report, battery, turbo, macro), times the stock per-LED scaling. So "a rainbow that
-follows the triggers" is checked frame by frame while the triggers sweep. Time is the emulator's,
-so a scenario gives the same frames on every run. `--repl` takes one step per line (JSON or short
-words like `press a for 100`, `ramp lt=0:1 over 500`, `screen led_mode=breathing color=red`) and
-answers each with one JSON line, for driving it from another program. Format: `scenario.py`;
-examples: `tests/scenarios/`, run by `tests/test_scenarios.py`.
+## Scenarios (automated tests)
 
-## Live
+`python emulator/run.py tests/scenarios/*.json` runs scenarios without a window and exits 0 if all
+checks pass.
 
-`python emulator\live.py [updater.exe]` opens a window with the rebuilt screen and the LEDs on the
-controller picture, at about real speed. Input comes from the first XInput pad (the Manba itself in
-PC mode works, Home included) or the keyboard: arrows D-pad, Z X C V for A B X Y, Q E for LB RB,
-Backspace -, Enter +, H Home, F Capture, 1-4 M1-M4 (never sent to a PC in any mode, so always keys),
-I J K L left stick, T G triggers. "Plugged into a PC" shows the XInput report the PC would get.
+* A scenario picks the firmware (stock, an updater, or tool settings built on the spot), then
+  steps: wait, press, sticks and triggers (set or ramp), motion, battery, USB power, the screen's
+  LED settings or menu keys, record, and checks.
+* Checks: LED colors and which are lit, the XInput report, the screen page and status,
+  `changing` / `steady`, and `engine`: every recorded LED frame must equal the LED engine's own
+  math for what the firmware saw at that moment. So "a rainbow that follows the triggers" is
+  checked frame by frame.
+* Time is the emulator's, so every run gives the same frames.
+* `--repl` takes one step per line (JSON or `press a for 100`, `ramp lt=0:1 over 500`,
+  `screen led_mode=breathing color=red`) and answers with one JSON line, to drive it from another
+  program.
+
+Format: `scenario.py`. Examples: `tests/scenarios/`, run by `tests/test_scenarios.py`.
+
+## Plain window
+
+`python emulator\live.py --tk [updater.exe]`: the rebuilt screen and the LEDs on the controller
+picture, at about real speed. Input from the first XInput pad (the Manba in PC mode works, Home
+included) or the keyboard: arrows D-pad, Z X C V for A B X Y, Q E for LB RB, Backspace -, Enter +,
+H Home, F Capture, 1-4 M1-M4, I J K L left stick, T G triggers.
 
 ## The screen (`screen.py`)
 
-The screen chip's firmware is not available, so the screen is rebuilt from the controller and the
-link protocol: boot logo, the home page (connection, battery, dots, then the logo, "Press [home] 3s
-to enter menu"), the menu after holding Home 3 s (Pairing; Mode, Settings; Display, More, Help), and
-pages for brightness, LED colors and modes, vibration, stick calibration, a button test and Help.
-It reads the main chip's status frames and sends the real commands (LED settings, rumble, menu
-open, battery level), so the firmware reacts as it would. Layout, colors and the exact values sent
-are approximations [I]; Mode, Button mapping, Joystick, Trigger and Language are not emulated yet.
+Nobody has the screen chip's firmware, so the screen is rebuilt from the controller and the link
+protocol: boot logo, home page, the menu after holding Home 3 s, and pages for brightness, LED
+colors and modes, vibration, stick calibration, button test and Help. It reads the main chip's
+status frames and sends the real commands (LED settings, rumble, menu open, battery), so the
+firmware reacts as it would. Layout, colors and exact values are approximations. Mode, Button
+mapping, Joystick, Trigger and Language are not there yet.
 
 ## What is real
 
-All firmware code, from reset: startup, settings in flash, input reading (the button shift
-register, the D-pad pins, the ADC for sticks, triggers and Home), turbo, macros, the LED task and the
-modder's LED engine, rumble, the screen link both ways, the XInput report.
+All firmware code, from reset: startup, settings in flash, inputs (button shift register, D-pad,
+ADC for sticks, triggers and Home), turbo, macros, the LED task and the modder's LED engine,
+rumble, the screen link both ways, the XInput report.
 
 ## What stands in
 
@@ -113,24 +109,20 @@ modder's LED engine, rumble, the screen link both ways, the XInput report.
 | Flash | a Python copy; the firmware's read, program and erase are replaced |
 | Chip ID check at boot | passes, as on a real chip |
 | Bluetooth | its state reads "started"; no radio |
-| Interrupts | delivered between slices of 20000 instructions: 1 ms timer, ADC, screen receive |
-| 5 ms system tick | the ROM's tick goes on into the firmware's 0x16000 (screen link, then the main loop's slower half) [I] |
+| Interrupts | between slices of 20000 instructions: 1 ms timer, ADC, screen receive |
+| 5 ms system tick | the ROM's tick goes on into the firmware's 0x16000 (screen link, then the main loop's slower half) |
 | Custom Bluetrum instructions | done in Python when they trap (only Bluetooth key mixing uses them) |
 | USB | `usb_connect()` sets the state a PC would; no USB traffic |
 | Motion sensor | an LSM6DS3 on the bit-banged I2C bus (PA2 / PA4); `set_motion()` feeds it |
 
 ## Known differences
 
-Seen in the settings sweep (all settings built and checked one by one):
+Seen in the settings sweep:
 
-* Sticks: about 1 in 70 readings is stale or crossed (cause not found yet). Checks use the most
-  common reading over a short time.
-* Digital trigger bit (LT/RT pressed): past the press point it reads on only about 75% of the
-  time. Checks use a majority of reads.
-* The screen's "Switching off" before it sends power off (idle time, low battery) is a guess:
-  2 s, not timed on the controller.
-* The power switch cuts the battery: OFF without USB power goes dark at once, as on the
-  controller. The firmware's own forced power-off timer never gets to run there.
+* Sticks: about 1 in 70 readings is stale or crossed (cause not found yet).
+* Digital trigger bit (LT/RT pressed): past the press point it reads on only about 75% of the time.
+* The screen's "Switching off" time before power off (idle, low battery) is a guess: 2 s.
+* The firmware's forced power-off wait never runs: the power switch cuts the battery first.
 
 ## Board model (`board.py`)
 

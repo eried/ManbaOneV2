@@ -1,7 +1,6 @@
 # Tools
 
-Python 3, run from the repository root. Nothing here flashes a controller by
-itself.
+Python 3, run from the repository root. Nothing here flashes a controller.
 
 ## Modder
 
@@ -13,12 +12,11 @@ python tools\manba_modder.py --list                            # settings keys
 ```
 
 * Starts from the stock `ManbaOne_V2.21.exe` (checked by SHA-256).
-* Loads settings from `.json` or from any updater it built.
-* Options are in `mods.py`: each is a unique byte pattern, checked first.
+* Loads settings from a `.json` or from any updater it built.
+* Options are in `mods.py`, each a unique byte pattern checked before patching.
 
-Release `.exe` (stock updater built in; the emulator exe is built the same way in
-`.github/workflows/build-modder.yml`, then `emulator\no_cfg.py` clears Control Flow Guard so
-Unicorn's JIT can run):
+Release `.exe` with the stock updater built in (the emulator exe is built the same way in
+`.github/workflows/build-modder.yml`):
 
 ```powershell
 python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIMENTAL `
@@ -31,15 +29,14 @@ python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIME
 
 ## Emulator
 
-The controller's real firmware running on the PC, with its screen, LEDs and a pad or the keyboard
-as input. Nothing is sent to a controller.
+The real firmware running on the PC, with the screen, LEDs and a pad or keyboard as input.
 
 ```powershell
 python emulator\live.py [updater.exe]           # 3D view in the browser
 python emulator\run.py tests\scenarios\*.json   # scenarios, no window
 ```
 
-Details, what is real and what stands in: [emulator/README.md](../emulator/README.md).
+More in [emulator/README.md](../emulator/README.md).
 
 ## Firmware
 
@@ -51,25 +48,23 @@ python tools\firmware_tool.py resources updater\ManbaOne_V2.21.exe res_out   # H
 python tools\firmware_tool.py screen-unpack lcd193.ufw lcd_out               # screen images
 ```
 
-`bluetrum.py` (image format), `patches.py` (named patches), `resources.py`,
-`jieli.py` and `screen_images.py` (screen firmware) are the libraries behind it.
+Libraries: `bluetrum.py` (image format), `patches.py` (named patches), `resources.py`,
+`light_fx.py` (Light Show effects and themes), `jieli.py` and `screen_images.py` (screen
+firmware). `screen_theme.py` recolors or replaces the screen pictures
+([screen/README.md](../screen/README.md)).
 
 ## Testing a controller
 
-* `pad_logger.py`: logs every input with timestamps and compares a macro's
-  recording with its replay (`list`, `record`, `bursts`, `compare`).
-* `usb_watch.py`: goes button by button and shows which USB device the
-  controller presents (read only).
-* `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter and
-  decodes its frames (read only, see [screen/README.md](../screen/README.md)).
-* `light_fx.py`: the Light Show effects and themes.
-* `screen_theme.py`: recolors or replaces every screen picture of a screen
-  firmware or dump (themes for the screen, see [screen/README.md](../screen/README.md)).
+All read only:
+
+* `pad_logger.py`: logs every input and compares a macro's recording with its replay.
+* `usb_watch.py`: shows which USB device the controller presents, button by button.
+* `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter
+  ([screen/README.md](../screen/README.md)).
 
 ## Tests
 
-`python -m unittest discover tests`: patch sites, round trips, every theme, the LED
-engine in a small RV32IM interpreter, screen themes. CI runs them on every push.
+`python -m unittest discover tests`. CI runs them on every push.
 
 ## Decompiling
 
