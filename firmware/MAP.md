@@ -190,8 +190,9 @@ located by pattern, as in `tools/patches.py`.
 * Steps come from the screen (G01: up to 40 steps of buttons(2) + direction + u16 duration, so
   5 bytes × 40 = 200 + header). cmd 08 accepts up to `len 0xd6` → 0xd5 bytes.
 * `macro_playing` bitmask 0x10fdd (also reported to the screen in buttons byte 3, bit 4).
-* Duration unit: about 4.8 ms (150 gave a 720 ms step in the emulator) [C in the emulator, not
-  timed on the controller].
+* Duration: 5 ms per unit plus about 5 ms per step (50 units gave 255 ms, 100 gave 505 ms,
+  200 gave 1005 ms; an earlier reading of 4.8 ms per unit was wrong) [C in the emulator, not timed
+  on the controller].
 * The buttons: `m_buttons 0x112f5` bit k starts table k. 0x10016b6e fills it from the shift
   register `0x11629` (bits 0-3, 0 = held) with pairs swapped: bit 0 → 1, 1 → 0, 2 → 3, 3 → 2.
   Which physical paddle is on which shift register bit is not confirmed [I].

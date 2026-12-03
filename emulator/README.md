@@ -57,8 +57,9 @@ CPU and is logged; the emulator itself goes on). The 3D view shows it in a conso
 panel), `run.py --events` prints it, `--repl` answers with the new events of each step, and
 scenarios check it (`event`, `no_event`, `healthy`).
 
-When the firmware switches the controller off (power switch off without USB power, for example)
-the emulator stops there, as the real one loses power; Restart switches it on. The 3D view's status
+The power switch OFF without USB power goes dark at once, as on the real controller (the switch
+cuts the battery). When the firmware switches itself off (idle time, low battery, the menu) the
+emulator stops there, as the real one loses power. Restart switches it on. The 3D view's status
 line also says OFF, CRASHED, ERROR (something went wrong in the emulator itself or with an input;
 it keeps running), NOT RESPONDING (no new frames) or DISCONNECTED (the emulator is gone). Closing
 the page stops the emulator; a hidden tab can stay open. The page only answers itself: requests
