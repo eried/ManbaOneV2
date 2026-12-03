@@ -1268,7 +1268,7 @@ def run_gui():
             b = a and ask(c2, t2)
             return (a, b) if a and b else None
 
-        # frame magic: tools that work on this frame (their tiles preview the result)
+        # frame tools: tools that work on this frame (their tiles preview the result)
         def gradient():
             ab = two("Gradient: LED 1", "Gradient: LED 10", frames()[cur[0]][0], frames()[cur[0]][-1])
             if ab:
@@ -1314,7 +1314,7 @@ def run_gui():
             ("Brighter", lambda: brightness(1.4), lambda f: [fx.dim(c, 1.4) for c in f]),
             ("Darker", lambda: brightness(0.6), lambda f: [fx.dim(c, 0.6) for c in f]),
             ("Off", lambda: edit_frame([fx.OFF] * 10), lambda f: [fx.OFF] * 10)]
-        ttk.Label(editor, text="Frame magic", foreground="#555").grid(row=2, column=0, sticky="w", pady=(12, 3))
+        ttk.Label(editor, text="Frame tools", foreground="#555").grid(row=2, column=0, sticky="w", pady=(12, 3))
         fill_strip, fill_inner = strip(editor)
         fill_strip.grid(row=3, column=0, sticky="ew")
         fill_tiles = []
