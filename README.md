@@ -1,5 +1,9 @@
 # Manba One V2 Mod
 
+[![License](https://img.shields.io/github/license/eried/ManbaOneV2)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/eried/ManbaOneV2/total)](https://github.com/eried/ManbaOneV2/releases)
+[![Release](https://img.shields.io/github/v/release/eried/ManbaOneV2)](https://github.com/eried/ManbaOneV2/releases/latest)
+
 <img width="700" alt="Manba One V2 mod tool" src="https://github.com/user-attachments/assets/afac7654-2a89-43d6-b07c-899aca49aa5b" />
 
 Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oEKvolv) game controller.
