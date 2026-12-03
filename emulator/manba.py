@@ -174,6 +174,9 @@ class Manba:
         for _ in range(ms):
             if self.crashed or self.off:     # a crashed or switched-off CPU stays stopped; time does not move
                 return
+            if not self.board.power_on and not self.board.vbus:
+                self.switch_cut()
+                return
             try:
                 m.run(self._pc, count=self.slice)
                 self._pc = m.reg("pc")
@@ -190,6 +193,14 @@ class Manba:
         if not self.off:
             self.off = True
             self.m.uc.emu_stop()
+
+    def switch_cut(self):
+        """The power switch OFF without USB power: on the real controller the switch cuts the battery,
+        so it goes dark at once (seen on the controller). The firmware never gets to run its own
+        power-off (the status bit, the screen's F0, the forced power-off timer), so neither does this."""
+        if not self.off:
+            self.off = True
+            self.monitor.add("power", "the power switch cut the battery (restart to switch it on)")
 
     def _halted(self, error):
         if self.off:                         # stopped at the power-off, inside an interrupt: not a crash

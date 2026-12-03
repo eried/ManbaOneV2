@@ -266,7 +266,9 @@ class Machine:
         for name, v in zip(("a0", "a1", "a2", "a3", "a4", "a5"), args):
             self.reg(name, v)
         self.reg("ra", STOP)
-        self.run(addr, STOP, count)
+        # The ROM hook stops at STOP. Not passed as emu_start's `until`: unicorn 2.1 leaks about
+        # 360 bytes each time it stops there (two calls a millisecond, 44 MB per emulated minute).
+        self.run(addr, None, count)
         if self.reg("pc") != STOP:
             raise Halt(f"call {addr:#x} did not return (pc {self.reg('pc'):#x})")
         out = self.reg("a0")

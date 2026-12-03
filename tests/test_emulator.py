@@ -90,6 +90,16 @@ class Firmware(unittest.TestCase):
         scale = list(e.m.read(0x17DA8, 10))
         self.assertEqual(e.leds, ["#00%02x00" % (255 * k // 100) for k in scale])
 
+    def test_power_switch_cuts_the_battery_at_once(self):
+        for vbus in (False, True):
+            e = self.Manba(xcod=self.stock)
+            e.boot()
+            e.board.vbus = vbus
+            e.run_ms(50)
+            e.board.power_on = False
+            e.run_ms(1)
+            self.assertEqual(e.off, not vbus)              # on USB power the controller keeps running
+
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
 class RebuiltScreen(unittest.TestCase):
