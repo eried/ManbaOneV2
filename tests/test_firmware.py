@@ -80,6 +80,8 @@ def normalized(s):
     s = dict(s)
     for k in ("name_xinput_maker", "name_xinput_product", "name_hid_product", "name_bt_android"):
         s[k] = s[k].rstrip()
+    if s["turbo_factor"] == 4 and s["turbo_duty"] == 0.25:   # at least two press steps: same as 50%
+        s["turbo_duty"] = 0.5
     for slot, key in mods.ANIM_OF.items():
         if not s[slot]:
             s[key] = mods.BY_KEY[key].default
@@ -161,6 +163,16 @@ class RoundTrip(unittest.TestCase):
             y, changes = mods.apply(XCOD, s)
             self.assertEqual(mods.read(y), s)
             self.assertTrue(any("menu colors" in c[0] for c in changes))
+
+    def test_turbo_always_presses(self):
+        # one press step is 0 ms at menu speed 1; builds before v0.16.2 wrote it and still load
+        s = dict(mods.stock_settings(), turbo_factor=4, turbo_duty=0.25)
+        y = bytearray(mods.apply(XCOD, s)[0])
+        at = mods.SITES["turbo_press"].find(y)
+        self.assertEqual(bytes(y[at:at + 2]), mods.c_li("a4", 2))
+        self.assertEqual(mods.read(bytes(y))["turbo_duty"], 0.5)
+        y[at:at + 2] = mods.c_li("a4", 3)
+        self.assertEqual(mods.read(bytes(y))["turbo_duty"], 0.25)
 
     def test_foreign_bytes_are_refused(self):
         y = bytearray(mods.apply(XCOD, dict(mods.stock_settings(), led_on_multi=True))[0])

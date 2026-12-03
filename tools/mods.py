@@ -392,7 +392,8 @@ MODS = [
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
     Mod("turbo_duty", "Buttons", "Turbo press time",
         "How much of each turbo cycle the button stays pressed. A cycle has a whole number of steps, so "
-        "at some turbo speeds 25% and 75% come out as about 20% and 80% (the default speed has 10).",
+        "at some turbo speeds 25% and 75% come out as about 20% and 80% (the default speed has 10). "
+        "At the fastest turbo speed 25% is the same as 50%, so the button always presses.",
         "choice", 0.5, choices=DUTY,
         labels=["25% of the cycle", "50% of the cycle", "75% of the cycle"]),
     Mod("trigger_point", "Buttons", "Trigger press point",
@@ -410,7 +411,8 @@ MODS = [
         "4-way removes diagonals: when two directions are held, one of them wins.", "choice", "stock",
         choices=list(DPAD), labels=["Allowed", "4-way, up and down win", "4-way, left and right win"]),
     Mod("rumble_min", "Rumble", "Weakest rumble",
-        "Motor power at the lowest level, out of 255. Raise it if light rumble is too faint.",
+        "Motor power at the lowest level, out of 255. Raise it if light rumble is too faint. The "
+        "strength you pick in the controller menu then only goes from here up to the strongest.",
         "int", 40, 0, 200),
     Mod("rumble_max", "Rumble", "Strongest rumble",
         "Motor power at full level and full strength. 255 is the maximum; lower it for a softer "
@@ -1360,6 +1362,16 @@ def led_used(s):
     return used
 
 
+def led_fits(s, version=8):
+    """True when the custom animations and menu colors in ``s`` fit the free gaps. led_used is only
+    the byte count: a frame can't be split between gaps, so a total under led_space can still not fit."""
+    try:
+        _led_layout(s, version)
+        return True
+    except ModError:
+        return False
+
+
 def _led_layout(s, version=8):
     """{address: bytes} for the engine, headers, frame tables and frames; {} when all are stock.
 
@@ -1404,8 +1416,9 @@ def _led_layout(s, version=8):
             if at + size <= f[1]:
                 f[0] = at + size
                 return at
-        raise ModError(f"the LED animations need {led_used(s)} bytes, the firmware has room for "
-                       f"{led_space(version)}; use fewer frames")
+        raise ModError(f"the LED animations don't fit: they need {led_used(s)} bytes in free areas "
+                       f"of {led_space(version)} bytes, and a frame can't be split between areas; "
+                       "use fewer frames")
     headers = bytearray(32)
     placed = {}
     for i, slot in enumerate(LED_SLOTS):
@@ -1543,7 +1556,7 @@ def _idle_units(minutes):
 SIMPLE_SITES = [k for k in SITES if k != "ledtask" and not k.startswith("gap")]
 
 
-def _writes(s, legacy=False):
+def _writes(s, legacy=False, min_press=2):
     """[(site, offset in site, bytes, label)] for every setting except the LED animation.
 
     ``legacy`` gives what v0.3.0 and older wrote: no second copies, names padded with spaces.
@@ -1571,7 +1584,10 @@ def _writes(s, legacy=False):
 
     f, duty = s["turbo_factor"], s["turbo_duty"]
     if f != 10 or duty != 0.5:
-        k = f - round(f * duty)          # released while the counter <= speed x k, pressed after
+        # released while the counter <= speed x k, pressed after: speed x (f - k) - 1 ms. One press
+        # step is 0 ms at menu speed 1 (the button never presses), so at least two (min_press 1:
+        # builds before v0.16.2, read back only)
+        k = f - max(min_press, round(f * duty))
         put("turbo_press", 0, c_li("a4", k), f"turbo pressed {round(100 * duty)}% of the cycle")
     if f != 10:
         put("turbo_period", 0, c_li("a5", f), f"turbo period x{f}")
@@ -1663,6 +1679,10 @@ def apply(xcod, settings):
     changes = []
 
     def put(site, rel, new, label):
+        size = len(SITES[site].stock) // 2
+        if rel < 0 or rel + len(new) > size:                 # never past the slot's own bytes
+            raise ModError(f"internal error: a write of {len(new)} bytes at +{rel} does not fit "
+                           f"site {site} ({size} bytes)")
         at = SITES[site].find(data) + rel
         old = bytes(data[at:at + len(new)])
         data[at:at + len(new)] = new
@@ -1906,9 +1926,9 @@ def _verify(r, s):
     try:
         for key in s:
             _check(BY_KEY[key], s[key])
-        for legacy in (False, True):
+        for legacy, min_press in ((False, 2), (False, 1), (True, 1)):
             want = {k: bytearray.fromhex(SITES[k].stock) for k in SIMPLE_SITES}
-            for site, rel, new, _ in _writes(s, legacy):
+            for site, rel, new, _ in _writes(s, legacy, min_press):
                 want[site][rel:rel + len(new)] = new
             if all(bytes(want[k]) == r[k] for k in SIMPLE_SITES):
                 return
