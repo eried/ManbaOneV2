@@ -9,16 +9,17 @@ Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oE
 
 ## Download
 
-From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
+From [Releases](https://github.com/eried/ManbaOneV2/releases/latest), get
+`ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip`:
 
-* `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`: build your own updater with:
+* The tool (`ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`) builds your own updater with:
   * Light Show: lots and lots of LED effects and themes, an animation per LED mode and color,
     lights that react to triggers, sticks, buttons, battery, charging, turbo and macros;
   * menu colors: what each color of the controller menu shows on the LEDs;
   * all LEDs at the same brightness (stock dims most of them);
   * buttons, sticks, rumble, power, polling and names.
-* `ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip`: the tool plus an emulator that runs the
-  real firmware on your PC. Try your updater there first, nothing is sent to the controller.
+* The emulator runs the real firmware on your PC. Try your updater there first, nothing is sent
+  to the controller.
 
 Ready-made updaters:
 

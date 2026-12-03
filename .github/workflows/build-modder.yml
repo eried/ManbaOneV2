@@ -78,12 +78,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: modder
-          path: |
-            dist/ManbaOne_V2.21_Modder_EXPERIMENTAL.exe
-            dist/ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip
+          path: dist/ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload ${{ github.ref_name }} dist/ManbaOne_V2.21_Modder_EXPERIMENTAL.exe dist/ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip --clobber
+        run: gh release upload ${{ github.ref_name }} dist/ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip --clobber
