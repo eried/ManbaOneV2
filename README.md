@@ -9,12 +9,12 @@ Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oE
 
 ## Download
 
-From Releases:
+From Releases, get `*_Tool_and_Emulator_*.zip`:
 
-* `*_Modder_*.exe`: build your own updater with:
+* The tool: build your own updater with:
   * Light Show: lots of LED effects and themes, lights that react to triggers, sticks, buttons, etc;
   * Several parameters to tune -> buttons, sticks, rumble, power, polling and names.
-* `*_Tool_and_Emulator_*.zip`: the tool + an emulator.
+* The emulator: try your updater on the PC first.
 
 Other:
 
