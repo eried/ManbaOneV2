@@ -9,30 +9,26 @@ Tool to mod and customize my [Manba One V2](https://s.click.aliexpress.com/e/_oE
 
 ## Download
 
-From [Releases](https://github.com/eried/ManbaOneV2/releases/latest):
+From Releases:
 
-* `ManbaOne_V2.21_Modder_EXPERIMENTAL.exe`: build your own updater with:
-  * Light Show: lots and lots of LED effects and themes, an animation per LED mode and color,
-    lights that react to triggers, sticks, buttons, battery, charging, turbo and macros;
-  * menu colors: what each color of the controller menu shows on the LEDs;
-  * all LEDs at the same brightness (stock dims most of them);
-  * buttons, sticks, rumble, power, polling and names.
-* `ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip`: the tool plus an emulator that runs the
-  real firmware on your PC. Try your updater there first, nothing is sent to the controller.
+* `*_Modder_*.exe`: build your own updater with:
+  * Light Show: lots of LED effects and themes, lights that react to triggers, sticks, buttons, etc;
+  * Several parameters to tune -> buttons, sticks, rumble, power, polling and names.
+* `*_Tool_and_Emulator_*.zip`: the tool + an emulator.
 
-Ready-made updaters:
+Other:
 
 * [Back to stock](https://github.com/eried/ManbaOneV2/raw/main/updater/ManbaOne_V2.21_modded_to_update_already_updated.exe):
-  the original firmware, installs even if you already have V2.21.
+  the original firmware patched to allow re-installs.
 * [Macro pass-through](https://github.com/eried/ManbaOneV2/raw/main/updater/ManbaOne_V2.21_macro_passthrough.exe):
-  buttons still reach the PC/console while the menu is open, so macros play while you record them.
+  buttons still reach the PC/console when you record macros.
 * [Original](https://github.com/eried/ManbaOneV2/raw/main/updater/ManbaOne_V2.21.exe): the official updater.
 
-## Flash
+## How to flash
 
-1. Turn off and unplug the controller
-2. Hold the left stick down (LS) and plug it in ("Gamepad Updater" disk)
-3. Run the updater and follow the instructions
+1. Turn off and unplug your ManbaOne V2
+2. Hold left stick down (LS) while turning on and plug via usb
+3. Run the updater
 
 More: [updater](updater/README.md), [tools](tools/README.md), [emulator](emulator/README.md).
 
