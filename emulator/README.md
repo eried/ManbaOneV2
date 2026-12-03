@@ -19,10 +19,12 @@ e.screen_frames[-1]                           # the last status frame sent to th
 
 ## Release exe
 
-`ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe` (in the release zip) is `live.py` built with
+`*_Emulator_EXPERIMENTAL.exe` (in the release zip) is `live.py` built with
 PyInstaller. Run it for the stock firmware, drop an updater on it, or pick "When done: Open in the
 emulator" in the tool. `--check` boots without a window and exits 0 if it ran. `no_cfg.py` turns
 off Control Flow Guard in the built exe, otherwise Unicorn's generated code can't run.
+
+<img width="900" alt="image" src="https://github.com/user-attachments/assets/e24d25b5-12d7-425d-aab1-a5c7926d924c" />
 
 ## 3D view
 
