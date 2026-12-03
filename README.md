@@ -3,6 +3,7 @@
 [![License](https://img.shields.io/github/license/eried/ManbaOneV2)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/eried/ManbaOneV2/total)](https://github.com/eried/ManbaOneV2/releases)
 [![Release](https://img.shields.io/github/v/release/eried/ManbaOneV2)](https://github.com/eried/ManbaOneV2/releases/latest)
+[![Donate](https://img.shields.io/badge/donate-PayPal-blue?logo=paypal "Helps me buy more controllers and experiment more")](https://paypal.me/erwinriedr "Helps me buy more controllers and experiment more")
 
 <img width="700" alt="Manba One V2 mod tool" src="https://github.com/user-attachments/assets/afac7654-2a89-43d6-b07c-899aca49aa5b" />
 
