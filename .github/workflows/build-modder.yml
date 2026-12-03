@@ -1,8 +1,8 @@
 name: Build modder
 
 # Builds ManbaOne_V2.21_Modder_EXPERIMENTAL.exe and ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe
-# from this repository on GitHub and checks both. On a v* tag the modder exe and a zip with both
-# are attached to that release (unsigned).
+# from this repository on GitHub and checks both. On a v* tag a zip with both is attached to
+# that release (unsigned).
 
 on:
   workflow_dispatch:
