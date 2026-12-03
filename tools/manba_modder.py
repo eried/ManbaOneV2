@@ -1115,8 +1115,9 @@ def run_gui():
             if ready:
                 s = dict(mods.stock_settings(), **get_values())
                 used, room = mods.led_used(s), mods.led_space()
-                space.configure(text=f"Space used: {used} of {room} bytes",
-                                foreground="#c00" if used > room else "#888")
+                fits = mods.led_fits(s)
+                space.configure(text=f"Space used: {used} of {room} bytes" + ("" if fits else ", doesn't fit"),
+                                foreground="#888" if fits else "#c00")
             refresh()
 
         def edit_frame(colors):
