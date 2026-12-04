@@ -175,6 +175,57 @@ class ModdedFirmware(unittest.TestCase):
         e.run_ms(60)
         self.assertEqual(e.leds, expect(True))
 
+    def test_random_builds_run_and_match_the_model(self):
+        """Whole random builds (every mod at once) boot, run every light mode with random inputs
+        without a crash, and each LED frame of a custom light mode is what the engine's model gives."""
+        import random
+        import core
+        import mods
+        from manba import Manba
+        sys.path.insert(0, str(ROOT / "tests"))
+        import test_firmware
+        slots = {(1, True): "led_on_multi", (1, False): "led_on_color",
+                 (2, True): "led_breathe_multi", (2, False): "led_breathe_color"}
+        stock = core.load_xcod()
+        checked = 0
+        for seed in (8, 9, 100, 201):
+            r = random.Random(seed)
+            s = test_firmware.random_settings(r)
+            y, _ = mods.apply(stock, s)
+            eff = mods._effective(s)
+            e = Manba(xcod=y)
+            e.boot()
+            e.run_ms(200)
+            e.usb_connect("xinput")
+            rec = []
+            e.recording = rec
+            for mode, rgb in ((1, (0, 0, 0)), (1, (255, 16, 0)), (2, (0, 0, 0)), (2, (0, 1, 255))):
+                e.send_screen(0x01, bytes([mode, *rgb, 0, 0, r.choice([255, 128, 13])]))
+                e.run_ms(15)
+                for _ in range(3):
+                    e.release()
+                    e.press(*r.sample(Manba.BUTTONS[:20], r.randint(0, 3)))
+                    e.set_axes(lx=r.uniform(-1, 1), ly=r.uniform(-1, 1), rx=r.uniform(-1, 1),
+                               ry=r.uniform(-1, 1), lt=r.random(), rt=r.random())
+                    e.send_screen(0x0C, bytes([r.choice([0, 3, 50, 100, 255])]))
+                    e.board.vbus = r.random() < 0.5
+                    e.run_ms(60)
+            self.assertIsNone(e.crashed, seed)
+            self.assertFalse([ev for ev in e.events if ev[1] in ("crash", "stuck")], seed)
+            scale = list(e.m.read(0x17DA8, 10))
+            for f in rec:
+                slot = slots.get((f["mode"], f["color"] == b"\0\0\0"))
+                if slot is None or not eff[slot]:
+                    continue
+                raw = mods.engine_frame(eff[mods.ANIM_OF[slot]], f["t"], f["report"], f["color"], f["brightness"],
+                                        f["battery"], f["flags"], s["menu_colors"],
+                                        mods.macro_progress(*f["macro"]), mods.paddle_bits(f["m_raw"]), f["charge"])
+                want = ["#%02x%02x%02x" % tuple(raw[3 * i + j] * scale[i] // 100 for j in (1, 0, 2))
+                        for i in range(10)]
+                self.assertEqual(f["leds"], want, (seed, slot, f["t"]))
+                checked += 1
+        self.assertGreater(checked, 100)
+
 
 if __name__ == "__main__":
     unittest.main()

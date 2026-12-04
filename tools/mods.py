@@ -251,7 +251,8 @@ SITES = {
     "trigger_remap2": Site("a380e70083c69700", "4147", "6378d700"),
     "trigger_remap3": Site("970039cb2384070083c68700", "4147", "6378d700"),
     "trigger_remap4": Site("a380e70083c69700", "4147", "e37ad7f8"),
-    # li a4,120000 (10 min of 5 ms ticks) and the 'auto-off enabled' bit
+    # li a4,120000 (10 min of 5 ms ticks) and the shutdown request (power_flags |= 0x80) the idle
+    # timer makes when its counter passes that
     "idle_ticks": Site("23a4070683a68706", "75671307074c", "c564"),
     "idle_enable": Site("070683c7c434", "93e707f8", "2386"),
     # addi a4,zero,1999: forced power-off hold (10 s)

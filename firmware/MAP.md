@@ -302,7 +302,8 @@ cfg 0x500.
   WS2812 SPI encoding.
 * LED power/enable: **PE0** (set before sending, cleared for "off").
 * Frame buffer `0x11388`: 30 bytes = **10 LEDs × GRB**. A per-LED brightness % table at
-  `0x17da8` [I: maybe per-LED scaling] → output buffer 0x10fe4.
+  `0x17da8` (copied from xcod 0x3ba8; stock 20 on all but LEDs 5 and 6, seen in the emulator)
+  scales each LED → output buffer 0x10fe4.
 * `led_task` 0x10013cc8:
   * the LED peripheral is initialized after 0x32 passes (0x10013ce0);
   * system state `0x12614 == 3` → all off and LED power off. The state is 1 from boot
