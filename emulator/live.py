@@ -20,7 +20,7 @@ from tkinter import filedialog, ttk
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
 
-from PIL import Image, ImageChops, ImageTk  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from manba import Manba  # noqa: E402
 from screen import Screen  # noqa: E402
@@ -115,9 +115,12 @@ class Live:
         self.pc = tk.BooleanVar(value=False)
         self.speed = 1.0
         self.views = None
+        self.shown = {}                 # what each part of the window shows now: redrawn only on a change
         self.build_ui()
         self.start()
-        self.root.after(20, self.tick)
+        self.clock = self.paced = time.perf_counter()     # real time the controller has caught up with
+        self.paced_ms = 0
+        self.root.after(10, self.tick)
 
     def build_ui(self):
         top = ttk.Frame(self.root, padding=8)
@@ -177,6 +180,8 @@ class Live:
         self.e.boot()
         self.scr = Screen(self.e)
         self.plug()
+        self.clock = self.paced = time.perf_counter()
+        self.paced_ms = 0
 
     def load(self):
         path = filedialog.askopenfilename(title="Updater to run", filetypes=[("Updater", "*.exe")])
@@ -211,61 +216,78 @@ class Live:
         return st is not None
 
     def tick(self):
-        t = time.perf_counter()
+        """The controller keeps up with real time: each tick runs the 10 ms steps that are due (at
+        most 50 ms at once, so a slow computer shows slow motion and not a freeze), then draws."""
+        now = time.perf_counter()
         has_pad = self.inputs()
-        budget = 20                                        # ms of controller time per frame
-        for _ in range(budget // 10):
+        steps = min(5, int((now - self.clock) * 100))
+        for _ in range(steps):
             self.e.run_ms(10)
             self.scr.update()
-        took = time.perf_counter() - t
-        self.speed = 0.9 * self.speed + 0.1 * (budget / 1000 / max(took, 1e-3))
+        self.clock = max(self.clock + steps * 0.01, now - 0.05)
+        self.paced_ms += steps * 10
+        if now - self.paced >= 0.5:                       # 1.0 = real time
+            self.speed, self.paced, self.paced_ms = self.paced_ms / 1000 / (now - self.paced), now, 0
         self.draw(has_pad)
-        self.root.after(max(1, int(20 - took * 1000)), self.tick)
+        self.root.after(5, self.tick)
 
-    def screen_on_photo(self, photo):
-        """The live screen in the controller picture's screen, in perspective."""
+    def screen_on_photo(self, photo, flat):
+        """The live screen ``flat`` put into the controller picture's screen, in perspective."""
         from PIL import ImageDraw
-        k = photo.size[0] / PHOTO_WIDTH
-        quad = [(x * k, y * k) for x, y in PHOTO_SCREEN]
         if getattr(self, "_warp", None) is None or self._warp[0] != photo.size:
+            k = photo.size[0] / PHOTO_WIDTH
+            quad = [(x * k, y * k) for x, y in PHOTO_SCREEN]
             coeffs = perspective(quad, [(0, 0), (320, 0), (320, 240), (0, 240)])
             mask = Image.new("L", photo.size, 0)
             ImageDraw.Draw(mask).polygon(quad, fill=255)
-            self._warp = (photo.size, coeffs, mask)
-        _, coeffs, mask = self._warp
-        flat = self.scr.render()
-        warped = flat.transform(photo.size, Image.PERSPECTIVE, coeffs, Image.BILINEAR)
-        out = photo.copy()
-        out.paste(warped, (0, 0), mask)
-        return out
+            box = mask.getbbox()                          # only the screen's part of the picture is warped
+            self._warp = (photo.size, coeffs, mask.crop(box), box)
+        _, coeffs, mask, box = self._warp
+        if self.shown.get("warped_from") is not flat:
+            # the same transform, for the pixels of the box only: output (x, y) is box (x - x0, y - y0)
+            a, b, c, d, e, f, g, h = coeffs
+            x0, y0 = box[:2]
+            shifted = (a, b, c + a * x0 + b * y0, d, e, f + d * x0 + e * y0, g, h, 1 + g * x0 + h * y0)
+            shifted = [v / shifted[8] for v in shifted[:8]]
+            self.shown["warped"] = flat.transform(mask.size, Image.PERSPECTIVE, shifted, Image.BILINEAR)
+            self.shown["warped_from"] = flat
+        photo.paste(self.shown["warped"], box[:2], mask)
+        return photo
 
     def draw(self, has_pad):
-        img = self.scr.render().resize((480, 360), Image.NEAREST)
-        self.screen_img = ImageTk.PhotoImage(img)
-        self.screen_lbl.configure(image=self.screen_img)
+        import manba_modder
+        shown = self.shown
+        flat = self.scr.render()
+        raw = flat.tobytes()
+        new_screen = raw != shown.get("screen")
+        if new_screen:
+            shown["screen"], shown["flat"] = raw, flat
+            manba_modder.show_picture(self.screen_lbl, flat.resize((480, 360), Image.NEAREST))
         if self.views is None:
-            import manba_modder
             self.views = manba_modder.led_views(420)["Front"]
-        base, glows = self.views
-        out = base
-        for glow, c in zip(glows, self.e.leds):
-            if glow is not None and c != "#000000":
-                out = ImageChops.add(out, ImageChops.multiply(Image.new("RGB", base.size, c), glow))
-        out = self.screen_on_photo(out)
-        self.leds_img = ImageTk.PhotoImage(out)
-        self.leds_lbl.configure(image=self.leds_img)
+        leds = tuple(self.e.leds)
+        if new_screen or leds != shown.get("leds"):
+            shown["leds"] = leds
+            manba_modder.show_picture(self.leds_lbl, self.screen_on_photo(manba_modder.light_up(self.views, leds),
+                                                                         shown["flat"]))
         e = self.e
         x = e.xinput() if self.pc.get() else None
         pc = ("PC sees: " + (", ".join(sorted(x["buttons"])) or "no buttons")
               + f"   LX {x['lx']} LY {x['ly']}  RX {x['rx']} RY {x['ry']}  LT {x['lt']} RT {x['rt']}") if x else ""
-        self.source.configure(text=("Pad" if has_pad else "Keyboard") + " input"
-                              + ("" if self.keys_open else " (keys: F1)"))
-        self.status.configure(text=f"speed x{self.speed:.2f}   time {e.now / 1000:.1f} s   page {self.scr.page}"
-                                   + ("\n" + pc if pc else ""))
+        texts = ((self.source, ("Pad" if has_pad else "Keyboard") + " input" + ("" if self.keys_open else " (keys: F1)")),
+                 (self.status, f"speed x{self.speed:.2f}   time {e.now / 1000:.1f} s   page {self.scr.page}"
+                               + ("\n" + pc if pc else "")))
+        for label, text in texts:
+            if shown.get(label) != text:
+                shown[label] = text
+                label.configure(text=text)
         if self.keys_open:
             held = {KEY_OF.get(k, k) for k in self.keys}
             for key, cell in self.key_cells.items():
-                cell.configure(bg="#f0a020" if key in held else "#f4f4f4")
+                bg = "#f0a020" if key in held else "#f4f4f4"
+                if shown.get(cell) != bg:
+                    shown[cell] = bg
+                    cell.configure(bg=bg)
 
 
 def check(updater=None):

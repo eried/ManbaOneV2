@@ -227,5 +227,50 @@ class ModdedFirmware(unittest.TestCase):
         self.assertGreater(checked, 100)
 
 
+@unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
+class View3D(unittest.TestCase):
+    def test_a_frame_carries_the_screen_only_when_the_page_lacks_it(self):
+        """The 3D view asks for a frame about 60 times a second: the LEDs come every time, the screen
+        picture only when it changed since the one the page says it has."""
+        import json
+        import threading
+        import urllib.request
+        import webview
+        sim = webview.Sim()
+        sim.running = False                    # the test makes the passes itself
+        sim.thread.join(timeout=10)
+        httpd = webview.serve(sim, None, 0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/frame"
+
+        def get(query=""):
+            return json.loads(urllib.request.urlopen(url + query, timeout=5).read())
+
+        def snapshot():
+            sim.screen_at = 0                  # the screen is due
+            sim.snapshot()
+        try:
+            snapshot()
+            first = get()
+            self.assertTrue(first["screen"].startswith("data:image/jpeg;base64,"))
+            self.assertEqual(first["leds"], sim.e.leds)
+            have = first["screen_id"]
+            snapshot()                         # nothing moved: the same picture, the same number
+            again = get(f"?screen={have}")
+            self.assertEqual(again["screen_id"], have)
+            self.assertNotIn("screen", again)
+            self.assertEqual(again["id"], first["id"] + 1)
+            self.assertIn("screen", get(f"?screen={have - 1}"))      # a page with an older picture gets it
+            sim.scr.page = "menu"
+            snapshot()
+            changed = get(f"?screen={have}")
+            self.assertEqual(changed["screen_id"], have + 1)
+            self.assertIn("screen", changed)
+            self.assertEqual(changed["page"], "menu")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

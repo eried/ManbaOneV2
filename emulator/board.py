@@ -64,6 +64,8 @@ class _Inputs(set):
 class Board:
     def __init__(self, sfr):
         self.sfr = sfr
+        self._regs = sfr.regs       # read_port runs about 100 000 times a second: no lookups it can do without
+        self._port_regs = {p: tuple(base + r for r in (DATA, DIR, PU, PU_WEAK, PD)) for p, base in PORTS.items()}
         self._ext = {}              # port -> (mask, levels) of the pins the board drives; see changed()
         self.pressed = _Inputs(self.changed)   # names of held buttons
         # pins pulled by something outside: (port, bit) -> 0 / 1 (driven) ; computed each read
@@ -193,14 +195,14 @@ class Board:
 
     def read_port(self, port, sensor=True):
         """All pins of a port at once (outputs from the latch, inputs from the board or the pulls)."""
-        base = PORTS[port]
-        regs = self.sfr.regs
-        d, dirs = regs.get(base + DATA, 0), regs.get(base + DIR, 0)
-        pulled = (regs.get(base + PU, 0) | regs.get(base + PU_WEAK, 0) | ~regs.get(base + PD, 0)) & 0xFFFF
-        v = (d & ~dirs | pulled & dirs) & 0xFFFF
+        get = self._regs.get
+        data, direction, pu, pu_weak, pd = self._port_regs[port]
+        dirs = get(direction, 0)
+        v = (get(data, 0) & ~dirs | (get(pu, 0) | get(pu_weak, 0) | ~get(pd, 0)) & dirs) & 0xFFFF
         mask, levels = self._ext.get(port) or self._driven(port)
         mask &= dirs
-        v = (v & ~mask) | (levels & mask)
+        if mask:
+            v = (v & ~mask) | (levels & mask)
         if port == "E" and dirs >> 1 & 1:                   # the shift register's output
             v = (v & ~2) | (self.shift >> 7 & 1) << 1
         if sensor and port == "A" and not self.i2c.out:

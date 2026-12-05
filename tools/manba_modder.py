@@ -122,8 +122,38 @@ def _photo(width):
 
 
 def led_views(width):
-    """{view name: (picture, [glow mask or None] x 10)}."""
-    return {"Front": _front(width), "Close-up": _photo(width)}
+    """{view name: (picture, [(box, glow mask inside it) or None] x 10)}."""
+    def boxed(view):
+        base, glows = view
+        return base, [g and (g.getbbox(), g.crop(g.getbbox())) for g in glows]
+    return {"Front": boxed(_front(width)), "Close-up": boxed(_photo(width))}
+
+
+def light_up(view, colors):
+    """A view's picture with its LEDs lit. Each LED only redoes the part of the picture its glow
+    reaches, so a frame costs little."""
+    from PIL import Image, ImageChops
+    base, glows = view
+    out = base.copy()
+    for glow, c in zip(glows, colors):
+        if glow is not None and c != "#000000":
+            box, mask = glow
+            out.paste(ImageChops.add(out.crop(box), ImageChops.multiply(Image.new("RGB", mask.size, c), mask)), box)
+    return out
+
+
+def show_picture(label, picture):
+    """Show a PIL picture in a Tk label. The label keeps one Tk image and the picture is pasted into
+    it: a new Tk image per frame costs 20 times more (and far more when the old one is dropped while
+    the label still shows it)."""
+    from PIL import ImageTk
+    shown = getattr(label, "image", None)
+    if shown is not None and (shown.width(), shown.height()) == picture.size:
+        shown.paste(picture)
+        return
+    new = ImageTk.PhotoImage(picture)
+    label.configure(image=new)
+    label.image = new                           # the old one goes only after the label let go of it
 
 
 def _mix(a, b, frac):
@@ -728,7 +758,7 @@ def run_gui():
         widgets["led_even"] = dict(get=even.get, set=lambda v: even.set(bool(v)), mark=even_chk)
 
         # strips of small animated tiles, scrolled sideways (mouse wheel over a strip scrolls it)
-        tiles = []           # [canvas, dots, anim] to animate
+        tiles = []           # [canvas, dots, anim, colors shown, strip canvas, x in the strip] to animate
         strip_canvases = set()
 
         def wheel(e):
@@ -774,7 +804,7 @@ def run_gui():
                       anchor="n").pack(fill="x")
             for w in (c, cell):
                 w.bind("<Button-1>", lambda e: on_click(name))
-            entry = [c, dots, anim_]
+            entry = [c, dots, anim_, ["#000000"] * 10, inner.master, column * (tile_w + 4)]
             tiles.append(entry)
             return entry
 
@@ -1007,13 +1037,27 @@ def run_gui():
             say(f"Imported the light show from {Path(path).name}; other settings unchanged.\n")
 
         def animate_tiles():
+            """Only the tiles in view (a strip shows a few of its tiles), and only the dots that changed."""
+            if notebook.index("current") != mods.GROUPS.index("Light Show") or root.state() == "iconic":
+                root.after(250, animate_tiles)
+                return
             t = int(time.monotonic() * 1000)
             sim = simulated_inputs(t)
-            for c, dots, a in tiles:
-                if c.winfo_exists() and c.winfo_ismapped():
-                    for d, col in zip(dots, led_colors(a, t, **sim)):
-                        c.itemconfigure(d, fill=col)
-            root.after(80, animate_tiles)
+            seen = {}                               # strip canvas -> the part of it in view, or None
+            for entry in tiles:
+                c, dots, a, shown, cv, x = entry
+                if cv not in seen:
+                    left = cv.canvasx(0) if cv.winfo_exists() and cv.winfo_viewable() else None
+                    seen[cv] = None if left is None else (left - tile_w, left + cv.winfo_width())
+                if seen[cv] is None or not seen[cv][0] < x < seen[cv][1]:
+                    continue
+                colors = led_colors(a, t, **sim)
+                if colors != shown:
+                    for d, col, old in zip(dots, colors, shown):
+                        if col != old:
+                            c.itemconfigure(d, fill=col)
+                    entry[3] = colors
+            root.after(66, animate_tiles)
         root.after(400, animate_tiles)
 
 
@@ -1692,8 +1736,12 @@ def run_gui():
                 out.append("#%02x%02x%02x" % tuple(round(int(c[k:k + 2], 16) * f) for k in (1, 3, 5)))
             return out
 
+        drawn = [None, None]                # the picture and the title the preview shows now
+
         def render():
-            from PIL import Image, ImageChops, ImageTk
+            if not pw.winfo_viewable():         # another tab, or minimized: nothing to draw
+                root.after(200, render)
+                return
             s = slot()
             t = int(time.monotonic() * 1000)
             if custom[s].get():
@@ -1723,22 +1771,22 @@ def run_gui():
                     sim["progress"] = level["macro"].get() * 255 // 100 if sim["flags"] & 16 else 0
                     sim["charge"] = charge_states[charge_box.current()][1]
                 colors = dimmed(led_colors(a, t, tint(), **sim))
-                pv_title.configure(text=f"{tab_names[s]}: custom")
+                title = f"{tab_names[s]}: custom"
             else:
                 colors = dimmed(stock_colors(s, t, tint(), speeds[speed_box.current()]))
-                pv_title.configure(text=f"{tab_names[s]}: stock")
+                title = f"{tab_names[s]}: stock"
+            if title != drawn[1]:
+                drawn[1] = title
+                pv_title.configure(text=title)
             show_tints(force=False)
             k = 1 if compact.get() else 2
             if k not in views:
                 views[k] = led_views(300 * k)
-            base, glows = views[k][view.get()]
-            out = base
-            for glow, c in zip(glows, colors):
-                if glow is not None and c != "#000000":
-                    out = ImageChops.add(out, ImageChops.multiply(Image.new("RGB", base.size, c), glow))
-            pv.image = ImageTk.PhotoImage(out)
-            pv.configure(image=pv.image)
-            root.after(40, render)
+            picture = (k, view.get(), tuple(colors))
+            if picture != drawn[0]:             # a still animation is drawn once
+                drawn[0] = picture
+                show_picture(pv, light_up(views[k][view.get()], colors))
+            root.after(25, render)
         root.after(300, render)
         show_effects()
         place_editor()

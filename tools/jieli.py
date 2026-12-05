@@ -14,16 +14,13 @@ Both ciphers are plain XOR keystreams, so changes are written back as
 ``raw ^ old_plain ^ new_plain`` without re-deriving keystreams.
 """
 
+import binascii
 import struct
 
 
 def crc16(data, init=0):
-    crc = init & 0xFFFF
-    for byte in data:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
+    """CRC-16/CCITT (poly 0x1021, MSB first), in C."""
+    return binascii.crc_hqx(bytes(data), init & 0xFFFF)
 
 
 def enc(buf, offset, size, key=0xFFFF):
