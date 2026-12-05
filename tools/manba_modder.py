@@ -33,7 +33,7 @@ import firmware_tool  # noqa: E402
 import light_fx as fx  # noqa: E402
 import mods  # noqa: E402
 
-VERSION = "0.16.2"
+VERSION = "0.16.3"
 try:                                            # written by the GitHub build: the commit it came from
     from _build import BUILD  # noqa: E402
 except ImportError:
@@ -41,7 +41,7 @@ except ImportError:
 FROZEN = getattr(sys, "frozen", False)          # the release .exe (PyInstaller)
 if FROZEN:
     ROOT = Path(sys.executable).resolve().parent
-    OUT_DIR = ROOT                              # builds go next to the .exe
+    OUT_DIR = ROOT / "build"                    # builds go in a folder next to the .exe
     STOCK_UPDATER = Path(sys._MEIPASS) / "ManbaOne_V2.21.exe"    # bundled stock updater
 else:
     ROOT = Path(__file__).resolve().parent.parent
@@ -548,6 +548,11 @@ def run_gui():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("eried.ManbaOneV2.modder")
     except Exception:
         pass
+    if FROZEN:
+        try:
+            OUT_DIR.mkdir(exist_ok=True)   # so the file dialogs open in it
+        except OSError:
+            pass
     root = tk.Tk()
     try:
         root.iconbitmap(default=str(DATA_DIR / "manba_modder.ico"))
