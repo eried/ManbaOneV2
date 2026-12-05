@@ -19,10 +19,11 @@ e.screen_frames[-1]                           # the last status frame sent to th
 
 ## Release exe
 
-`*_Emulator_EXPERIMENTAL.exe` (in the release zip) is `live.py` built with
-PyInstaller. Run it for the stock firmware, drop an updater on it, or pick "When done: Open in the
-emulator" in the tool. `--check` boots without a window and exits 0 if it ran. `no_cfg.py` turns
-off Control Flow Guard in the built exe, otherwise Unicorn's generated code can't run.
+`*_Emulator_EXPERIMENTAL.exe` (in the release zip, next to the tool) is `live.py` built with
+PyInstaller (`tools\release.spec`). Run it for the stock firmware, drop an updater on it, or pick
+"When done: Open in the emulator" in the tool. `--check` boots without a window and exits 0 if it
+ran. `no_cfg.py` turns off Control Flow Guard in the built exe, otherwise Unicorn's generated code
+can't run.
 
 <img width="900" alt="image" src="https://github.com/user-attachments/assets/e24d25b5-12d7-425d-aab1-a5c7926d924c" />
 
@@ -42,6 +43,8 @@ off Control Flow Guard in the built exe, otherwise Unicorn's generated code can'
   writes `rig.json` when started with `--edit-points`.
 * The LEDs update after every 10 ms of controller time. The view is only drawn again when something
   in it changes.
+* "Low CPU" runs half the firmware instructions per millisecond: about half the CPU, less exact
+  timing (1 ms turbo, stick filtering).
 * Closing the page or Quit stops the emulator. `--tk` gives the plain window.
 
 The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without

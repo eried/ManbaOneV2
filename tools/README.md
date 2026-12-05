@@ -15,16 +15,13 @@ python tools\manba_modder.py --list                            # settings keys
 * Loads settings from a `.json` or from any updater it built.
 * Options are in `mods.py`, each a unique byte pattern checked before patching.
 
-Release `.exe` with the stock updater built in (the emulator exe is built the same way in
-`.github/workflows/build-modder.yml`):
+Release folder: the tool and the emulator `.exe`, the files they share and the stock updater
+(`release.spec`, run by `.github/workflows/build-modder.yml`). The tool saves its updaters in
+`build` next to the `.exe`.
 
 ```powershell
-python -m PyInstaller --onefile --windowed --name ManbaOne_V2.21_Modder_EXPERIMENTAL `
-    --paths tools --hidden-import bluetrum --hidden-import patches --hidden-import usb_watch --hidden-import light_fx `
-    --hidden-import jieli `
-    --exclude-module numpy `
-    --icon tools\data\manba_modder.ico --add-data "tools\data\manba_modder.ico;." `
-    --add-data "tools\data\manba_leds.png;." --add-data "tools\data\manba_front.png;." --add-data "updater\ManbaOne_V2.21.exe;." tools\manba_modder.py
+python -m PyInstaller tools\release.spec
+python emulator\no_cfg.py dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe
 ```
 
 ## Emulator

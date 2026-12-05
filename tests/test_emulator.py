@@ -267,6 +267,10 @@ class View3D(unittest.TestCase):
             self.assertEqual(changed["screen_id"], have + 1)
             self.assertIn("screen", changed)
             self.assertEqual(changed["page"], "menu")
+            for low, slice_instr in ((True, webview.SLICE // 2), (False, webview.SLICE)):   # the Low CPU switch
+                sim.inputs = {"params": {"low_cpu": low}}
+                sim.apply()
+                self.assertEqual(sim.e.slice, slice_instr)
         finally:
             httpd.shutdown()
             httpd.server_close()

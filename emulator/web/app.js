@@ -184,6 +184,10 @@ $("halos").addEventListener("change", () => {
   redraw();
   try { localStorage.setItem("ledHalos", halosOn ? "1" : "0"); } catch (e) { /* no storage */ }
 });
+try { $("lowcpu").checked = localStorage.getItem("lowCpu") === "1"; } catch (e) { /* no storage */ }
+$("lowcpu").addEventListener("change", () => {
+  try { localStorage.setItem("lowCpu", $("lowcpu").checked ? "1" : "0"); } catch (e) { /* no storage */ }
+});
 const rings = {};
 for (const [name, a] of Object.entries(rig.anchors)) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color: 0xe8b830, blending: THREE.AdditiveBlending,
@@ -288,7 +292,7 @@ function inputs() {
   const rad = (d) => (d * Math.PI) / 180;
   const ax_ = Math.sin(rad(motion.tiltx)), ay_ = Math.sin(rad(motion.tilty));
   const params = { battery: +$("battery").value, vbus: $("vbus").checked, power: $("power").checked,
-    usb: $("usb").checked ? "xinput" : null,
+    usb: $("usb").checked ? "xinput" : null, low_cpu: $("lowcpu").checked,
     accel: [ax_, ay_, Math.sqrt(Math.max(0, 1 - ax_ * ax_ - ay_ * ay_))], gyro: [motion.gx, motion.gy, motion.gz] };
   return { buttons: [...pressed], axes: ax, params, pad: pad ? pad.name : null };
 }
