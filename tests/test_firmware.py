@@ -253,6 +253,66 @@ class LedEngine(unittest.TestCase):
         self.assertGreater(runs, 100)
 
 
+class Container(unittest.TestCase):
+    """The fast forms of the update image's CRC and scrambling give what the plain loops give."""
+
+    def test_crc_is_the_bitwise_one(self):
+        import bluetrum
+        import jieli
+
+        def plain(data, init):
+            crc = init & 0xFFFF
+            for byte in data:
+                crc ^= byte << 8
+                for _ in range(8):
+                    crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+            return crc
+        self.assertEqual(bluetrum.crc16(b"123456789"), 0x29B1)          # CRC-16/CCITT-FALSE check value
+        self.assertEqual(jieli.crc16(b"123456789"), 0x31C3)             # CRC-16/XMODEM check value
+        r = random.Random(4)
+        for n in (0, 1, 14, 511, 512, 513):
+            data, init = r.randbytes(n), r.choice([0, 1, 0xFFFF, r.randrange(1 << 16), 0x12345])
+            self.assertEqual(bluetrum.crc16(data, init), plain(data, init))
+            self.assertEqual(bluetrum.crc16(bytearray(data), init), plain(data, init))
+            self.assertEqual(jieli.crc16(data, init), plain(data, init))
+
+    def test_keystream_is_the_lfsr(self):
+        import bluetrum
+        r = random.Random(5)
+        for _ in range(60):
+            key, size = r.choice([0, 1, 0xFFFF, r.randrange(1 << 32)]), r.choice([1, 16, 64, 500, 512])
+            stream = bytearray(size)
+            bluetrum.lfsr_xor(stream, 0, size, key)
+            self.assertEqual(bluetrum.keystream(key, size), bytes(stream))
+
+    def test_repacked_stock_is_the_stock_image(self):
+        import firmware_tool
+        from bluetrum import repack_fot, unpack_fot
+        fot = firmware_tool.load_fot(STOCK.read_bytes())
+        parts = unpack_fot(fot)
+        self.assertEqual(bytes(repack_fot(fot, {"XCOD": parts["sections"]["XCOD"]["data"]})), bytes(fot))
+
+
+class Preview(unittest.TestCase):
+    def test_lit_picture_is_the_whole_picture_composite(self):
+        """light_up only redoes the part of the picture each glow reaches: same pixels as adding
+        every glow over the whole picture."""
+        from PIL import Image, ImageChops
+        import manba_modder
+        r = random.Random(6)
+        whole = {"Front": manba_modder._front(300), "Close-up": manba_modder._photo(300)}
+        views = manba_modder.led_views(300)
+        for name, (base, glows) in whole.items():
+            for _ in range(4):
+                colors = ["#%02x%02x%02x" % tuple(r.choice([0, 0, 255, r.randrange(256)]) for _ in range(3))
+                          for _ in range(10)]
+                want = base
+                for glow, c in zip(glows, colors):
+                    if glow is not None and c != "#000000":
+                        want = ImageChops.add(want, ImageChops.multiply(Image.new("RGB", base.size, c), glow))
+                self.assertEqual(manba_modder.light_up(views[name], colors).tobytes(), want.tobytes(), name)
+
+
 class ScreenTheme(unittest.TestCase):
     def test_recolored_pictures_fit_their_bytes(self):
         try:

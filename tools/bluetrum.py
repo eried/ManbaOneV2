@@ -14,6 +14,8 @@ The LFSR is linear, so the XCOD code key is recovered from zero-filled
 plaintext and accepted only if it makes every block CRC verify.
 """
 
+import binascii
+import functools
 import struct
 from collections import Counter
 
@@ -24,12 +26,7 @@ BLOCK = 512
 
 def crc16(data, init=0xFFFF):
     """CRC-16/CCITT (poly 0x1021, MSB first, no reflection, no final XOR)."""
-    crc = init & 0xFFFF
-    for byte in data:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
+    return binascii.crc_hqx(bytes(data), init & 0xFFFF)       # the same CRC, in C
 
 
 def _lfsr_table():
@@ -53,10 +50,24 @@ def lfsr_xor(buf, offset, size, key):
     return key
 
 
+@functools.lru_cache(maxsize=None)
+def _one_bit_streams(size):
+    """The keystreams of the 32 one-bit keys, as integers."""
+    out = []
+    for bit in range(32):
+        buf = bytearray(size)
+        lfsr_xor(buf, 0, size, 1 << bit)
+        out.append(int.from_bytes(buf, "little"))
+    return out
+
+
 def keystream(key, size):
-    out = bytearray(size)
-    lfsr_xor(out, 0, size, key)
-    return bytes(out)
+    """The LFSR is linear: a key's stream is the XOR of the streams of its bits."""
+    value = 0
+    for bit, stream in enumerate(_one_bit_streams(size)):
+        if key >> bit & 1:
+            value ^= stream
+    return value.to_bytes(size, "little")
 
 
 def tag_name(raw):
@@ -87,14 +98,13 @@ class Section:
         out = []
         for index, block_crc in enumerate(self.block_crcs):
             start = self.data_offset + index * BLOCK
-            block = bytearray(image[start : start + BLOCK])
-            lfsr_xor(block, 0, BLOCK, block_crc)
-            out.append(bytes(block))
+            out.append(_xor(image[start : start + BLOCK], keystream(block_crc, BLOCK)))
         return out
 
 
 def _xor(a, b):
-    return bytes(x ^ y for x, y in zip(a, b))
+    n = min(len(a), len(b))
+    return (int.from_bytes(a[:n], "little") ^ int.from_bytes(b[:n], "little")).to_bytes(n, "little")
 
 
 def _verify(blocks, crcs, key):
@@ -217,10 +227,9 @@ def scramble(section, plain, key):
     stream = keystream(key, BLOCK)
     out, crcs = bytearray(), []
     for index in range(section.blocks):
-        block = bytearray(_xor(plain[index * BLOCK : (index + 1) * BLOCK], stream))
-        crc = crc16(plain[index * BLOCK : (index + 1) * BLOCK], index + 1)
-        lfsr_xor(block, 0, BLOCK, crc)
-        out += block
+        block = plain[index * BLOCK : (index + 1) * BLOCK]
+        crc = crc16(block, index + 1)
+        out += _xor(_xor(block, stream), keystream(crc, BLOCK))
         crcs.append(crc)
     return bytes(out), crcs
 

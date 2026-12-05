@@ -30,6 +30,12 @@ controls.maxDistance = 4;
 
 window.view3d = { camera, controls, scene };     // for scripted views and screenshots
 
+// The view is only drawn again when something in it changed (the camera, an LED, the screen, a ring),
+// so a still controller costs no GPU time. Whatever changes the scene calls redraw().
+let dirty = true;
+const redraw = () => { dirty = true; };
+controls.addEventListener("change", redraw);
+
 // The start view: the whole model across the view with a margin, from above the player's side
 // (rig.view, when the rig has one, overrides it). Zooming in stops where the model fills the width.
 const ELEVATION = THREE.MathUtils.degToRad(64);
@@ -54,6 +60,7 @@ function frame(reset) {
     camera.position.copy(center).add(new THREE.Vector3(0, Math.sin(ELEVATION), Math.cos(ELEVATION)).multiplyScalar(dist));
   }
   controls.update();
+  redraw();
 }
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
@@ -61,6 +68,7 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   frame(false);
+  redraw();
 }
 window.addEventListener("resize", resize);
 resize();
@@ -75,6 +83,7 @@ new GLTFLoader().load("model.glb", (g) => {
   scene.add(model);
   modelBox = new THREE.Box3().setFromObject(model);
   frame(true);
+  redraw();
 }, undefined, () => {
   // no model: show the screen flat
   $("flat").style.display = "flex";
@@ -105,7 +114,7 @@ const glass = new THREE.Mesh(quad(0.004), new THREE.MeshPhysicalMaterial({
   transparent: true, opacity: 0.16, envMapIntensity: 2.2, depthWrite: false, side: THREE.DoubleSide }));
 scene.add(glass);
 const screenImg = new Image();
-screenImg.onload = () => { screenTex.image = screenImg; screenTex.needsUpdate = true; $("flatimg").src = screenImg.src; };
+screenImg.onload = () => { screenTex.image = screenImg; screenTex.needsUpdate = true; $("flatimg").src = screenImg.src; redraw(); };
 
 // ------------------------------------------------------------------ glows: LEDs and pressed buttons
 function spriteTexture(draw) {
@@ -172,6 +181,7 @@ $("halos").checked = halosOn;
 $("halos").addEventListener("change", () => {
   halosOn = $("halos").checked;
   for (const led of leds) led.halo.visible = halosOn;
+  redraw();
   try { localStorage.setItem("ledHalos", halosOn ? "1" : "0"); } catch (e) { /* no storage */ }
 });
 const rings = {};
@@ -283,7 +293,7 @@ function inputs() {
   return { buttons: [...pressed], axes: ax, params, pad: pad ? pad.name : null };
 }
 
-let lastInput = "";
+let lastInput = "", ringsShown = "";
 setInterval(() => {
   const inp = inputs();
   for (const [n, s] of Object.entries(rings)) s.visible = inp.buttons.includes(n) || (n === "dpad" && ["up", "down", "left", "right"].some((d) => inp.buttons.includes(d)));
@@ -291,6 +301,8 @@ setInterval(() => {
   if (inp.axes.rt > 0.05 && rings.rt) rings.rt.visible = true;
   if ((Math.abs(inp.axes.lx) > 0.2 || Math.abs(inp.axes.ly) > 0.2) && rings.ls) rings.ls.visible = true;
   if ((Math.abs(inp.axes.rx) > 0.2 || Math.abs(inp.axes.ry) > 0.2) && rings.rs) rings.rs.visible = true;
+  const on = Object.keys(rings).filter((n) => rings[n].visible).join();
+  if (on !== ringsShown) { ringsShown = on; redraw(); }
   const s = JSON.stringify(inp);
   if (s !== lastInput) {
     lastInput = s;
@@ -301,43 +313,51 @@ setInterval(() => {
 let padName = null;
 
 // ------------------------------------------------------------------ frames from the emulator
+// Asked for about 60 times a second. The answer is small: the screen picture only comes when it
+// changed (the page says which one it has), and the page only touches what changed.
 let lastId = -1, lastNew = performance.now(), lastOk = performance.now();
+let screenId = -1, ledsShown = "";
+const text = (id, s) => { const el = $(id); if (el.textContent !== s) el.textContent = s; };
 async function poll() {
   try {
-    const f = await (await fetch("frame")).json();
+    const f = await (await fetch("frame?screen=" + screenId)).json();
     lastOk = performance.now();
     if (f.id !== lastId && f.id !== undefined) {
       lastId = f.id;
       if (f.edit_points) $("dev").hidden = false;
       lastNew = performance.now();
       restarted(f.t);
-      screenImg.src = f.screen;
-      f.leds.forEach((c, i) => {
-        // the bytes are how hard each LED is driven: light, already linear (not an sRGB color)
-        const v = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16) / 255);
-        const col = new THREE.Color().setRGB(v[0], v[1], v[2]);
-        const lvl = Math.max(v[0], v[1], v[2]);
-        const seen = Math.pow(lvl, 1 / 2.2);                // how bright it looks: 20% looks about half
-        const hue = lvl > 0 ? col.clone().multiplyScalar(1 / lvl) : col;
-        leds[i].show(hue, seen);
-      });
-      $("status").textContent = (f.crashed ? "CRASHED: " + f.crashed + "\n" : "")
+      if (f.screen) { screenId = f.screen_id; screenImg.src = f.screen; }
+      if (f.leds.join() !== ledsShown) {
+        ledsShown = f.leds.join();
+        f.leds.forEach((c, i) => {
+          // the bytes are how hard each LED is driven: light, already linear (not an sRGB color)
+          const v = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16) / 255);
+          const col = new THREE.Color().setRGB(v[0], v[1], v[2]);
+          const lvl = Math.max(v[0], v[1], v[2]);
+          const seen = Math.pow(lvl, 1 / 2.2);                // how bright it looks: 20% looks about half
+          const hue = lvl > 0 ? col.clone().multiplyScalar(1 / lvl) : col;
+          leds[i].show(hue, seen);
+        });
+        redraw();
+      }
+      text("status", (f.crashed ? "CRASHED: " + f.crashed + "\n" : "")
         + (f.off ? "OFF: the firmware switched the controller off (Restart switches it on)\n" : "")
         + (f.error ? "ERROR: " + f.error + "\n" : "")
         + `${(f.t / 1000).toFixed(1)} s   x${f.speed}   ${f.page}   battery ${f.status.battery}%`
-        + `${f.status.menu_open ? "   menu open" : ""}\n${padName ? "Pad: " + padName : "Keyboard / panel input"}`;
-      $("fw").textContent = "Firmware: " + f.updater;
+        + `${f.status.menu_open ? "   menu open" : ""}\n${padName ? "Pad: " + padName : "Keyboard / panel input"}`);
+      text("fw", "Firmware: " + f.updater);
       const u = f.usb_view || {};
       const said = (v) => (v == null ? "?" : `"${v}"`);
-      $("pc").textContent = f.pc ? `PC sees: ${f.pc.buttons.join(", ") || "no buttons"}\nLX ${f.pc.lx} LY ${f.pc.ly} RX ${f.pc.rx} RY ${f.pc.ry} LT ${f.pc.lt} RT ${f.pc.rt}` +
+      text("pc", f.pc ? `PC sees: ${f.pc.buttons.join(", ") || "no buttons"}\nLX ${f.pc.lx} LY ${f.pc.ly} RX ${f.pc.rx} RY ${f.pc.ry} LT ${f.pc.lt} RT ${f.pc.rt}` +
         `\nNamed ${said(u.maker)} ${said(u.product_xinput)} (XInput), ${said(u.product_dinput)} (DInput); Bluetooth ${said(u.bt_android)}` +
-        `\nPolled every 1 ms (XInput), ${u.poll_ms_dinput ?? "?"} ms (DInput), ${u.poll_ms_switch ?? "?"} ms (Switch Pro)` : "";
+        `\nPolled every 1 ms (XInput), ${u.poll_ms_dinput ?? "?"} ms (DInput), ${u.poll_ms_switch ?? "?"} ms (Switch Pro)` : "");
     }
   } catch (e) { /* the emulator is restarting */ }
   const now = performance.now();
-  if (now - lastOk > 3000) $("status").textContent = "DISCONNECTED: the emulator is not answering (closed or stopped)";
-  else if (now - lastNew > 3000) $("status").textContent = "NOT RESPONDING: the emulator sends no new frames";
-  setTimeout(poll, 30);
+  if (now - lastOk > 3000) text("status", "DISCONNECTED: the emulator is not answering (closed or stopped)");
+  else if (now - lastNew > 3000) text("status", "NOT RESPONDING: the emulator sends no new frames");
+  setTimeout(poll, 12);                 // a timer, not an animation frame: a hidden tab must keep asking
 }
 poll();
 window.addEventListener("pagehide", () => navigator.sendBeacon("bye"));   // closing, or a reload
@@ -506,7 +526,7 @@ let devClicks = [];
 $("fwhead").addEventListener("click", () => {
   const now = performance.now();
   devClicks = devClicks.filter((t) => now - t < 2500).concat(now);
-  if (devClicks.length >= 5) { devClicks = []; $("dev").hidden = !$("dev").hidden; if (!devOn()) select(""); }
+  if (devClicks.length >= 5) { devClicks = []; $("dev").hidden = !$("dev").hidden; if (!devOn()) select(""); redraw(); }
 });
 const r4 = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(4));
 function cameraJSON() {
@@ -522,11 +542,19 @@ $("reframe").onclick = () => frame(true);
 setInterval(() => { if (!$("dev").hidden) $("camnow").textContent = cameraJSON(); }, 300);
 
 // ------------------------------------------------------------------ draw
+let lastDraw = 0;
 renderer.setAnimationLoop((now) => {
-  if (tween) tween(now);
-  controls.update();
-  const pulse = 0.065 + 0.01 * Math.sin(now / 120);
-  for (const s of Object.values(rings)) if (s.visible) s.scale.setScalar(pulse);
+  if (tween) { tween(now); redraw(); }
+  controls.update();                      // fires "change" while the camera moves or glides to a stop
+  if (ringsShown) {                       // rings pulse while they show
+    const pulse = 0.065 + 0.01 * Math.sin(now / 120);
+    for (const s of Object.values(rings)) if (s.visible) s.scale.setScalar(pulse);
+    redraw();
+  }
+  if (devOn()) redraw();                  // dev mode: points and labels follow every change
+  if (!dirty && now - lastDraw < 500) return;
+  dirty = false;
+  lastDraw = now;
   drawPoints();
   renderer.render(scene, camera);
 });

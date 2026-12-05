@@ -40,6 +40,8 @@ off Control Flow Guard in the built exe, otherwise Unicorn's generated code can'
 * Click "Firmware" five times for dev mode: the camera position (a `"view"` in `rig.json` makes it
   the start view) and the points editor (click a label, then where it goes on the model). Save
   writes `rig.json` when started with `--edit-points`.
+* The LEDs update after every 10 ms of controller time. The view is only drawn again when something
+  in it changes.
 * Closing the page or Quit stops the emulator. `--tk` gives the plain window.
 
 The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without
@@ -83,7 +85,7 @@ Format: `scenario.py`. Examples: `tests/scenarios/`, run by `tests/test_scenario
 ## Plain window
 
 `python emulator\live.py --tk [updater.exe]`: the rebuilt screen and the LEDs on the controller
-picture, at about real speed. Input from the first XInput pad (the Manba in PC mode works, Home
+picture, at real speed. Input from the first XInput pad (the Manba in PC mode works, Home
 included) or the keyboard: arrows D-pad, Z X C V for A B X Y, Q E for LB RB, Backspace -, Enter +,
 H Home, F Capture, 1-4 M1-M4, I J K L left stick, T G triggers.
 

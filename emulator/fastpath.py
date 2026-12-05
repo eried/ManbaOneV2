@@ -2,9 +2,9 @@
 
 The motion sensor is read over a bit-banged I2C bus (SDA PA2, SCL PA4): about 100 000 register
 accesses a second, each a trip from the emulated CPU into Python, plus the routines' delay loops.
-These stand-ins set the port registers the same way, in the same order, without the delays, and hand
-each change of the lines to the I2C model (i2c.py), so it sees the same bus. START, STOP and the
-transaction logic still run as firmware.
+These stand-ins leave the port registers as the routines do, without the delays, and hand each
+change of the lines to the I2C model (i2c.py) in the same order, so it sees the same bus. START,
+STOP and the transaction logic still run as firmware.
 
 The input routine also switches LB / RB (the same two pins) between reading the buttons and the bus
 on every pass of the main loop, through two small helpers: 16 register accesses a pass. Their
@@ -38,7 +38,6 @@ class FastPath:
     def __init__(self, machine, sfr, board):
         self.m, self.sfr, self.board = machine, sfr, board
         self.regs = sfr.regs
-        self.lines = None                # (SCL, SDA) as last handed to the I2C model
         self.ok = {}                     # address -> True (stand-in) / False (firmware code)
         self.calls = 0
         for addr, fn in ((READ_BYTE, self.read_byte), (WRITE_BYTE, self.write_byte),
@@ -57,91 +56,118 @@ class FastPath:
                 uc.reg_write(core.REG["pc"], self.m.reg("ra"))
         self.m.uc.hook_add(UC_HOOK_BLOCK, hook, begin=addr, end=addr)     # function entries
 
-    # a read-modify-write of a port A register as the firmware does it; the I2C model sees the lines
-    def _set(self, reg, bits):
-        self.regs[reg] = self.regs.get(reg, 0) | bits
-        self._bus()
-
-    def _clear(self, reg, bits):
-        self.regs[reg] = self.regs.get(reg, 0) & ~bits
-        self._bus()
-
-    def _bus(self):
-        lines = (self._level(4), self._level(2))
-        if lines != self.lines:          # the model only reacts to a change of the lines
-            self.lines = lines
-            self.board.i2c.update(*lines)
-
-    def _level(self, bit):
-        """Board.master_level("A", bit), from the registers directly."""
-        r = self.regs
-        if not r.get(PA_DIR, 0) >> bit & 1:                     # output: the latch
-            return r.get(PA_DATA, 0) >> bit & 1
-        b = self.board
+    # The byte routines only change PA_DIR and PA_DATA, so both are kept in local variables and
+    # written back at the end. After each change the I2C model is handed the two lines if they moved,
+    # as it would be through the register models.
+    def _inputs(self):
+        """(SCL, SDA) as they read while the pin is an input: LB / RB if held (they share the pins),
+        else the pulls (Board.master_level, from the registers directly)."""
+        r, b = self.regs, self.board
         mask, levels = b._ext.get("A") or b._driven("A")
-        if mask >> bit & 1:                                    # LB / RB share these pins
-            return levels >> bit & 1
-        if (r.get(0x61C, 0) | r.get(0x624, 0)) >> bit & 1:     # pull-up
-            return 1
-        return 0 if r.get(0x620, 0) >> bit & 1 else 1
+        up, down = r.get(PA_PU, 0) | r.get(0x624, 0), r.get(PA_PD, 0)
 
-    def _sda(self):
-        return self.board.level("A", 2)
+        def level(bit):
+            if mask >> bit & 1:
+                return levels >> bit & 1
+            return 1 if up >> bit & 1 or not down >> bit & 1 else 0
+        return level(4), level(2)
 
     def read_byte(self):
-        self.lines = None                # the firmware may have moved the lines since the last call
+        regs, i2c = self.regs, self.board.i2c
+        update = i2c.update
+        in_scl, in_sda = self._inputs()
         nack = self.m.reg("a0") & 0xFF
-        self.regs[0x530] = 1
-        self._set(PA_DIR, SDA)           # release SDA
-        self._set(PA_DIR, SCL)           # SCL high (the firmware waits here for clock stretching)
-        self._set(PA_DATA, SCL)
-        self._clear(PA_DIR, SCL)
-        b = self._sda()
-        self._clear(PA_DATA, SCL)
-        for _ in range(7):
-            self._set(PA_DATA, SCL)
-            b = b << 1 | self._sda()
-            self._clear(PA_DATA, SCL)
-        (self._set if nack else self._clear)(PA_DATA, SDA)
-        self._clear(PA_DIR, SDA)         # drive the ACK / NACK
-        self._set(PA_DATA, SCL)
-        self._clear(PA_DATA, SCL)
+        regs[0x530] = 1
+        d, data = regs.get(PA_DIR, 0), regs.get(PA_DATA, 0)
+        d |= SDA                         # release SDA
+        lines = (in_scl if d & SCL else data >> 4 & 1, in_sda)
+        update(*lines)
+        d |= SCL                         # SCL high (the firmware waits here for clock stretching)
+        if lines[0] != in_scl:
+            update(in_scl, in_sda)
+        data |= SCL
+        d &= ~SCL
+        if in_scl != 1:
+            update(1, in_sda)
+        b = in_sda & i2c.out
+        data &= ~SCL
+        update(0, in_sda)
+        for _ in range(7):               # SDA stays released: only the clock moves
+            update(1, in_sda)
+            b = b << 1 | in_sda & i2c.out
+            update(0, in_sda)
+        data = data | SDA if nack else data & ~SDA
+        d &= ~SDA                        # drive the ACK / NACK
+        sda = data >> 2 & 1
+        if sda != in_sda:
+            update(0, sda)
+        update(1, sda)
+        update(0, sda)
+        regs[PA_DIR], regs[PA_DATA] = d, data & ~SCL
         self.m.reg("a0", b & 0xFF)
 
     def write_byte(self):
-        self.lines = None
+        regs, i2c = self.regs, self.board.i2c
+        update = i2c.update
+        in_scl, in_sda = self._inputs()
         b = self.m.reg("a0") & 0xFF
-        self.regs[0x530] = 1
+        regs[0x530] = 1
+        d, data = regs.get(PA_DIR, 0), regs.get(PA_DATA, 0)
+        lines = None
+
+        def bus():
+            nonlocal lines
+            new = (in_scl if d & SCL else data >> 4 & 1, in_sda if d & SDA else data >> 2 & 1)
+            if new != lines:
+                lines = new
+                update(*new)
         for k in range(8):
-            (self._set if b >> (7 - k) & 1 else self._clear)(PA_DATA, SDA)
-            self._set(PA_DATA, SCL)
-            self._clear(PA_DATA, SCL)
-        self._set(PA_DIR, SDA)           # release SDA for the ACK
-        self._set(PA_DIR, SCL)
-        self._set(PA_DATA, SCL)
-        self._clear(PA_DIR, SCL)
-        self.m.w8(ACK_RESULT, self._sda())
-        self._clear(PA_DATA, SCL)
-        self._set(PA_DATA, SDA)
-        self._clear(PA_DIR, SDA)
+            data = data | SDA if b >> (7 - k) & 1 else data & ~SDA
+            bus()
+            data |= SCL
+            bus()
+            data &= ~SCL
+            bus()
+        d |= SDA                         # release SDA for the ACK
+        bus()
+        d |= SCL
+        bus()
+        data |= SCL
+        bus()
+        d &= ~SCL
+        bus()
+        self.m.w8(ACK_RESULT, in_sda & i2c.out)
+        data &= ~SCL
+        bus()
+        data |= SDA
+        bus()
+        d &= ~SDA
+        bus()
+        regs[PA_DIR], regs[PA_DATA] = d, data
         self.m.reg("a0", 0)
 
-    # lw / andi or ori / sw on each register, as the firmware does: through the register models, so
-    # a read of the data register gives the pin levels and every write reaches the board
-    def _rmw(self, reg, set_=0, clear=0):
-        sfr = self.sfr
-        sfr.write(reg, 4, (sfr.read(reg, 4, 0) | set_) & ~clear, 0)
-
+    # lw / andi or ori / sw on each register, as the firmware does. A read of the data register gives
+    # the pin levels and every write reaches the board (what the register models do for these four).
     def pins_read(self):
+        regs, board = self.regs, self.board
         both = SDA | SCL
-        self._rmw(PA_DATA, clear=both)
-        self._rmw(PA_PU, clear=both)
-        self._rmw(PA_PD, set_=both)
-        self._rmw(PA_DIR, set_=both)
+        regs[PA_DATA] = board.read_port("A") & ~both
+        board.wrote("A")
+        regs[PA_PU] = regs.get(PA_PU, 0) & ~both
+        board.wrote("A")
+        regs[PA_PD] = regs.get(PA_PD, 0) | both
+        board.wrote("A")
+        regs[PA_DIR] = regs.get(PA_DIR, 0) | both
+        board.wrote("A")
 
     def pins_bus(self):
+        regs, board = self.regs, self.board
         both = SDA | SCL
-        self._rmw(PA_DATA, set_=both)
-        self._rmw(PA_PU, set_=both)
-        self._rmw(PA_PD, clear=both)
-        self._rmw(PA_DIR, clear=both)
+        regs[PA_DATA] = board.read_port("A") | both
+        board.wrote("A")
+        regs[PA_PU] = regs.get(PA_PU, 0) | both
+        board.wrote("A")
+        regs[PA_PD] = regs.get(PA_PD, 0) & ~both
+        board.wrote("A")
+        regs[PA_DIR] = regs.get(PA_DIR, 0) & ~both
+        board.wrote("A")

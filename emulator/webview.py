@@ -29,6 +29,9 @@ WEB = (Path(sys._MEIPASS) / "web") if FROZEN else HERE / "web"
 from manba import Manba  # noqa: E402
 from screen import Screen  # noqa: E402
 
+STEP_MS = 10                     # controller time per pass of the emulation thread
+SCREEN_S = 0.033                 # the screen is looked at this often; the LEDs after every pass
+
 TYPES = {".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".glb": "model/gltf-binary",
          ".png": "image/png", ".css": "text/css", ".ico": "image/x-icon"}
 
@@ -41,6 +44,9 @@ class Sim:
         self.inputs = {"buttons": [], "axes": {}, "params": {}}
         self.frame = {}
         self.frame_id = 0
+        self.screen = (0, "")        # (number, picture as a data URL): a new number when the picture changes
+        self.screen_raw = None
+        self.screen_at = 0.0
         self.seen = None             # when the page last asked for a frame
         self.bye = None              # when the page said it was closing (it may be a reload)
         self.error = None            # the last error in the emulation thread, shown on the page
@@ -94,37 +100,47 @@ class Sim:
             self.usb = usb
 
     def loop(self):
-        last_shot = 0
-        last = time.perf_counter()
+        """A pass every STEP_MS, on a fixed timetable: a late pass does not make the next ones late."""
+        step = STEP_MS / 1000
+        due = since = time.perf_counter()
+        passes = 0
         while self.running:
-            t0 = time.perf_counter()
             with self.lock:
                 try:                          # the thread must outlive any error, or the page freezes
                     self.apply()
-                    for _ in range(2):
-                        self.e.run_ms(10)
-                        self.scr.update()
-                    if time.perf_counter() - last_shot > 0.033:
-                        self.snapshot()
-                        last_shot = time.perf_counter()
+                    self.e.run_ms(STEP_MS)
+                    self.scr.update()
+                    self.snapshot()
                 except Exception:  # noqa: BLE001
                     self.error = traceback.format_exc().strip().splitlines()[-1]
                     traceback.print_exc()
                     time.sleep(0.5)
-            time.sleep(max(0.0, 0.02 - (time.perf_counter() - t0)))     # no faster than real time
             now = time.perf_counter()
-            self.speed = 0.9 * self.speed + 0.1 * (0.02 / max(now - last, 1e-3))   # 1.0 = real time
-            last = now
+            passes += 1
+            if now - since >= 0.5:            # 1.0 = real time
+                self.speed, since, passes = passes * step / (now - since), now, 0
+            due = max(due + step, now - 0.1)  # far behind (a slow computer): go on from here, no catching up
+            time.sleep(max(0.0, due - now))   # no faster than real time
 
     def snapshot(self):
+        """What the page shows. The LEDs and the status after every pass (they cost nothing); the
+        screen at most 30 times a second, and its picture is only made again when it changed."""
         e = self.e
-        buf = io.BytesIO()
-        self.scr.render().save(buf, "JPEG", quality=88)
+        now = time.perf_counter()
+        if now - self.screen_at > SCREEN_S:
+            self.screen_at = now
+            picture = self.scr.render()
+            raw = picture.tobytes()
+            if raw != self.screen_raw:
+                buf = io.BytesIO()
+                picture.save(buf, "JPEG", quality=88)
+                self.screen_raw = raw
+                self.screen = (self.screen[0] + 1, "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode())
         f = e.screen_frames[-1] if e.screen_frames else bytes(21)
         x = e.xinput() if self.usb else None
         self.frame_id += 1
         self.frame = {"id": self.frame_id, "t": e.now, "leds": e.leds, "page": self.scr.page,
-                      "speed": round(self.speed, 2), "screen": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
+                      "speed": round(self.speed, 2),
                       "status": {"battery": f[2], "charging": f[3] in (2, 4), "menu_open": bool(f[19] & 1)},
                       "pc": dict(x, buttons=sorted(x["buttons"])) if x else None,
                       "updater": Path(self.updater).name if self.updater else "stock V2.21",
@@ -142,6 +158,8 @@ def model_path(arg):
 
 def serve(sim, model, port):
     class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"         # the page asks for a frame 60 times a second: keep its connection
+
         def log_message(self, *a):
             pass
 
@@ -160,6 +178,8 @@ def serve(sim, model, port):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if code != 200:                   # a refused request may not have been read to its end
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
 
@@ -167,9 +187,13 @@ def serve(sim, model, port):
             if not self.ours():
                 return self.send(b"forbidden", "text/plain", 403)
             path = self.path.split("?")[0]
-            if path == "/frame":
+            if path == "/frame":                      # ?screen=N: the page has screen picture N already
                 sim.seen, sim.bye = time.time(), None
-                return self.send(json.dumps(sim.frame).encode())
+                number, picture = sim.screen
+                frame = dict(sim.frame, screen_id=number)
+                if f"screen={number}" not in self.path.split("?")[1:]:
+                    frame["screen"] = picture
+                return self.send(json.dumps(frame).encode())
             if path == "/events":                     # the event log after ?since=N
                 try:
                     since = int(self.path.split("since=")[1]) if "since=" in self.path else 0
