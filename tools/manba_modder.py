@@ -372,7 +372,7 @@ def show_in_folder(path):
     subprocess.Popen(["explorer", "/select,", str(Path(path))])
 
 
-EMULATOR_EXE = "ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe"
+EMULATOR_EXE = "ManbaEmulator.exe"
 
 
 def emulator_command(updater):

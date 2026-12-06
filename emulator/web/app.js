@@ -88,7 +88,7 @@ new GLTFLoader().load("model.glb", (g) => {
   // no model: show the screen flat
   $("flat").style.display = "flex";
   $("view").style.display = "none";
-  $("hint").textContent = "No 3D model found: showing the screen only. Put manba_model.glb next to the emulator for the 3D view.";
+  $("hint").textContent = "No 3D model found: showing the screen only. The 3D view needs web/model.glb.";
 });
 
 const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);

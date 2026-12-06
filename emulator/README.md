@@ -19,7 +19,7 @@ e.screen_frames[-1]                           # the last status frame sent to th
 
 ## Release exe
 
-`*_Emulator_EXPERIMENTAL.exe` (in the release zip, next to the tool) is `live.py` built with
+`ManbaEmulator.exe` (in the release zip, next to the tool) is `live.py` built with
 PyInstaller (`tools\release.spec`). Run it for the stock firmware, drop an updater on it, or pick
 "When done: Open in the emulator" in the tool. `--check` boots without a window and exits 0 if it
 ran. `no_cfg.py` turns off Control Flow Guard in the built exe, otherwise Unicorn's generated code
@@ -47,7 +47,7 @@ can't run.
   timing (1 ms turbo, stick filtering).
 * Closing the page or Quit stops the emulator. `--tk` gives the plain window.
 
-The model (`web/model.glb`, or `manba_model.glb` next to the .exe) is not in the repository; without
+The model (`web/model.glb`; in a release `_internal\web\model.glb`) is not in the repository; without
 it the screen shows flat. `web/rig.json` says where the screen, buttons and LEDs are
 (`web/make_rig.py` makes it). three.js 0.160 is in `web/vendor` (MIT).
 

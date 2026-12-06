@@ -1,6 +1,6 @@
 name: Build modder
 
-# Builds the release folder (ManbaOne_V2.21_Modder_EXPERIMENTAL.exe, ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe
+# Builds the release folder (ManbaModder.exe, ManbaEmulator.exe
 # and the files they share, tools/release.spec) from this repository on GitHub and checks both
 # programs. On a v* tag a zip of the folder is attached to that release (unsigned).
 
@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           '{"macro_passthrough": true}' | Set-Content pt.json
-          $p = Start-Process dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaOne_V2.21_Modder_EXPERIMENTAL.exe -ArgumentList "--settings pt.json --out pt.exe" -Wait -PassThru
+          $p = Start-Process dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaModder.exe -ArgumentList "--settings pt.json --out pt.exe" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "build failed" }
           $sha = (Get-FileHash pt.exe -Algorithm SHA256).Hash.ToLower()
           if ($sha -ne "9c19f2679f1273b1cb416eed27b50fe7a1ffebec8235f9ef256303351c5e0e21") { throw "unexpected $sha" }
@@ -51,7 +51,7 @@ jobs:
       - name: Let Unicorn's JIT run in the emulator (clear Control Flow Guard) and check it boots the firmware
         shell: pwsh
         run: |
-          $exe = "dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe"
+          $exe = "dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaEmulator.exe"
           python emulator/no_cfg.py $exe
           $p = Start-Process $exe -ArgumentList "--check" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "emulator check failed: $($p.ExitCode)" }
