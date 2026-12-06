@@ -9,8 +9,10 @@
 # Then: python emulator\no_cfg.py on the emulator .exe (see no_cfg.py).
 
 import os
+import re
 
 from PyInstaller.utils.hooks import collect_dynamic_libs
+from PyInstaller.utils.win32 import versioninfo as vi
 
 REPO = os.path.dirname(SPECPATH)
 FOLDER = "ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL"
@@ -31,11 +33,32 @@ emulator = Analysis([os.path.join(REPO, "emulator", "live.py")], pathex=PATHS,
                     hiddenimports=HIDDEN + ["manba_modder", "mods", "firmware_tool", "webview"], excludes=EXCLUDED)
 # only the page: the 3D model is not in the repository (a release gets it as _internal/web/model.glb)
 SKIPPED = ("web/model.glb", "web/make_rig.py", ".pyc", "Lorem ipsum.txt")
+# parts of Tcl/Tk no window here uses: time zones, translations, sample pictures, test and http packages
+UNUSED_TK = ("_tcl_data/tzdata/", "_tcl_data/msgs/", "_tk_data/msgs/", "_tk_data/images/",
+             "tcl8/8.5/tcltest", "tcl8/8.6/http")
 for analysis in (tool, emulator):
-    analysis.datas = [d for d in analysis.datas if not d[0].replace("\\", "/").endswith(SKIPPED)]
+    analysis.datas = [d for d in analysis.datas if not d[0].replace("\\", "/").endswith(SKIPPED)
+                      and not d[0].replace("\\", "/").startswith(UNUSED_TK)]
+
+VERSION = re.search(r'^VERSION = "([\d.]+)"', open(os.path.join(REPO, "tools", "manba_modder.py"), encoding="utf-8").read(),
+                    re.M).group(1)
+
+
+def properties(name, description):
+    """What Windows shows for the .exe (Properties, Task Manager)."""
+    numbers = tuple(int(n) for n in VERSION.split(".")) + (0,)
+    strings = {"FileDescription": description, "ProductName": "Manba One V2 mod tools (EXPERIMENTAL)",
+               "FileVersion": VERSION, "ProductVersion": VERSION, "OriginalFilename": name + ".exe",
+               "InternalName": name, "LegalCopyright": "MIT License, github.com/eried/ManbaOneV2"}
+    return vi.VSVersionInfo(
+        ffi=vi.FixedFileInfo(filevers=numbers, prodvers=numbers),
+        kids=[vi.StringFileInfo([vi.StringTable("040904B0", [vi.StringStruct(k, v) for k, v in strings.items()])]),
+              vi.VarFileInfo([vi.VarStruct("Translation", [0x0409, 1200])])])
+
 
 programs = []
-for name, analysis in (("ManbaModder", tool), ("ManbaEmulator", emulator)):
+for name, analysis, description in (("ManbaModder", tool, "Manba One V2 Tool"),
+                                    ("ManbaEmulator", emulator, "Manba One V2 emulator")):
     programs.append(EXE(PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True, name=name,
-                        console=False, icon=ICON))
+                        console=False, icon=ICON, version=properties(name, description)))
 COLLECT(*programs, tool.binaries, tool.datas, emulator.binaries, emulator.datas, name=FOLDER)

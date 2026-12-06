@@ -43,7 +43,7 @@ can't run.
   writes `rig.json` when started with `--edit-points`.
 * The LEDs update after every 10 ms of controller time. The view is only drawn again when something
   in it changes.
-* "Low CPU" runs half the firmware instructions per millisecond: about half the CPU, less exact
+* "Low CPU" runs half the firmware instructions per millisecond: about a third less CPU, less exact
   timing (1 ms turbo, stick filtering).
 * Closing the page or Quit stops the emulator. `--tk` gives the plain window.
 
