@@ -31,7 +31,7 @@
 
 ## Modder
 
-`ManbaOne_V2.21_Modder_EXPERIMENTAL.exe` from the release zip, or `python tools\manba_modder.py`.
+`ManbaModder.exe` from the release zip, or `python tools\manba_modder.py`.
 
 | Option | Stock | Where (V2.21) |
 | --- | --- | --- |

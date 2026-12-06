@@ -21,7 +21,7 @@ Release folder: the tool and the emulator `.exe`, the files they share and the s
 
 ```powershell
 python -m PyInstaller tools\release.spec
-python emulator\no_cfg.py dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaOne_V2.21_Emulator_EXPERIMENTAL.exe
+python emulator\no_cfg.py dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\ManbaEmulator.exe
 ```
 
 ## Emulator

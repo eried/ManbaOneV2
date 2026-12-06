@@ -5,7 +5,8 @@ browser gamepad), the keyboard or its panel.
     python emulator/webview.py [updater.exe] [--model controller.glb] [--port 8765] [--no-browser]
 
 Everything stays on this computer: the page talks to http://127.0.0.1 only. The model is looked
-for at --model, emulator/web/model.glb, or manba_model.glb next to the emulator .exe.
+for at --model, web/model.glb (emulator/web in the repository, _internal/web in a release), or
+manba_model.glb next to the emulator .exe.
 """
 
 import argparse
