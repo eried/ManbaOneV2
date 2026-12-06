@@ -18,6 +18,11 @@ CMD = {0x01: "LED settings", 0x02: "rumble strength", 0x04: "turbo", 0x05: "butt
        0x07: "trigger response", 0x08: "macro", 0x09: "USB mode", 0x0A: "controller mode", 0x0B: "calibration",
        0x0C: "battery level", 0x0D: "menu", 0x0E: "settings", 0xF0: "power off", 0xFF: "factory reset"}
 LED_MODE = {0: "off", 1: "always on", 2: "breathing"}
+# cmd 05: 0x10, then what each of these 16 buttons sends (a code below), then 16 zero bytes
+MAP_BUTTONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Down", "Up", "Right", "Left", "LS", "RS", "Back", "Start"]
+MAP_CODES = {0x01: "A", 0x02: "B", 0x03: "X", 0x04: "Y", 0x05: "LB", 0x06: "RB", 0x07: "LT", 0x08: "RT",
+             0x09: "Back", 0x0A: "Start", 0x0B: "LS", 0x0C: "RS", 0x0D: "Down", 0x0E: "Up", 0x0F: "Right",
+             0x10: "Left", 0x11: "Home", 0x5D: "Back", 0x5E: "Start"}
 
 
 class Monitor:
@@ -61,6 +66,18 @@ class Monitor:
             text = "menu " + ("open: buttons stay off the PC" if payload[0] == 0xAA else "closed")
         elif cmd == 0x08 and payload:
             text = f"macro for M{payload[0] + 1} saved ({len(payload) - 1} bytes)"
+        elif cmd == 0x05 and len(payload) >= 17:
+            changed = [f"{name} sends {MAP_CODES.get(code, f'{code:02x}')}"
+                       for name, code in zip(MAP_BUTTONS, payload[1:17]) if MAP_CODES.get(code) != name]
+            text = "button mapping: " + (", ".join(changed) or "none")
+        elif cmd == 0x06 and len(payload) >= 14:
+            text = "stick response: " + ", ".join(
+                f"{side} dead zone {payload[k]}%, outer {payload[k + 1]}%, "
+                + ("its own curve" if payload[k + 6] & 8 else "the firmware's curve")
+                for side, k in (("left", 0), ("right", 7)))
+        elif cmd == 0x07 and len(payload) >= 14:
+            text = "trigger response: " + ", ".join(f"{side} {payload[k]}% to {payload[k + 1]}%"
+                                                    for side, k in (("LT", 0), ("RT", 7)))
         self.add("screen", "screen sends " + text)
 
     # ------------------------------------------------------------------ once per emulated ms

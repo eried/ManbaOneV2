@@ -10,11 +10,19 @@ Mode and Settings, then Display, More and Help. D-pad moves, + (Start) picks, - 
 
 What each menu entry sends is the protocol as the main firmware reads it; the exact values the real
 screen uses are not captured yet [I].
+
+Settings (Button mapping, Joystick, Trigger) and Mode: the commands are the firmware's own, each
+byte checked by sending it to the running firmware and reading the XInput report. How the real
+pages look, their steps and limits, and what a "Config" holds are not known [I]: here a Config is
+a set of the Settings (vibration, mapping, sticks, triggers) that the screen keeps and sends when
+it is picked.
 """
 
 import math
 
 from PIL import Image, ImageDraw, ImageFont
+
+from monitor import MAP_BUTTONS, MAP_CODES
 
 W, H = 320, 240
 BG, FG, DIM, ACCENT, TEAL = "#101216", "#e8e8e8", "#7a7f88", "#f0a020", "#5fb8a8"
@@ -29,9 +37,29 @@ USB_POWER = (2, 4)               # status byte 3 with USB power in: 2 charging, 
 OFF_MS = 2000                    # "Switching off" shown before the screen sends power off [I: not timed]
 SEND_GAP_MS = 10
 
+# cmd 05, button mapping (monitor.py): the 16 buttons in the record's order, then Home as a target
+MAP_TARGETS = [(MAP_CODES[code], code) for code in (1, 2, 3, 4, 5, 6, 7, 8, 0x0D, 0x0E, 0x0F, 0x10, 0x0B, 0x0C,
+                                                    0x5D, 0x5E, 0x11)]
+# cmd 06, per stick: inner dead zone %, outer dead zone %, two curve knots (x, y of 255), flags
+# (bit 3: use these knots; clear: the firmware's own curve). Past these limits the firmware's math
+# wraps around (inner 90 or outer 50 give small values at full tilt).
+CURVES = [("Default", None), ("Linear", (0x55, 0x55, 0xAA, 0xAA)), ("Precise", (0x55, 0x2B, 0xAA, 0x80)),
+          ("Quick", (0x55, 0x80, 0xAA, 0xD5))]      # the names and the last two curves are made up [I]
+STICK_INNER_MAX, STICK_OUTER_MAX = 50, 40
+# cmd 07, per trigger: where it starts %, where it is fully pressed %, then 55 55 aa aa 00.
+# 10 and 94 are what the firmware starts with (it keeps them as 2 x start and 2 x (100 - end)).
+TRIGGER_START, TRIGGER_END = 10, 94
+CONFIGS = ["Config 1", "Config 2", "Config 3", "Switch"]
+
+
+def new_config():
+    return {"rumble": 3, "map": list(range(16)),                      # each button sends itself
+            "sticks": [{"inner": 0, "outer": 0, "curve": 0} for _ in range(2)],
+            "triggers": [{"start": TRIGGER_START, "end": TRIGGER_END} for _ in range(2)]}
+
 # status frame byte 14 (hat): up 02, down 01, left 08, right 04, home 10, capture 20; byte 13: back 04, start 08
 KEYS = {"up": (14, 0x02), "down": (14, 0x01), "left": (14, 0x08), "right": (14, 0x04), "home": (14, 0x10),
-        "back": (13, 0x04), "start": (13, 0x08), "a": (12, 0x01), "b": (12, 0x02)}
+        "back": (13, 0x04), "start": (13, 0x08), "a": (12, 0x01), "b": (12, 0x02), "x": (12, 0x08)}
 
 
 def _font(size, bold=False):
@@ -57,7 +85,8 @@ class Screen:
         self.frame = bytes(21)
         self.seen = 0
         self.led = {"mode": 1, "color": 7, "brightness": 100}     # Always on, multicolor, 100 %
-        self.rumble = 3                                            # of 5
+        self.configs = [new_config() for _ in CONFIGS]            # kept by the screen [I]
+        self.config = 0
         self.calibrating = False
         self.sent = []                                             # (time, cmd, payload) for the log
         self.f_small, self.f_mid, self.f_big = _font(13), _font(17, True), _font(22, True)
@@ -90,6 +119,76 @@ class Screen:
     def send_rumble(self):
         pct = self.rumble * 20
         self.send(0x02, [pct, pct, 0, 0, 0, 0])
+
+    @property
+    def cfg(self):
+        return self.configs[self.config]
+
+    @property
+    def rumble(self):                                              # of 5
+        return self.cfg["rumble"]
+
+    @rumble.setter
+    def rumble(self, level):
+        self.cfg["rumble"] = level
+
+    def send_mapping(self):
+        self.send(0x05, [0x10] + [MAP_TARGETS[k][1] for k in self.cfg["map"]] + [0] * 16)
+
+    def send_sticks(self):
+        out = []
+        for stick in self.cfg["sticks"]:
+            knots = CURVES[stick["curve"]][1]
+            out += [stick["inner"], stick["outer"], *(knots or CURVES[1][1]), 8 if knots else 0]
+        self.send(0x06, out)
+
+    def send_triggers(self):
+        out = []
+        for trigger in self.cfg["triggers"]:
+            out += [trigger["start"], trigger["end"], 0x55, 0x55, 0xAA, 0xAA, 0]
+        self.send(0x07, out)
+
+    def send_config(self):
+        """All the Settings of the current Config, as when it is picked."""
+        self.send_rumble()
+        self.send_mapping()
+        self.send_sticks()
+        self.send_triggers()
+
+    # ------------------------------------------------------------------ the Settings pages
+    def rows(self, page):
+        """(label, value) of each line of a Settings page."""
+        c = self.cfg
+        if page == "Button mapping":
+            return [(name, MAP_TARGETS[c["map"][k]][0]) for k, name in enumerate(MAP_BUTTONS)]
+        if page == "Joystick":
+            return [row for side, stick in zip(("Left", "Right"), c["sticks"]) for row in (
+                (f"{side} dead zone", f"{stick['inner']}%"), (f"{side} outer dead zone", f"{stick['outer']}%"),
+                (f"{side} response", CURVES[stick["curve"]][0]))]
+        return [row for side, trigger in zip(("LT", "RT"), c["triggers"]) for row in (
+            (f"{side} starts at", f"{trigger['start']}%"), (f"{side} fully pressed at", f"{trigger['end']}%"))]
+
+    def change_row(self, page, row, step):
+        c = self.cfg
+        if page == "Button mapping":
+            c["map"][row] = (c["map"][row] + step) % len(MAP_TARGETS)
+            self.send_mapping()
+        elif page == "Joystick":
+            stick, what = c["sticks"][row // 3], row % 3
+            if what == 0:
+                stick["inner"] = max(0, min(STICK_INNER_MAX, stick["inner"] + 5 * step))
+            elif what == 1:
+                stick["outer"] = max(0, min(STICK_OUTER_MAX, stick["outer"] + 5 * step))
+            else:
+                stick["curve"] = (stick["curve"] + step) % len(CURVES)
+            self.send_sticks()
+        else:
+            trigger = c["triggers"][row // 2]
+            if row % 2 == 0:
+                trigger["start"] = max(0, min(trigger["end"] - 10, trigger["start"] + 5 * step))
+            else:
+                trigger["end"] = max(trigger["start"] + 10, min(100, trigger["end"] + 5 * step))
+            self.send_triggers()
 
     # ------------------------------------------------------------------ per tick
     def update(self):
@@ -139,7 +238,7 @@ class Screen:
                 self.open_menu()
         else:
             self.home_since = None
-        for k in ("up", "down", "left", "right", "start", "back"):
+        for k in ("up", "down", "left", "right", "start", "back", "x"):
             if k in new:
                 self.key(k)
         if "home" in new and self.page != "home" and self.page != "boot":
@@ -163,13 +262,20 @@ class Screen:
             3: {"up": 1, "right": 4}, 4: {"up": 2, "left": 3, "right": 5}, 5: {"up": 2, "left": 4}}
     LISTS = {
         "Pairing": ["PC", "Switch", "Android", "TV", "Phone"],
-        "Mode": ["Config 1", "Config 2", "Config 3", "Switch"],
+        "Mode": CONFIGS,
         "Settings": ["Vibration", "Button mapping", "Joystick", "Trigger"],
         "Display": ["Brightness", "LED Colors", "LED Modes"],
         "More": ["Language", "Calibrate sticks", "Button test"],
     }
+    ROW_PAGES = ("Button mapping", "Joystick", "Trigger")
+    VISIBLE_ROWS = 6
 
     def key(self, k):
+        if k == "x":                                           # Reset, on a Config's page
+            if self.page in CONFIGS:
+                self.configs[self.config] = new_config()
+                self.send_config()
+            return
         if self.page == "menu":
             if k in ("up", "down", "left", "right"):
                 self.sel = self.GRID[self.sel].get(k, self.sel)
@@ -194,6 +300,15 @@ class Screen:
         if self.page in ("Brightness", "LED Colors", "LED Modes", "Vibration"):
             self.adjust(k)
             return
+        if self.page in self.ROW_PAGES:
+            n = len(self.rows(self.page))
+            if k in ("up", "down"):
+                self.sel = (self.sel + (1 if k == "down" else -1)) % n
+            elif k in ("left", "right"):
+                self.change_row(self.page, self.sel, 1 if k == "right" else -1)
+            elif k == "back":
+                self.back()
+            return
         if k == "back":                                        # Help, Button test, not emulated pages
             if self.page == "Calibrate sticks" and self.calibrating:
                 self.send(0x0B, [0, 0])                        # end calibration
@@ -215,11 +330,13 @@ class Screen:
             mode = self.LISTS["Pairing"].index(item) + 1       # [I] the real numbering is not captured
             self.send(0x0A, [mode, 0xAA])
             self.page, self.note = "Pairing...", f"Pairing as {item}"
-        elif item in ("Brightness", "LED Colors", "LED Modes", "Vibration", "Calibrate sticks", "Button test"):
+        elif group == "Mode":                                  # picking a Config sends its Settings
+            self.config = CONFIGS.index(item)
+            self.send_config()
+            self.page = item
+        else:
             self.page = item
             self.sel = {"LED Colors": self.led["color"], "LED Modes": self.led["mode"]}.get(item, 0)
-        else:                                                   # the real page's title, its content not drawn
-            self.page, self.note = item, "Not emulated yet"
 
     def adjust(self, k):
         p = self.page
@@ -283,8 +400,8 @@ class Screen:
             d.text((x0, 206), msg, fill=DIM, font=self.f_small)
             self.home_icon(d, x0 + d.textlength("Press ", font=self.f_small) + 9, 214)
             return im
-        # Config 1 / 2 also offer Reset in the header [I: the real screen shows it only sometimes]
-        self.menu_header(d, "Menu" if self.page == "menu" else self.page, reset=self.page in ("Config 1", "Config 2"))
+        # a Config's page also offers Reset in the header [I: the real screen shows it only sometimes]
+        self.menu_header(d, "Menu" if self.page == "menu" else self.page, reset=self.page in CONFIGS)
         if self.page == "menu":                                  # as in photos of the real menu
             boxes = [(14, 42, 306, 74), (14, 82, 156, 176), (164, 82, 306, 176)]
             for k, (name, box) in enumerate(zip(self.MAIN[:3], boxes)):
@@ -317,6 +434,9 @@ class Screen:
                 on = k == self.sel
                 d.rounded_rectangle((16, y, 304, y + 26), 8, fill=ACCENT if on else "#20242b")
                 d.text((28, y + 3), item, fill="#101216" if on else FG, font=self.f_small)
+                if self.page == "Mode" and k == self.config:
+                    d.text((292 - d.textlength("in use", font=self.f_small), y + 3), "in use",
+                           fill="#101216" if on else GOLD, font=self.f_small)
         elif self.page == "Brightness":
             self.bar(d, self.led["brightness"] / 100, f"{self.led['brightness']}%")
         elif self.page == "Vibration":
@@ -351,6 +471,38 @@ class Screen:
         elif self.page == "Calibrate sticks":
             d.text((16, 80), "Calibrating: move both sticks around, then press +" if self.calibrating
                    else "Press + to start", fill=FG, font=self.f_small)
+        elif self.page in self.ROW_PAGES:
+            rows = self.rows(self.page)
+            first = max(0, min(self.sel - self.VISIBLE_ROWS // 2, len(rows) - self.VISIBLE_ROWS))
+            for k, (label, value) in enumerate(rows[first:first + self.VISIBLE_ROWS], first):
+                y = 44 + 31 * (k - first)
+                on = k == self.sel
+                d.rounded_rectangle((16, y, 304, y + 27), 8, fill=ACCENT if on else "#20242b")
+                ink = "#101216" if on else FG
+                d.text((28, y + 4), label, fill=ink, font=self.f_small)
+                value = f"< {value} >" if on else value
+                d.text((292 - d.textlength(value, font=self.f_small), y + 4), value, fill=ink, font=self.f_small)
+            if len(rows) > self.VISIBLE_ROWS:                    # where this window is in the list
+                top = 44 + 182 * first / len(rows)
+                d.rounded_rectangle((308, top, 311, top + 182 * self.VISIBLE_ROWS / len(rows)), 2, fill=DIM)
+        elif self.page in CONFIGS:
+            c = self.cfg
+            changed = sum(1 for k, target in enumerate(c["map"]) if target != k)
+            lines = [f"Vibration  {c['rumble']} of 5",
+                     f"Button mapping  {changed} changed" if changed else "Button mapping  none",
+                     "Joystick  " + "   ".join(f"{side} {s['inner']}% / {s['outer']}% {CURVES[s['curve']][0]}"
+                                               for side, s in zip("LR", c["sticks"])),
+                     "Trigger  " + "   ".join(f"{side} {t['start']}-{t['end']}%"
+                                              for side, t in zip(("LT", "RT"), c["triggers"]))]
+            d.text((16, 46), "In use", fill=GOLD, font=self.f_mid)
+            for k, line in enumerate(lines):
+                d.text((16, 78 + 24 * k), line, fill=FG, font=self.f_small)
+            d.text((16, 190), "Change these in Settings. X puts them back.", fill=DIM, font=self.f_small)
+        elif self.page == "Language":
+            d.rounded_rectangle((16, 62, 304, 88), 8, fill=ACCENT)
+            d.text((28, 65), "English", fill="#101216", font=self.f_small)
+            d.text((16, 104), "The real screen has five languages, as pictures", fill=DIM, font=self.f_small)
+            d.text((16, 122), "in its own firmware. Only English is rebuilt here.", fill=DIM, font=self.f_small)
         else:
             d.text((16, 80), getattr(self, "note", ""), fill=DIM, font=self.f_small)
         return im

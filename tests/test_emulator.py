@@ -158,6 +158,74 @@ class RebuiltScreen(unittest.TestCase):
         self.assertEqual(scr.page, "home")
         self.assertEqual(e.screen_frames[-1][19] & 1, 0)
 
+    def test_settings_pages_change_what_the_pc_gets(self):
+        """Button mapping, Joystick and Trigger send the firmware's own commands; a Config is the
+        set of them, sent when it is picked."""
+        from manba import Manba
+        from screen import Screen
+        e = Manba(slice_instr=10000)
+        e.boot()
+        scr = Screen(e)
+
+        def run(ms):
+            for _ in range(ms // 10):
+                e.run_ms(10)
+                scr.update()
+
+        def tap(*keys):
+            for key in keys:
+                e.press(key)
+                run(60)
+                e.release()
+                run(60)
+
+        def menu():
+            e.press("home")
+            run(3200)
+            e.release()
+            run(60)
+            self.assertEqual(scr.page, "menu")
+
+        def pc(*buttons, **axes):
+            e.press(*buttons)
+            e.set_axes(**axes)
+            run(150)
+            x = e.xinput()
+            e.release()
+            e.set_axes(**{k: 0 for k in axes})
+            run(60)
+            return x
+        run(2000)
+        e.usb_connect("xinput")
+        menu()
+        tap("down", "right", "start")                                   # Settings
+        tap("down", "start", "right", "back")                           # Button mapping: A sends B
+        tap("down", "start", "right", "right", "right", "right", "back")    # Joystick: left dead zone 20%
+        tap("down", "start", "right", "right", "right", "right", "back")    # Trigger: LT starts at 30%
+        self.assertEqual(scr.page, "Settings")
+        tap("home")
+        self.assertEqual(pc("a")["buttons"], {"b"})
+        self.assertEqual(pc("b")["buttons"], {"b"})
+        self.assertEqual(pc(lx=0.1)["lx"], 0)
+        self.assertGreater(pc(lx=1)["lx"], 30000)
+        self.assertEqual(pc(lt=0.2)["lt"], 0)
+        self.assertEqual(pc(lt=1)["lt"], 255)
+        self.assertTrue([ev for ev in e.events if "button mapping: A sends B" in ev[2]])
+        menu()
+        tap("down", "start", "down", "start")                           # Mode, Config 2: nothing changed there
+        self.assertEqual((scr.page, scr.config), ("Config 2", 1))
+        tap("home")
+        self.assertEqual(pc("a")["buttons"], {"a"})
+        self.assertGreater(pc(lx=0.1)["lx"], 2000)
+        self.assertGreater(pc(lt=0.2)["lt"], 20)
+        menu()
+        tap("down", "start", "start", "x")                              # Config 1 again, then Reset
+        self.assertEqual((scr.page, scr.config), ("Config 1", 0))
+        tap("home")
+        self.assertEqual(pc("a")["buttons"], {"a"})
+        self.assertIsNone(e.crashed)
+        self.assertFalse([ev for ev in e.events if ev[1] in ("crash", "stuck")])
+
 
 @unittest.skipUnless(HAVE_UNICORN, "needs unicorn")
 class ModdedFirmware(unittest.TestCase):

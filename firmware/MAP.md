@@ -241,7 +241,7 @@ located by pattern, as in `tools/patches.py`.
 | 0x465 | 10 | turbo record (cmd 04); default 0x1004e3d0 = `0d 08 00…` |
 | 0x473 | 0x21 | button mapping (cmd 05) at `0x112d4`; default 0x1004e420 = `10 01 02 03 04 05 06 07 08 0d 0e 0f 10 0b 0c 5d 5e` |
 | 0x494 | 0xf | stick response (cmd 06) at `0x11284`; default 0x1004e3e0 = `0e 00 00 55 55 aa aa 00 00 00 55 55 aa aa 00` |
-| 0x4a3 | 0xf | cmd 07 record at `0x1135c` (deadzone %-style; default 0x1004e3f0 = `0e 14 0c 55 55 aa aa 00 14 0c 55 55 aa aa 00`), probably triggers [I] |
+| 0x4a3 | 0xf | trigger response (cmd 07) at `0x1135c`; default 0x1004e3f0 = `0e 14 0c 55 55 aa aa 00 14 0c 55 55 aa aa 00` |
 | 0x4b2 | 13 | 12 bytes → 0x17db4 if byte 0 == 0x0c |
 | 0x4bf / 0x4c0 | 9 / 0x1f | "Update-" record / 0x10c00 block |
 | 0x500 | 4 | `0x115f8`: [0] last frame byte 2, [1] LED mode, [2] saved controller mode, [3] mapping flag |
@@ -278,9 +278,9 @@ located by pattern, as in `tools/patches.py`.
 | 01 | 7 | **LED settings**: p0 → mode `0x115f9` (0 off, 1 static, 2 effect); p1-p6 → `0x1136d..72` (R, G, B, ?, ?, brightness). Saved at cfg 0x44c and 0x500 |
 | 02 | 6 | rumble strengths p0-p3 (%), p4p5 = test duration; cfg 0x440 |
 | 04 | 7 | turbo: p0 speed → 0x111e6, p1-p3 → turbo_mask, p4-p6 → turbo_mask2; cfg 0x465 |
-| 05 | 0x21 | button mapping (16 entries compared with the defaults); cfg 0x473; sets `0x115fb=1` |
-| 06 | 14 | stick response, 2 × 7 bytes → 0x11285; cfg 0x494 |
-| 07 | 14 | second deadzone/curve record (bytes 1/8 ×2, bytes 2/9 → (100-x)×2) → 0x1135d; cfg 0x4a3 |
+| 05 | 0x21 | button mapping: `10`, then what each of A, B, X, Y, LB, RB, LT, RT, Down, Up, Right, Left, LS, RS, Back, Start sends (01 A, 02 B, 03 X, 04 Y, 05 LB, 06 RB, 07 LT, 08 RT, 09 or 5d Back, 0a or 5e Start, 0b LS, 0c RS, 0d Down, 0e Up, 0f Right, 10 Left, 11 Home; 12 and 13 send nothing), then 16 bytes (zero; not probed). RAM keeps 0 for an entry equal to its default. A code outside the table stops every button. cfg 0x473; sets `0x115fb=1` [C: emulator] |
+| 06 | 14 | stick response, 2 × 7 bytes → 0x11285 (left, right): inner dead zone %, outer dead zone %, curve knots x1 y1 x2 y2 (of 255), flags (bit 3: use the knots; clear: the preset curve). Inner 90 or outer 50 wrap around at full tilt. cfg 0x494 [C: emulator] |
+| 07 | 14 | trigger response, 2 × 7 bytes (LT, RT): where it starts %, where it is fully pressed %, `55 55 aa aa`, flags (bit 2: the trigger reads 0). Kept at 0x1135d as 2 × start and 2 × (100 - end): the stock `14 0c` is 10% and 94%. cfg 0x4a3 [C: emulator] |
 | 08 | ≤ 0xd6 | macro for M(p0 = 0..3), rest → macro_tables + p0×0xd5; sets `0x10f3b |= 0x10` |
 | 09 | 1 | USB mode 0x5A / 0x5B (only when connected, not in Switch mode) |
 | 0A | 2 | controller mode p0 ∈ 1..7. p1==AA: mode `0x1129a` and `0x11332=1`. Else, if different from the saved mode: mode change, clears PWMCON bits 0/10 (motors off) |
