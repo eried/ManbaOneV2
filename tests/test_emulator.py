@@ -72,6 +72,26 @@ class Firmware(unittest.TestCase):
         e.set_axes(lt=0)
         e.run_ms(80)
 
+    def test_a_held_stick_reads_the_same_every_time(self):
+        """Each ADC result is the sum of 15 samples. The main loop clears the sample counter when it
+        takes a result; an ADC interrupt between its test and that clear made the next sum one of
+        16 samples (all six channels 16/15 too high, once every second or two)."""
+        e = self.Manba(xcod=self.stock)            # its own: the timing must not depend on other tests
+        e.boot()
+        e.run_ms(300)
+        e.usb_connect("xinput")
+        e.set_axes(lx=0.3, ly=-0.5, rx=0.7, ry=-0.2, lt=0.5, rt=0.5)
+        e.run_ms(300)
+        raw, reports = set(), set()
+        for _ in range(2500):
+            e.run_ms(1)
+            raw.add(e.m.read(0x115E8, 12))                       # adc_raw: 6 channels
+            x = e.xinput()
+            reports.add((x["lx"], x["ly"], x["rx"], x["ry"], x["lt"], x["rt"]))
+        self.assertEqual(len(raw), 1, sorted(raw))
+        self.assertEqual(len(reports), 1, sorted(reports))
+        e.set_axes(lx=0, ly=0, rx=0, ry=0, lt=0, rt=0)
+
     def test_motion_sensor_is_found_and_read(self):
         e = self.Manba(xcod=self.stock)            # its own: in XInput mode the sensor is not polled
         e.boot()
