@@ -116,7 +116,7 @@ rumble, the screen link both ways, the XInput report.
 | Flash | a Python copy; the firmware's read, program and erase are replaced |
 | Chip ID check at boot | passes, as on a real chip |
 | Bluetooth | its state reads "started"; no radio |
-| Interrupts | between slices of 20000 instructions: 1 ms timer, ADC, screen receive |
+| Interrupts | between slices of 20000 instructions: 1 ms timer, screen receive, the ADC's next sample. The ADC answers the main loop at once, as the chip does before the loop comes around again |
 | 5 ms system tick | the ROM's tick goes on into the firmware's 0x16000 (screen link, then the main loop's slower half) |
 | Custom Bluetrum instructions | done in Python when they trap (only Bluetooth key mixing uses them) |
 | USB | `usb_connect()` sets the state a PC would; no USB traffic |
@@ -126,8 +126,6 @@ rumble, the screen link both ways, the XInput report.
 
 Seen in the settings sweep:
 
-* Sticks: about 1 in 70 readings is stale or crossed (cause not found yet).
-* Digital trigger bit (LT/RT pressed): past the press point it reads on only about 75% of the time.
 * The screen's "Switching off" time before power off (idle, low battery) is a guess: 2 s.
 * The firmware's forced power-off wait never runs: the power switch cuts the battery first.
 

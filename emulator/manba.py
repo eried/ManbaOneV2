@@ -39,6 +39,7 @@ SCREEN_TX = 0x14B54              # (buf, len): status frame to the screen chip
 SCREEN_RX = 0x113E4              # UART1 receive DMA buffer (0x200 bytes)
 IRQ_SCREEN_RX = 15
 IRQ_ADC = 19
+ADC_START = 0x16626               # adc_start(channels): the firmware asks for a conversion
 USB_MODE = 0x11026               # 0x59 Switch, 0x5A HID, 0x5B XInput
 LINK_STATE = 0x1101B             # 4 = USB configured
 ENGINE_TICK_READ = 0x1002B03C + 24   # in the engine's part one, right after "lw a0, tick_ms"
@@ -87,6 +88,9 @@ class Manba:
         self._engine_tick = None
         m.watch(SCREEN_TX, self._screen_sent)
         self._xinput = bytes(20)
+        self._adc = None             # a conversion was asked for: "main" (by the main loop) or "irq"
+        self._in_main = False
+        m.watch(ADC_START, self._adc_start)
         m.watch(XINPUT_BUILD, lambda m: setattr(self, "_xinput", m.read(XINPUT_REPORT, 20)))
         m.rom_funcs[0x84114] = lambda m: None          # delay(ms): time passes through the timer
         # the ROM's RTOS tick (every 5 ms, from the timer interrupt) goes on into the firmware's
@@ -168,6 +172,17 @@ class Manba:
         m.call(handler)
         return True
 
+    def _adc_start(self, m):
+        """The firmware starts a conversion; its interrupt follows. The ADC handler asks for the
+        next of its 15 samples: that one comes with the next millisecond. The main loop asks after
+        it took a result: on the chip that conversion is done long before the loop comes around
+        again, so the main thread stops here and gets the interrupt now. (Left to the next
+        millisecond it could land between the loop's test and its clear of the sample counter,
+        and that result would be the sum of 16 samples.)"""
+        self._adc = "main" if self._in_main else "irq"
+        if self._in_main:
+            m.uc.emu_stop()
+
     def run_ms(self, ms=1):
         """Let ``ms`` milliseconds pass: the main thread runs a slice, then the 1 ms timer fires."""
         m = self.m
@@ -178,10 +193,18 @@ class Manba:
                 self.switch_cut()
                 return
             try:
+                self._in_main = True
                 m.run(self._pc, count=self.slice)
+                self._in_main = False
+                if self._adc == "main":     # the main loop asked: the conversion is ready at once
+                    self._adc = None
+                    self.irq(IRQ_ADC)
+                    m.run(m.reg("pc"), count=self.slice)    # the rest of this millisecond
                 self._pc = m.reg("pc")
                 self.irq(IRQ_TIMER)
-                self.irq(IRQ_ADC)           # a conversion of the channel list is always ready
+                if self._adc:               # the conversion asked for in the last millisecond
+                    self._adc = None
+                    self.irq(IRQ_ADC)
             except Halt as error:
                 self._halted(error)
                 return
