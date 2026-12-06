@@ -98,8 +98,12 @@ Nobody has the screen chip's firmware, so the screen is rebuilt from the control
 protocol: boot logo, home page, the menu after holding Home 3 s, and pages for brightness, LED
 colors and modes, vibration, stick calibration, button test and Help. It reads the main chip's
 status frames and sends the real commands (LED settings, rumble, menu open, battery), so the
-firmware reacts as it would. Layout, colors and exact values are approximations. Mode, Button
-mapping, Joystick, Trigger and Language are not there yet.
+firmware reacts as it would. Layout, colors and exact values are approximations.
+
+Settings has Button mapping, Joystick (dead zones, response) and Trigger (start and full press):
+they send the firmware's own commands, each byte checked against the running firmware. Mode keeps
+four Configs, each a set of the Settings sent when picked; what a Config holds on the real screen
+is a guess. Language shows English only.
 
 ## What is real
 
