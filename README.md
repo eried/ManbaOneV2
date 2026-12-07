@@ -18,6 +18,7 @@ From Releases, get `*_Tool_and_Emulator_*.zip` and unzip all of it:
 
 * The tool (`ManbaModder.exe`): build your own updater with:
   * Light Show: lots of LED effects and themes, lights that react to triggers, sticks, buttons, etc;
+  * Macros: make them on the PC for the back buttons (not flashed yet);
   * Several parameters to tune -> buttons, sticks, rumble, power, polling and names.
 * The emulator (`ManbaEmulator.exe`): try your updater on the PC first.
 
@@ -45,6 +46,7 @@ More: [updater](updater/README.md), [tools](tools/README.md), [emulator](emulato
 - [x] Send keypresses when recording macro
 - [x] Modder tool with tunable settings
 - [x] Custom LED animations and themes (Light Show)
+- [x] Macros made on the PC, built into the updater (not flashed yet)
 - [x] Emulator of the main chip running the real firmware
 - [x] Screen themes: recolor and replace pictures (proven on the G01 screen firmware)
 - [ ] Change permanent image while using (needs the screen chip, see [screen/README.md](screen/README.md))

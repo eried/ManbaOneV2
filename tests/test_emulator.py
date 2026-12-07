@@ -293,6 +293,98 @@ class ModdedFirmware(unittest.TestCase):
         e.run_ms(60)
         self.assertEqual(e.leds, expect(True))
 
+    def test_built_in_macros_play_and_come_back_after_a_restart(self):
+        import core
+        import mods
+        from manba import Manba
+        s = dict(mods.stock_settings(), macros={
+            "m1": [{"hold": ["a"], "ms": 300}, {"hold": [], "ms": 100},
+                   {"hold": ["b", "lt"], "left_stick": "up", "ms": 200}],
+            "m3": [{"hold": ["x"], "ms": 100}, {"hold": [], "ms": 50}]})
+        y, _ = mods.apply(core.load_xcod(), s)
+        tables = [mods.MACRO_TABLES + k * mods.MACRO_TABLE_LEN for k in range(4)]
+
+        def boot(flash=None):
+            e = Manba(xcod=y)
+            if flash is not None:        # a restart: the same flash, and settings that are "set up" (the
+                e.flash.data[:] = flash  # emulator's own do not survive one, so the firmware would erase)
+                e.m.watch(0x100131B6, lambda m: m.write(m.reg("sp"), bytes([0, 0, 0, 0, 0x6C, 0x5D, 0x3F, 0x3F])))
+            e.boot()
+            e.run_ms(300)
+            e.usb_connect("xinput")
+            e.run_ms(100)
+            return e
+        e = boot()
+        for k, key in enumerate(mods.MACRO_KEYS):
+            want = mods.macro_table(s["macros"][key]) if key in s["macros"] else b"\0"
+            self.assertEqual(e.m.read(tables[k], len(want)), want, key)
+        paddle = next(p for p in ("m1", "m2", "m3", "m4") if self.plays(e, p) and "a" in self.seen)
+        idle = e.xinput()
+        e.run_ms(900)
+        e.press(paddle)
+        last = ((), 0, False)
+        rows, log = [(-1, last)], [(0.0, idle)]
+        for t in range(800):
+            if t == 30:
+                e.release(paddle)
+            e.run_ms(1)
+            x = e.xinput()
+            now = (tuple(sorted(x["buttons"])), x["lt"], x["ly"] - idle["ly"] > 20000)
+            if now != last:
+                rows.append((t, now))
+                log.append((1 + t / 1000, x))
+                last = now
+        self.assertEqual(self.logged_as_macro(log), s["macros"]["m1"])     # played, logged, a macro again
+        self.assertEqual([state for _, state in rows],
+                         [((), 0, False), (("a",), 0, False), ((), 0, False), (("b",), 255, True), ((), 0, False)])
+        starts = [t for t, _ in rows]
+        for got, want in zip((starts[2] - starts[1], starts[3] - starts[2], starts[4] - starts[3]), (300, 100, 200)):
+            self.assertTrue(want <= got <= want + 8, (got, want))        # each step about 5 ms longer
+        self.assertIsNone(e.crashed)
+        # recorded on the screen: M1 lasts until power off, M2 (not built in) stays
+        for frame in ([0, 7, 0, 0, 0x88, 0x80, 0, 40, 0], [1, 7, 0, 0, 0x88, 0x40, 0, 40, 0]):
+            e.send_screen(0x08, bytes(frame))
+            e.run_ms(500)
+        self.assertEqual(e.m.read(tables[0], 8).hex(), "0700008880002800")
+        again = boot(bytes(e.flash.data))
+        self.assertEqual(again.m.read(tables[0], 18), mods.macro_table(s["macros"]["m1"]))
+        self.assertEqual(again.m.read(tables[1], 8).hex(), "0700008840002800")
+        self.assertEqual(again.m.read(tables[2], 13), mods.macro_table(s["macros"]["m3"]))
+        self.assertIsNone(again.crashed)
+
+    def logged_as_macro(self, log):
+        """What the PC got, as pad_logger would log it, turned into a macro by its macro command."""
+        import contextlib
+        import io
+        import json
+        import tempfile
+        import manba_modder
+        import pad_logger
+        names = {"home": "Guide", "back": "Back", "start": "Start"}
+        with tempfile.TemporaryDirectory() as d:
+            take, out = Path(d) / "take.jsonl", Path(d) / "macro.json"
+            lines = [{"type": "header", "tool": "pad_logger", "version": 1}]
+            for t, x in log:
+                lines.append({"t": t, "b": [names.get(b, b.upper() if len(b) < 3 else b.capitalize()) for b in x["buttons"]],
+                              "lt": x["lt"] / 255, "rt": x["rt"] / 255,
+                              **{k: max(-1.0, x[k] / 32767) for k in ("lx", "ly", "rx", "ry")}})
+            lines.append({"type": "end", "t": log[-1][0] + 3})
+            take.write_text("".join(json.dumps(r) + chr(10) for r in lines), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                pad_logger.main(["macro", str(take), "--out", str(out)])
+            return manba_modder.load_macro(out)
+
+    def plays(self, e, paddle):
+        """Press a paddle; self.seen gets every button the PC saw in the next 0.7 s."""
+        self.seen = set()
+        e.press(paddle)
+        for t in range(700):
+            if t == 30:
+                e.release(paddle)
+            e.run_ms(1)
+            self.seen |= e.xinput()["buttons"]
+        return bool(self.seen)
+
     def test_random_builds_run_and_match_the_model(self):
         """Whole random builds (every mod at once) boot, run every light mode with random inputs
         without a crash, and each LED frame of a custom light mode is what the engine's model gives."""

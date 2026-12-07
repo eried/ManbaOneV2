@@ -329,6 +329,32 @@ def choose(root, title, text, options):
     return picked[0]
 
 
+def load_macro(path, key="m1"):
+    """Steps of one macro: from a macro file ({"macro": [steps]}), or the macro of ``key`` (else the
+    first one) in a settings file or an updater built here."""
+    path = Path(path)
+    if path.suffix.lower() == ".exe" or path.read_bytes()[:2] == b"MZ":
+        macros = read_updater(path)["macros"]
+    else:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "macro" in data:
+            macros = {key: data["macro"]}
+        elif isinstance(data, dict):
+            macros = data.get("macros") or {}
+        else:
+            raise ValueError(f"{path.name} is not a macro or settings file")
+    macros = mods._check(mods.BY_KEY["macros"], macros)
+    if not macros:
+        raise ValueError(f"{path.name} has no macro")
+    return macros[key] if key in macros else next(iter(macros.values()))
+
+
+def save_macro(path, steps):
+    steps = mods._check(mods.BY_KEY["macros"], {"m1": steps})["m1"]
+    lines = ",\n".join("    " + json.dumps(st) for st in steps)
+    Path(path).write_text('{\n  "macro": [\n' + lines + "\n  ]\n}\n", encoding="utf-8")
+
+
 def save_settings(path, settings):
     Path(path).write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
@@ -375,6 +401,8 @@ def suggested_name(settings, limit=6):
         tags.append(f"leds{n}")
     if full.get("menu_colors"):
         tags.append(f"menucolors{len(full['menu_colors'])}")
+    if full.get("macros"):
+        tags.append(f"macros{len(full['macros'])}")
     if len(tags) > limit:
         tags = tags[:limit - 1] + [f"plus{len(tags) - limit + 1}"]
     name = "_".join(["ManbaOne_V2.21"] + (tags or ["custom"]))
@@ -483,7 +511,7 @@ def wait_for(handle):
 # what each menu color looks like on a screen (the LEDs get the firmware's values, mods.MENU_COLORS)
 MENU_SHOWN = {"red": "#ff0000", "orange": "#ff8000", "yellow": "#ffff00", "green": "#00ff00",
               "cyan": "#00ffff", "blue": "#0040ff", "purple": "#d000ff"}
-TAB_KEYS = {"Buttons": 1, "Light Show": 2, "Sticks": 1, "Rumble": 2, "Power": 0, "Connection": 0,
+TAB_KEYS = {"Buttons": 1, "Macros": 4, "Light Show": 2, "Sticks": 1, "Rumble": 2, "Power": 0, "Connection": 0,
             "Names": 0, "Advanced": 0}     # Alt + the letter at this index opens the tab
 
 
@@ -710,7 +738,7 @@ def run_gui():
 
     hidden = {m.key: m.default for m in mods.MODS if m.hidden}   # loaded values of options not shown
     for mod in mods.MODS:
-        if mod.hidden or mod.group == "Light Show":
+        if mod.hidden or mod.group in ("Light Show", "Macros"):
             continue
         parent = group_frames[mod.group]
         item = ttk.Frame(parent)
@@ -1198,7 +1226,7 @@ def run_gui():
             show_fill_tiles()
             if ready:
                 s = dict(mods.stock_settings(), **get_values())
-                used, room = mods.led_used(s), mods.led_space()
+                used, room = mods.led_used(s), mods.led_space() - mods.macro_used(s)
                 fits = mods.led_fits(s)
                 space.configure(text=f"Space used: {used} of {room} bytes" + ("" if fits else ", doesn't fit"),
                                 foreground="#888" if fits else "#c00")
@@ -1838,6 +1866,245 @@ def run_gui():
         return loaded
 
     led_refresh = build_lights(group_frames["Light Show"])
+
+    # ------------------------------------------------------------------ Macros tab
+    def build_macros(parent):
+        mod = mods.BY_KEY["macros"]
+        names = {"a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT",
+                 "ls": "LS", "rs": "RS", "up": "Up", "down": "Down", "left": "Left", "right": "Right"}
+        dirs = ["centered"] + list(mods.MACRO_DIRS)
+        steps = {k: [] for k in mods.MACRO_KEYS}        # what each button plays
+        cur = tk.StringVar(value="m1")
+        loading = [False]                               # the editor is being filled: its changes are not edits
+
+        head = ttk.Frame(parent)
+        head.grid(row=0, column=0, sticky="ew")
+        title = ttk.Label(head, text=mod.title, font=("Segoe UI", 10, "bold"))
+        title.pack(anchor="w")
+        ttk.Label(head, text=mod.help, foreground="#555", wraplength=wrap, justify="left").pack(anchor="w")
+        ttk.Label(head, text="Not flashed yet. Which paddle is M1 is not confirmed. Sticks go to full tilt in eight "
+                  "directions and triggers are fully pressed. A macro of one step is held for as long as the "
+                  "paddle is. Each step plays about 5 ms longer than it says.", foreground="#555",
+                  wraplength=wrap, justify="left").pack(anchor="w", pady=(4, 0))
+
+        pick = ttk.Frame(parent)
+        pick.grid(row=1, column=0, sticky="w", pady=(10, 4))
+        radios = {}
+        for key in mods.MACRO_KEYS:
+            radios[key] = ttk.Radiobutton(pick, value=key, variable=cur, command=lambda: show())
+            radios[key].pack(side="left", padx=(0, 14))
+
+        cols = (("n", "#", 36), ("ms", "ms", 70), ("hold", "Held", 300), ("left", "Left stick", 110),
+                ("right", "Right stick", 110))
+        style.configure("Macro.Treeview", rowheight=tkfont.nametofont("TkDefaultFont").metrics("linespace") + 6)
+        tree = ttk.Treeview(parent, columns=[c for c, _, _ in cols], show="headings", height=10,
+                            selectmode="browse", style="Macro.Treeview")
+        for c, text, width in cols:
+            tree.heading(c, text=text, anchor="w")
+            tree.column(c, width=width, anchor="w", stretch=c == "hold")
+        tree.grid(row=2, column=0, sticky="ew")
+
+        edit = ttk.Frame(parent)
+        edit.grid(row=3, column=0, sticky="w", pady=(8, 0))
+
+        def line(text, pady=6):
+            f = ttk.Frame(edit)
+            f.pack(anchor="w", pady=(pady, 0))
+            ttk.Label(f, text=text, width=10).pack(side="left")
+            return f
+        f = line("Lasts:", 0)
+        ms = tk.StringVar(value="100")
+        ms_box = ttk.Spinbox(f, from_=mods.MACRO_UNIT_MS, to=mods.MACRO_MAX_MS, increment=mods.MACRO_UNIT_MS,
+                             textvariable=ms, width=8)
+        ms_box.pack(side="left")
+        ttk.Label(f, text="ms").pack(side="left", padx=(6, 0))
+        hold, checks = {}, []
+        for text, group in (("Held:", list(mods.MACRO_BUTTONS)[:10]), ("D-pad:", list(mods.MACRO_BUTTONS)[10:])):
+            f = line(text)
+            for b in group:
+                hold[b] = tk.BooleanVar(value=False)
+                checks.append(ttk.Checkbutton(f, text=names[b], variable=hold[b], command=lambda: edited()))
+                checks[-1].pack(side="left", padx=(0, 10))
+        sticks = {}
+        for key, text in (("left_stick", "Left stick:"), ("right_stick", "Right stick:")):
+            f = line(text)
+            sticks[key] = ttk.Combobox(f, values=dirs, width=12, state="readonly")
+            sticks[key].pack(side="left")
+            sticks[key].current(0)
+            sticks[key].bind("<<ComboboxSelected>>", lambda e: edited())
+
+        row = ttk.Frame(parent)
+        row.grid(row=4, column=0, sticky="w", pady=(10, 0))
+        buttons_ = {}
+        for name, text in (("add", "Add step"), ("copy", "Duplicate"), ("remove", "Remove"), ("up", "Move up"),
+                           ("down", "Move down"), ("clear", "Clear")):
+            buttons_[name] = ttk.Button(row, text=text)
+            buttons_[name].pack(side="left", padx=(0, 6))
+        files = ttk.Frame(parent)
+        files.grid(row=5, column=0, sticky="w", pady=(8, 0))
+        load_btn = ttk.Button(files, text="Load macro...")
+        load_btn.pack(side="left", padx=(0, 6))
+        save_btn = ttk.Button(files, text="Save macro...")
+        save_btn.pack(side="left")
+        info = ttk.Label(parent, foreground="#555", wraplength=wrap, justify="left")
+        info.grid(row=6, column=0, sticky="w", pady=(8, 0))
+
+        def selected():
+            sel = tree.selection()
+            return tree.index(sel[0]) if sel else None
+
+        def cells(n, st):
+            return (n + 1, st["ms"], " + ".join(names[b] for b in st["hold"]) or "nothing",
+                    st.get("left_stick", ""), st.get("right_stick", ""))
+
+        def show(select=None):
+            """Fill the list for the picked button; keep or move the selection."""
+            now = steps[cur.get()]
+            keep = selected() if select is None else select
+            tree.delete(*tree.get_children())
+            for n, st in enumerate(now):
+                tree.insert("", "end", values=cells(n, st))
+            if now:
+                tree.selection_set(tree.get_children()[min(keep or 0, len(now) - 1)])
+            for key in mods.MACRO_KEYS:
+                radios[key].configure(text=f"{key.upper()} ({len(steps[key])})" if steps[key] else key.upper())
+            fill()
+            status()
+
+        def fill():
+            """The selected step into the editor."""
+            n = selected()
+            st = steps[cur.get()][n] if n is not None else {"hold": [], "ms": 100}
+            loading[0] = True
+            ms.set(str(st["ms"]))
+            for b in hold:
+                hold[b].set(b in st["hold"])
+            for key, box in sticks.items():
+                box.current(dirs.index(st.get(key, "centered")))
+            loading[0] = False
+            for w in [ms_box, *checks]:
+                w.state(["!disabled"] if n is not None else ["disabled"])
+            for box in sticks.values():
+                box.configure(state="readonly" if n is not None else "disabled")
+
+        def status():
+            now = steps[cur.get()]
+            full = len(now) >= mods.MACRO_MAX_STEPS
+            n = selected()
+            buttons_["add"].state(["disabled"] if full else ["!disabled"])
+            buttons_["copy"].state(["disabled"] if full or n is None else ["!disabled"])
+            for name in ("remove", "up", "down"):
+                buttons_[name].state(["disabled"] if n is None else ["!disabled"])
+            buttons_["clear"].state(["!disabled"] if now else ["disabled"])
+            save_btn.state(["!disabled"] if now else ["disabled"])
+            s = {"macros": get()}
+            used = mods.macro_used(s)
+            text = (f"{cur.get().upper()}: {len(now)} of {mods.MACRO_MAX_STEPS} steps, "
+                    f"{mods.macro_ms(now) / 1000:.2f} s." if now else f"{cur.get().upper()}: no macro built in.")
+            if used:
+                text += f" The macros take {used} bytes of the free space the light show also uses."
+            info.configure(text=text)
+
+        def edited(*_):
+            """The editor changed: into the selected step."""
+            n = selected()
+            if loading[0] or n is None:
+                return
+            try:
+                value = int(ms.get())
+            except ValueError:
+                return
+            st = {"hold": [b for b in hold if hold[b].get()], "ms": max(mods.MACRO_UNIT_MS, min(mods.MACRO_MAX_MS, value))}
+            for key, box in sticks.items():
+                if box.current() > 0:
+                    st[key] = dirs[box.current()]
+            st = mods._macro_step("step", st)
+            steps[cur.get()][n] = st
+            tree.item(tree.get_children()[n], values=cells(n, st))
+            status()
+            refresh()
+
+        def change(work):
+            def run():
+                now, n = steps[cur.get()], selected()
+                show(work(now, n))
+                refresh()
+            return run
+
+        def add(now, n):
+            at = len(now) if n is None else n + 1
+            now.insert(at, {"hold": [], "ms": 100})
+            return at
+
+        def duplicate(now, n):
+            now.insert(n + 1, dict(now[n], hold=list(now[n]["hold"])))
+            return n + 1
+
+        def remove(now, n):
+            del now[n]
+            return max(0, n - 1) if n >= len(now) else n
+
+        def move(by):
+            def work(now, n):
+                to = n + by
+                if 0 <= to < len(now):
+                    now[n], now[to] = now[to], now[n]
+                    return to
+                return n
+            return work
+
+        def clear(now, n):
+            del now[:]
+            return 0
+
+        for name, work in (("add", add), ("copy", duplicate), ("remove", remove), ("up", move(-1)),
+                           ("down", move(1)), ("clear", clear)):
+            buttons_[name].configure(command=change(work))
+        tree.bind("<<TreeviewSelect>>", lambda e: (fill(), status()))
+        tree.bind("<Delete>", lambda e: selected() is not None and change(remove)())
+        ms.trace_add("write", edited)
+
+        def load_file():
+            path = filedialog.askopenfilename(
+                title=f"Load a macro for {cur.get().upper()}", initialdir=str(OUT_DIR),
+                filetypes=[("Macro, settings or updater", "*.json *.exe"), ("All files", "*.*")])
+            if not path:
+                return
+            try:
+                steps[cur.get()] = load_macro(path, cur.get())
+            except (OSError, ValueError) as error:       # ModError is a ValueError
+                say(f"Could not load a macro from {Path(path).name}: {error}\n")
+                return
+            show(0)
+            refresh()
+            say(f"Loaded {len(steps[cur.get()])} step(s) from {Path(path).name} into {cur.get().upper()}.\n")
+
+        def save_file():
+            path = filedialog.asksaveasfilename(
+                title=f"Save the macro of {cur.get().upper()}", initialdir=str(OUT_DIR),
+                initialfile=f"macro_{cur.get()}.json", defaultextension=".json", filetypes=[("Macro", "*.json")])
+            if path:
+                save_macro(path, steps[cur.get()])
+                say(f"Saved {path}\n")
+        load_btn.configure(command=load_file)
+        save_btn.configure(command=save_file)
+
+        def get():
+            return {k: [dict(st, hold=list(st["hold"])) for st in v] for k, v in steps.items() if v}
+
+        def set_(value):
+            try:
+                value = mods._check(mod, value or {})
+            except mods.ModError:
+                value = {}
+            for k in mods.MACRO_KEYS:
+                steps[k] = [dict(st, hold=list(st["hold"])) for st in value.get(k, [])]
+            show(0)
+
+        widgets["macros"] = dict(get=get, set=set_, mark=title)
+        show()
+
+    build_macros(group_frames["Macros"])
 
 
 

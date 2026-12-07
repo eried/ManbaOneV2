@@ -274,6 +274,9 @@ SITES = {
     # 0x10015642 / 0x100156fe: full-press point of LT / RT while their trigger stop is switched on
     "stop_lt": Site("894701476380f50c", "93070012", "9376f500c5658606"),
     "stop_rt": Site("0708c207c18331bf", "93070023", "91b705052304ae32"),
+    # 0x1001353e: sb zero,-0x23(a5), the last thing the settings loader does (it has just read the
+    # four macro tables from flash 0x7b000 into RAM); built-in macros jump out from here
+    "macro_load": Site("425ab25a225b925b025cf24c624dd24d", "a38e07fc", "130181048280a685"),
     # USB string descriptors and the Android-mode Bluetooth name
     "name_xinput_maker": Site("", _usb_string("Manba One").hex(), "040309041a0330003000"),
     "name_xinput_product": Site("10033100310038003700410038003900", _usb_string("Controller").hex(),
@@ -332,7 +335,7 @@ class Mod:
     group: str
     title: str
     help: str
-    kind: str                 # bool | int | choice | text | anim
+    kind: str                 # bool | int | choice | text | anim | remap | macros
     default: object           # the stock value
     lo: int = 0
     hi: int = 0
@@ -350,6 +353,9 @@ class Mod:
             return "on" if value else "off"
         if self.key == "trigger_point":
             return f"{value} ({value * 100 / 255:.0f}%)"
+        if self.kind == "macros":
+            return ", ".join(f"{k.upper()} ({len(v)} step{'s' if len(v) != 1 else ''})"
+                             for k, v in value.items()) or "none"
         return f"{value}{self.unit}"
 
 
@@ -476,13 +482,123 @@ MODS = [
     Mod("anim_breathe_color", "Light Show", "Custom animation: Breathing + any other color", "", "anim", None),
     Mod("menu_colors", "Light Show", "Menu colors",
         "The color each menu color shows as, e.g. {\"red\": \"#8000ff\"}.", "remap", {}),
+    Mod("macros", "Macros", "Built-in macros",
+        "Macros for the back buttons M1 to M4, made on the PC. A button set here starts with its "
+        "macro every time the controller is switched on; one recorded on the screen for that button "
+        "lasts until power off. Buttons left empty keep what the controller recorded.", "macros", {}),
 ]
 for _m in MODS:
     if _m.kind == "anim":
         _m.default = {"frames": [list(STOCK_PATTERN)], "ms": 200, "fade": False, "menu_color": False,
                       "react": "none"}
 BY_KEY = {m.key: m for m in MODS}
-GROUPS = ["Buttons", "Light Show", "Sticks", "Rumble", "Power", "Connection", "Names", "Advanced"]
+GROUPS = ["Buttons", "Macros", "Light Show", "Sticks", "Rumble", "Power", "Connection", "Names", "Advanced"]
+
+# ----------------------------------------------------------------------------- built-in macros
+# A macro table (firmware/MAP.md 1.7): length, 0, 0, then steps of 5 bytes: sticks (low nibble
+# left, high nibble right: 0 up, then every 45 degrees counter-clockwise, 8 centered), D-pad and
+# face buttons, shoulders/triggers/stick clicks, duration in units of 5 ms (low byte first).
+MACRO_TABLES = 0x56870       # RAM: four tables, 0xd5 bytes apart, for M1 to M4
+MACRO_TABLE_LEN = 0xD5
+MACRO_KEYS = ("m1", "m2", "m3", "m4")
+MACRO_MAX_STEPS = 40         # what the screen records (the table has room for 42)
+MACRO_UNIT_MS = 5
+MACRO_MAX_MS = 0xFFFF * MACRO_UNIT_MS
+MACRO_DIRS = ("up", "up-left", "left", "down-left", "down", "down-right", "right", "up-right")
+MACRO_BUTTONS = {"a": (1, 0x10), "b": (1, 0x20), "x": (1, 0x40), "y": (1, 0x80),
+                 "lb": (2, 0x01), "rb": (2, 0x02), "lt": (2, 0x04), "rt": (2, 0x08),
+                 "ls": (2, 0x10), "rs": (2, 0x20),
+                 "up": (1, 0x02), "down": (1, 0x01), "left": (1, 0x08), "right": (1, 0x04)}
+MACRO_HOOK = 0x1001353E      # site "macro_load"
+MACRO_GAPS = 5               # the stub and the tables go in GAPS[5:], from the end of the last one
+
+
+def macro_table(steps):
+    """The table the firmware plays for ``steps`` (checked ones, see _check)."""
+    body = b""
+    for st in steps:
+        b = [8 | 8 << 4, 0, 0]
+        for k, shift in (("left_stick", 0), ("right_stick", 4)):
+            if st.get(k):
+                b[0] = b[0] & ~(15 << shift) | MACRO_DIRS.index(st[k]) << shift
+        for name in st["hold"]:
+            at, bit = MACRO_BUTTONS[name]
+            b[at] |= bit
+        body += bytes(b) + (st["ms"] // MACRO_UNIT_MS).to_bytes(2, "little")
+    return bytes((2 + len(body), 0, 0)) + body
+
+
+def macro_steps(table):
+    """The steps of a table this tool wrote; ValueError for anything else."""
+    n, rest = divmod(len(table) - 3, 5)
+    if len(table) < 8 or rest or table[0] != len(table) - 1 or table[1] or table[2]:
+        raise ValueError("not a macro table")
+    steps = []
+    for k in range(n):
+        sticks, b1, b2, lo, hi = table[3 + 5 * k:8 + 5 * k]
+        left, right = sticks & 15, sticks >> 4
+        if left > 8 or right > 8 or b2 & 0xC0 or not lo | hi << 8:
+            raise ValueError("not a macro step")
+        st = {"hold": [name for name, (at, bit) in MACRO_BUTTONS.items() if (b1, b2)[at - 1] & bit]}
+        if left < 8:
+            st["left_stick"] = MACRO_DIRS[left]
+        if right < 8:
+            st["right_stick"] = MACRO_DIRS[right]
+        st["ms"] = (lo | hi << 8) * MACRO_UNIT_MS
+        steps.append(st)
+    return steps
+
+
+def macro_ms(steps):
+    """How long the firmware takes to play ``steps``: each one lasts about 5 ms more than it says
+    (seen in the emulator, not timed on a controller)."""
+    return sum(st["ms"] + MACRO_UNIT_MS for st in steps)
+
+
+def _macro_stub(at, tables):
+    """Code at ``at``: the instruction the hook replaced, a copy of each (button, address, length)
+    table into RAM, and back to the loader's return."""
+    out = sb("zero", -0x23, "a5")                  # the replaced instruction: no macro is playing
+    copy = 8 + 24 * len(tables)                    # the copy loop, after the jump back
+    for k, src, n in tables:
+        d_hi, d_lo = _hi_lo(MACRO_TABLES + k * MACRO_TABLE_LEN)
+        s_hi, s_lo = _hi_lo(src)
+        out += (lui("a0", d_hi) + addi("a0", "a0", d_lo) + lui("a1", s_hi) + addi("a1", "a1", s_lo)
+                + addi("a2", "zero", n))
+        out += jal("t0", copy - len(out))
+    out += jal("zero", MACRO_HOOK + 4 - (at + len(out)))
+    out += (lbu("a3", 0, "a1") + sb("a3", 0, "a0") + addi("a1", "a1", 1) + addi("a0", "a0", 1)
+            + addi("a2", "a2", -1) + bne("a2", "zero", -20) + _i(0x67, 0, "zero", "t0", 0))
+    return out
+
+
+def _macro_plan(macros):
+    """(stub address, {address: bytes}) for checked ``macros``; (None, {}) when there are none.
+    Everything is packed against the end of the last free gaps, so the light show keeps the front."""
+    if not macros:
+        return None, {}
+    room = [[a, a + size] for a, size, _, _ in reversed(GAPS[MACRO_GAPS:])]
+
+    def take(size):
+        for f in room:
+            if f[1] - f[0] >= size:
+                f[1] -= size
+                return f[1]
+        raise ModError("the macros don't fit in the free space")
+    stub_at = take(36 + 24 * len(macros))          # first: code needs an even address
+    out, tables = {}, []
+    for key, steps in macros.items():
+        data = macro_table(steps)
+        at = take(len(data))
+        out[at] = data
+        tables.append((MACRO_KEYS.index(key), at, len(data)))
+    out[stub_at] = _macro_stub(stub_at, tables)
+    return stub_at, out
+
+
+def macro_used(s):
+    """Bytes the built-in macros in ``s`` take from the free space the light show also uses."""
+    return sum(len(d) for d in _macro_plan(_check(BY_KEY["macros"], s.get("macros") or {}))[1].values())
 
 LED_SCALE_STOCK = (20, 20, 20, 20, 100, 100, 20, 20, 20, 20)   # % per LED after the effect, LED 1 first
 LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
@@ -1384,6 +1500,7 @@ def _led_layout(s, version=8):
     remap = s.get("menu_colors") or {}
     if remap and version < 5:
         raise ModError("v0.9.0 and older builds had no menu colors")
+    macros = _macro_plan(_check(BY_KEY["macros"], s.get("macros") or {}))[1]
     s = _effective(s)
     if not any(s[k] for k in LED_SLOTS):
         return {}
@@ -1403,6 +1520,11 @@ def _led_layout(s, version=8):
     free = [[a, a + size] for a, size, _, _ in _data_gaps(version)]
     free[0][0] += 32
     free[1][0] += 24
+    taken = sum(len(d) for d in macros.values())
+    for at in macros:                 # built-in macros sit at the end of the last gaps
+        for f in free:
+            if f[0] <= at < f[1]:
+                f[1] = at
     if progress:                      # right after the stubs
         assert free[1][0] == PROGRESS_AT
         out[PROGRESS_AT] = _progress_code(labels["levels"])
@@ -1420,8 +1542,10 @@ def _led_layout(s, version=8):
                 f[0] = at + size
                 return at
         raise ModError(f"the LED animations don't fit: they need {led_used(s)} bytes in free areas "
-                       f"of {led_space(version)} bytes, and a frame can't be split between areas; "
-                       "use fewer frames")
+                       f"of {led_space(version) - taken} bytes"
+                       + (f" (the macros take {taken})" if taken else "")
+                       + ", and a frame can't be split between areas; use fewer frames"
+                       + (" or shorter macros" if taken else ""))
     headers = bytearray(32)
     placed = {}
     for i, slot in enumerate(LED_SLOTS):
@@ -1506,6 +1630,28 @@ def _color_ok(c):
     return isinstance(c, str) and len(c) == 7 and c[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in c[1:])
 
 
+def _macro_step(label, st):
+    """A step as this tool keeps it: hold (buttons in a fixed order), the sticks that are not
+    centered, ms as a multiple of 5."""
+    keys = {"hold", "left_stick", "right_stick", "ms"}
+    if not (isinstance(st, dict) and "ms" in st and set(st) <= keys):
+        raise ModError(f"{label}: need ms, and maybe hold, left_stick, right_stick")
+    hold, ms = st.get("hold", []), st["ms"]
+    if not (isinstance(hold, list) and all(isinstance(b, str) and b in MACRO_BUTTONS for b in hold)):
+        raise ModError(f"{label}: hold is a list of {', '.join(MACRO_BUTTONS)}")
+    if not (isinstance(ms, int) and not isinstance(ms, bool) and MACRO_UNIT_MS <= ms <= MACRO_MAX_MS):
+        raise ModError(f"{label}: ms {ms!r} is outside {MACRO_UNIT_MS}-{MACRO_MAX_MS}")
+    out = {"hold": [b for b in MACRO_BUTTONS if b in hold]}
+    for k in ("left_stick", "right_stick"):
+        v = st.get(k)
+        if v not in (None, "", "center"):
+            if v not in MACRO_DIRS:
+                raise ModError(f"{label}: {k} is one of {', '.join(MACRO_DIRS)}, or left out for centered")
+            out[k] = v
+    out["ms"] = max(MACRO_UNIT_MS, (ms + MACRO_UNIT_MS // 2) // MACRO_UNIT_MS * MACRO_UNIT_MS)
+    return out
+
+
 def _check(mod, value):
     if mod.kind == "bool":
         if not isinstance(value, bool):
@@ -1522,6 +1668,18 @@ def _check(mod, value):
         if not (isinstance(value, dict) and set(value) <= set(MENU_COLORS) and all(_color_ok(c) for c in value.values())):
             raise ModError(f"{mod.title}: need {{menu color: \"#rrggbb\"}}, menu colors {', '.join(MENU_COLORS)}")
         return {k: value[k].lower() for k in MENU_COLORS if k in value}
+    elif mod.kind == "macros":
+        if not (isinstance(value, dict) and set(value) <= set(MACRO_KEYS)):
+            raise ModError(f"{mod.title}: need {{\"m1\": [steps], ...}} for m1 to m4")
+        out = {}
+        for key in MACRO_KEYS:
+            steps = value.get(key)
+            if not steps:
+                continue
+            if not (isinstance(steps, list) and len(steps) <= MACRO_MAX_STEPS):
+                raise ModError(f"{mod.title}: {key.upper()} needs 1 to {MACRO_MAX_STEPS} steps")
+            out[key] = [_macro_step(f"{mod.title}: {key.upper()} step {n}", st) for n, st in enumerate(steps, 1)]
+        return out
     elif mod.kind == "anim":
         color = _color_ok
         need = {"frames", "ms", "fade", "menu_color", "react"}
@@ -1661,6 +1819,10 @@ def _writes(s, legacy=False, min_press=2):
         hold = round(100 / speed) - 1
         put("rainbow_hold", 0, addi("a2", "zero", hold), f"flowing rainbow {_speed_label(speed)}")
 
+    if s["macros"]:
+        stub_at, _ = _macro_plan(s["macros"])
+        put("macro_load", 0, jal("zero", stub_at - MACRO_HOOK), "built-in macros: " + BY_KEY["macros"].label(s["macros"]))
+
     return out
 
 
@@ -1696,6 +1858,8 @@ def apply(xcod, settings):
         put(site, rel, new, label)
 
     for site, rel, new in _gap_writes(_led_layout(s)):
+        put(site, rel, new, "")
+    for site, rel, new in _gap_writes(_macro_plan(s["macros"])[1]):
         put(site, rel, new, "")
     eff = _effective(s)
     for i, slot in enumerate(LED_SLOTS):
@@ -1773,9 +1937,41 @@ def read(xcod):
                        "removed because it only made the colors paler; rebuild it with this version")
     s["rainbow_speed"] = speed
     s["led_even"] = r["led_scale"] == bytes([100] * 10)
+    _read_macros(r, s)
     _verify(r, s)
     _read_leds(r, s)
     return s
+
+
+def _read_macros(r, s):
+    """Fill s["macros"] from the read sites ``r``; raise unless this tool wrote them."""
+    s["macros"] = {}
+    hook = r["macro_load"]
+    if hook.hex() == SITES["macro_load"].stock:
+        return
+    try:
+        w = int.from_bytes(hook, "little")
+        if w & 0xFFF != 0x6F:                       # jal zero, stub
+            raise ValueError("not a jump")
+        off = (w >> 31) << 20 | (w >> 12 & 0xFF) << 12 | (w >> 20 & 1) << 11 | (w >> 21 & 0x3FF) << 1
+        stub_at = MACRO_HOOK + off - (1 << 21 if off >> 20 else 0)
+        pos, macros = stub_at + 4, {}
+        while _gap_at(r, pos, 4)[0] & 0x7F == 0x37:   # lui a0: one more table
+            dst = (imm_u(_gap_at(r, pos, 4)) << 12) + imm_i(_gap_at(r, pos + 4, 4))
+            src = (imm_u(_gap_at(r, pos + 8, 4)) << 12) + imm_i(_gap_at(r, pos + 12, 4)) & 0xFFFFFFFF
+            n = imm_i(_gap_at(r, pos + 16, 4))
+            k, rest = divmod(dst - MACRO_TABLES, MACRO_TABLE_LEN)
+            if rest or not 0 <= k < 4 or MACRO_KEYS[k] in macros:
+                raise ValueError("not a macro table")
+            macros[MACRO_KEYS[k]] = macro_steps(_gap_at(r, src, n))
+            pos += 24
+        macros = {k: macros[k] for k in MACRO_KEYS if k in macros}
+        want_at, layout = _macro_plan(_check(BY_KEY["macros"], macros))
+        if want_at != stub_at or any(_gap_at(r, at, len(d)) != d for at, d in layout.items()):
+            raise ValueError("not this tool's layout")
+        s["macros"] = macros
+    except (ModError, ValueError, IndexError, AssertionError, KeyError):
+        raise ModError("the macro changes are not made by this tool") from None
 
 
 def _gap_at(r, at, n):
@@ -1792,7 +1988,10 @@ def _read_leds(r, s):
         s[ANIM_OF[slot]] = BY_KEY[ANIM_OF[slot]].default
     s["menu_colors"] = {}
     task, stock = r["ledtask"], bytes.fromhex(SITES["ledtask"].stock)
-    gaps_empty = all(not any(r[f"gap{k}"]) for k in range(len(GAPS)))
+    base = {f"gap{k}": bytearray(size) for k, (_, size, _, _) in enumerate(GAPS)}   # the macros alone
+    for site, rel, new in _gap_writes(_macro_plan(s.get("macros") or {})[1]):
+        base[site][rel:rel + len(new)] = new
+    gaps_empty = all(bytes(base[k]) == r[k] for k in base)
     if task == stock:
         if not gaps_empty:
             raise ModError("this updater has changes not made by this tool")
@@ -1867,7 +2066,7 @@ def _read_leds(r, s):
             for slot, a in STOCK_LIKE.items():          # the stand-ins menu colors put in stock modes
                 if s["menu_colors"] and s[slot] and s[ANIM_OF[slot]] == a:
                     s[slot], s[ANIM_OF[slot]] = False, BY_KEY[ANIM_OF[slot]].default
-            want = {f"gap{k}": bytearray(size) for k, (_, size, _, _) in enumerate(GAPS)}
+            want = {k: bytearray(v) for k, v in base.items()}
             for site, rel, new in _gap_writes(_led_layout(s, version)):
                 want[site][rel:rel + len(new)] = new
             expected = bytearray(stock)

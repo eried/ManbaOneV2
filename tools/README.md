@@ -14,6 +14,8 @@ python tools\manba_modder.py --list                            # settings keys
 * Starts from the stock `ManbaOne_V2.21.exe` (checked by SHA-256).
 * Loads settings from a `.json` or from any updater it built.
 * Options are in `mods.py`, each a unique byte pattern checked before patching.
+* Macros tab: steps for M1 to M4 (buttons, D-pad, stick directions, how long), built into the updater.
+  "Save macro" and "Load macro" keep one macro in a small `.json` you can edit.
 
 Release folder: the tool and the emulator `.exe`, the files they share and the stock updater
 (`release.spec`, run by `.github/workflows/build-modder.yml`). The tool saves its updaters in
@@ -55,9 +57,11 @@ firmware). `screen_theme.py` recolors or replaces the screen pictures
 All read only:
 
 * `pad_logger.py`: logs every input and compares a macro's recording with its replay.
+  `python tools\pad_logger.py macro take.jsonl#2 --out m1.json` turns what was logged (the replay of a
+  macro, or your own presses) into a macro file for the tool's Macros tab.
 * `usb_watch.py`: shows which USB device the controller presents, button by button.
 * `test_kit.py`: builds one updater per thing to test, runs each in the emulator, and writes them
-  with a checklist to `updater	est_kit` (not committed). Flashing is by hand.
+  with a checklist to `updater\test_kit` (not committed). Flashing is by hand.
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter
   ([screen/README.md](../screen/README.md)).
 

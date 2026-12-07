@@ -11,6 +11,7 @@ run anywhere. Standard library only; it never writes to the controller.
   python tools/pad_logger.py record take.jsonl --seconds 120
   python tools/pad_logger.py bursts take.jsonl
   python tools/pad_logger.py compare take.jsonl#1 take.jsonl#2 --html report.html
+  python tools/pad_logger.py macro take.jsonl#2 --out macro_m1.json
 
 A take is a log file, optionally narrowed to one part of it:
   take.jsonl#2         the 2nd burst of activity (bursts are split by --gap idle seconds)
@@ -668,6 +669,72 @@ def cmd_compare(args):
         print(f"Wrote {args.json}")
 
 
+# --------------------------------------------------------------------------- a take as a macro
+
+MACRO_HOLD = {"A": "a", "B": "b", "X": "x", "Y": "y", "LB": "lb", "RB": "rb", "LT": "lt", "RT": "rt",
+              "LS": "ls", "RS": "rs", "Up": "up", "Down": "down", "Left": "left", "Right": "right"}
+MACRO_ORDER = list(MACRO_HOLD.values())
+MACRO_DIR = {"U": "up", "UL": "up-left", "L": "left", "DL": "down-left", "D": "down", "DR": "down-right",
+             "R": "right", "UR": "up-right"}
+MACRO_STEPS, MACRO_UNIT, MACRO_LONGEST = 40, 5, 0xFFFF * 5
+
+
+def macro_steps(steps):
+    """(macro steps for the tool's Macros tab, inputs a macro can't hold) from a take's steps.
+
+    A macro step holds buttons, the D-pad, fully pressed triggers and one of eight full-tilt
+    directions per stick, for a multiple of 5 ms. The controller plays each step about 5 ms longer
+    than it says (seen in the emulator), so that much is taken off: the macro plays as logged.
+    """
+    out, dropped = [], set()
+    for step in steps:
+        st = {"hold": []}
+        for label in step.key:
+            if label in MACRO_HOLD:
+                st["hold"].append(MACRO_HOLD[label])
+            elif label[:2] in ("L:", "R:"):
+                st["left_stick" if label[0] == "L" else "right_stick"] = MACRO_DIR[label[2:]]
+            else:
+                dropped.add(label)
+        st["hold"].sort(key=MACRO_ORDER.index)
+        ms = step.length * 1000
+        same = out and {k: v for k, v in out[-1].items() if k != "_ms"} == st
+        if same:                                       # equal once an input was dropped: one step
+            out[-1]["_ms"] += ms
+        else:
+            out.append(dict(st, _ms=ms))
+    while out and not (out[0]["hold"] or len(out[0]) > 2):
+        out.pop(0)
+    while out and not (out[-1]["hold"] or len(out[-1]) > 2):
+        out.pop()
+    for st in out:
+        ms = st.pop("_ms")
+        st["ms"] = min(MACRO_LONGEST, max(MACRO_UNIT, round((ms - MACRO_UNIT) / MACRO_UNIT) * MACRO_UNIT))
+    return out, sorted(dropped, key=label_order)
+
+
+def cmd_macro(args):
+    take = Take(args.take, args)
+    steps, dropped = macro_steps(take.steps)
+    if not steps:
+        raise SystemExit(f"{args.take}: nothing a macro can hold was pressed.")
+    if len(steps) > MACRO_STEPS:
+        raise SystemExit(f"{args.take}: {len(steps)} steps, a macro holds {MACRO_STEPS}. Pick a shorter part "
+                         "(file.jsonl@from:to) or raise --min-ms.")
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        raise SystemExit(f"{out} exists (use --force to overwrite).")
+    lines = ",\n".join("    " + json.dumps(st) for st in steps)
+    out.write_text('{\n  "macro": [\n' + lines + "\n  ]\n}\n", encoding="utf-8")
+    for n, st in enumerate(steps, 1):
+        sticks = [f"{side} stick {st[key]}" for side, key in (("left", "left_stick"), ("right", "right_stick")) if key in st]
+        print(f"  {n:2}  {st['ms']:6} ms  {' + '.join(st['hold'] + sticks) or 'nothing'}")
+    total = sum(st["ms"] + MACRO_UNIT for st in steps) / 1000
+    print(f"Wrote {out}: {len(steps)} steps, {total:.2f} s. Load it in the tool's Macros tab (Load macro...).")
+    if dropped:
+        print(f"Left out, a macro can't hold them: {', '.join(dropped)}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -710,6 +777,13 @@ def main(argv=None):
     p.add_argument("--json", help="also write the results as JSON")
     step_options(p)
     p.set_defaults(func=cmd_compare)
+
+    p = commands.add_parser("macro", help="turn a take into a macro file for the tool's Macros tab")
+    p.add_argument("take", help="what to turn into a macro, e.g. take.jsonl#2 (the replay of a macro)")
+    p.add_argument("--out", required=True, help="new macro .json file")
+    p.add_argument("--force", action="store_true", help="overwrite an existing file")
+    step_options(p)
+    p.set_defaults(func=cmd_macro)
 
     args = parser.parse_args(argv)
     args.func(args)
