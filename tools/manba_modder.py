@@ -338,6 +338,15 @@ def changed(settings):
             and not (k in mods.SLOT_OF and not settings.get(mods.SLOT_OF[k]))}
 
 
+def dangers(settings):
+    """The changed options that have broken a controller (Mod.danger)."""
+    return [mods.BY_KEY[k] for k in changed(settings) if mods.BY_KEY[k].danger]
+
+
+def danger_link(mod):
+    return "Issue #" + mod.danger.rsplit("/", 1)[-1]
+
+
 def write_output(out, exe, overwrite=False):
     out = Path(out)
     if out.name in PROTECTED and out.resolve().parent in (OUT_DIR.resolve(), (ROOT / "updater").resolve()):
@@ -722,7 +731,16 @@ def run_gui():
         stock.bind("<Enter>", lambda e: e.widget.configure(foreground="#0050c0",
                                                            font=("Segoe UI", 9, "underline")))
         stock.bind("<Leave>", lambda e: e.widget.configure(foreground="#888", font=("Segoe UI", 9)))
-        if mod.help:
+        if mod.danger:
+            box = tk.Frame(item, bg="#fde3e3", padx=8, pady=5)
+            box.pack(anchor="w", padx=(22, 0), pady=(2, 0))
+            tk.Label(box, text=mod.help, bg="#fde3e3", fg="#a40000", font=("Segoe UI", 9, "bold"),
+                     wraplength=wrap - 40, justify="left").pack(anchor="w")
+            more = tk.Label(box, text=danger_link(mod), bg="#fde3e3", fg="#003f9e", cursor="hand2",
+                            font=("Segoe UI", 9, "underline"))
+            more.pack(anchor="w")
+            more.bind("<Button-1>", lambda e, url=mod.danger: webbrowser.open(url))
+        elif mod.help:
             ttk.Label(item, text=mod.help, foreground="#555", wraplength=wrap, justify="left").pack(
                 anchor="w", padx=(22, 0))
         w["mark"] = mark
@@ -1940,6 +1958,12 @@ def run_gui():
         if not changed(settings):
             say("Nothing to change: everything is stock. Use the original updater for that.\n")
             return
+        for mod in dangers(settings):
+            if not messagebox.askyesno(
+                    "Danger", f"{mod.title} is changed.\n\n{mod.help}\n\n{danger_link(mod)}: {mod.danger}\n\n"
+                    "Build with it anyway?", icon="warning", default="no", parent=root):
+                say(f"Not built. Click \"stock:\" next to {mod.title} to put it back.\n")
+                return
         dlg = tk.Toplevel(root)
         dlg.withdraw()                         # shown once it is placed
         dlg.title("Build")
@@ -2103,7 +2127,7 @@ def main(argv=None):
     if args.list:
         for m in mods.MODS:
             extra = f" {m.lo}-{m.hi}" if m.kind == "int" else (f" {m.choices}" if m.kind == "choice" else "")
-            print(f"{m.key:22} {m.kind}{extra}  stock {m.default!r}{'  [advanced]' if m.advanced else ''}")
+            print(f"{m.key:22} {m.kind}{extra}  stock {m.default!r}{'  [advanced]' if m.advanced else ''}{'  [DANGER]' if m.danger else ''}")
         return 0
     if args.read:
         try:
@@ -2119,6 +2143,8 @@ def main(argv=None):
         parser.error("--settings needs --out")
     try:
         settings = changed(load_settings(args.settings))
+        for mod in dangers(settings):
+            print(f"DANGER: {mod.title} is changed. {mod.help} {mod.danger}", file=sys.stderr)
         exe, report = build(args.source, settings)
         sha = write_output(args.out, exe)
     except Exception as error:

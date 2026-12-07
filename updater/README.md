@@ -54,6 +54,9 @@
 | Light Show: lots of themes and effects, an animation per LED mode and color, reactions (triggers, sticks, buttons, battery, charging, turbo, macros) and menu colors | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; engine at `0x1002b03c`, `0x10019468` and `0x1000ff54`; frames in the free gaps (firmware/MAP.md) |
 
 * DInput and Bluetooth names show after a factory reset.
+* **Do not change the Bluetooth name:** a controller lost Bluetooth after a new name and a factory
+  reset, and going back to stock did not fix it
+  ([issue #106](https://github.com/eried/ManbaOneV2/issues/106)). The tool asks before building it.
 * Switch and iOS names are fixed: consoles check them.
 * Hidden: stick center snap (not tested yet) and the forced power-off wait (no visible effect, the
   power switch cuts the battery first).

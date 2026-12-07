@@ -114,6 +114,15 @@ class Sites(unittest.TestCase):
         self.assertEqual(hashlib.sha256(exe).hexdigest(), PASSTHROUGH_SHA)
 
 
+    def test_the_bluetooth_name_is_marked_dangerous(self):
+        import manba_modder
+        stock = mods.stock_settings()
+        self.assertEqual(manba_modder.dangers(stock), [])
+        self.assertEqual([m.key for m in manba_modder.dangers({**stock, "name_bt_android": "Mine"})],
+                         ["name_bt_android"])
+        self.assertIn("/issues/106", mods.BY_KEY["name_bt_android"].danger)
+
+
 class RoundTrip(unittest.TestCase):
     def test_random_settings(self):
         r = random.Random(11)

@@ -341,6 +341,7 @@ class Mod:
     unit: str = ""
     advanced: bool = False    # shown only with "Show advanced options"
     hidden: bool = False      # not shown: unproven; still read from files and builds
+    danger: str = ""          # a link: changing this has broken a controller; the tool asks first
 
     def label(self, value):
         if self.labels and value in self.choices:
@@ -450,10 +451,11 @@ MODS = [
     Mod("name_xinput_product", "Names", "Product (XInput)", "USB product name.",
         "text", "Controller", hi=10),
     Mod("name_hid_product", "Names", "Product (DInput)",
-        "Shows after a factory reset (LB+RB+BACK+START+X 4 s).", "text", "Gamepad", hi=7),
+        "Only shows after a factory reset. Read the Bluetooth name warning first.", "text", "Gamepad", hi=7),
     Mod("name_bt_android", "Names", "Bluetooth name (Android mode)",
-        "Shows after a factory reset. The Switch and iOS names are fixed: consoles check them.",
-        "text", "Manba One BFM", hi=13),
+        "DANGER, do not change: a controller lost Bluetooth after a new name and a factory reset, "
+        "and going back to stock did not fix it.",
+        "text", "Manba One BFM", hi=13, danger="https://github.com/eried/ManbaOneV2/issues/106"),
     Mod("led_on_multi", "Light Show", "Always on + Multicolor",
         "Stock: a still rainbow.", "bool", False, advanced=True),
     Mod("led_on_color", "Light Show", "Always on + any other color",

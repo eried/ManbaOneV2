@@ -162,9 +162,13 @@ located by pattern, as in `tools/patches.py`.
   * mode 3 → "Xbox Wireless Controller" (flash 0x4d8f4, pointer returned directly);
   * Switch → "Pro Controller" (0x4d8e4, direct) unless `0x115fa ∈ {2,5,7}`, which returns the
     address string 0x17d88;
-  * other modes → name from settings (cfg 0x249 / 0x26a: length byte + chars).
+  * other modes → name from settings into RAM `0x10c2c` (33 bytes): cfg 0x226 = length, 0x227.. =
+    chars; mode 7 uses cfg 0x249 / 0x24a.
 * At settings init (0x10011148-0x100111a0), "Manba One BFM" and "Gamepad_Touch" are copied into
-  cfg records (`23 20 len name`, 16 bytes) at cfg 0x224 / ….
+  cfg records (`23 20 0d name`, 16 bytes) at cfg 0x224 / 0x247, and the HID product string into
+  cfg 0x201 (`22 20 len name`). This runs only while cfg 0x200 is not 0x83.
+* Issue #106: Bluetooth was lost after a changed name and a factory reset, stock did not fix it.
+  The name is only these 13 copied bytes and mode 3 never reads it, so the cause is not known.
 * SDP/HID records: 0x4d934-0x4e2ab (PnP 045E:02FD, 057E:2009, 1949:0402; "ZhiXu Tech.",
   "Microsoft Corporation", "Nintendo", "BTP-KP50A BFM").
 * "Nintendo Switch" (0x515cc) is compared by the BT code, probably to detect the host name [I].
@@ -233,7 +237,7 @@ located by pattern, as in `tools/patches.py`.
 | cfg off | len | Contents |
 |---|---|---|
 | 0x200-0x2xx | | USB HID product string (0x203 length, 0x204.. chars), flags at 0x200/0x201 |
-| 0x224 … 0x26a | 16 each | BT name records (`23 20 len name`) |
+| 0x224, 0x247 | 16 each | BT name records (`23 20 len name`) |
 | 0x400 | 2 | saved mode (low 7 bits 1..7 → `0x11274`) |
 | 0x43e, 0x444 | 4 | 120000 (idle timeout default) [I] |
 | 0x440 | 4 | rumble strengths (cmd 02) |
