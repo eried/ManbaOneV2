@@ -358,11 +358,11 @@ class ModdedFirmware(unittest.TestCase):
         import io
         import json
         import tempfile
-        import manba_modder
+        import mods
         import pad_logger
         names = {"home": "Guide", "back": "Back", "start": "Start"}
         with tempfile.TemporaryDirectory() as d:
-            take, out = Path(d) / "take.jsonl", Path(d) / "macro.json"
+            take, out = Path(d) / "take.jsonl", Path(d) / "macro.txt"
             lines = [{"type": "header", "tool": "pad_logger", "version": 1}]
             for t, x in log:
                 lines.append({"t": t, "b": [names.get(b, b.upper() if len(b) < 3 else b.capitalize()) for b in x["buttons"]],
@@ -372,7 +372,7 @@ class ModdedFirmware(unittest.TestCase):
             take.write_text("".join(json.dumps(r) + chr(10) for r in lines), encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()):
                 pad_logger.main(["macro", str(take), "--out", str(out)])
-            return manba_modder.load_macro(out)
+            return mods.macro_from_text(out.read_text(encoding="utf-8"))
 
     def plays(self, e, paddle):
         """Press a paddle; self.seen gets every button the PC saw in the next 0.7 s."""

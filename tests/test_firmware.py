@@ -405,57 +405,134 @@ class Macros(unittest.TestCase):
             with self.assertRaises(mods.ModError, msg=k):
                 mods.read(bytes(y))
 
-    def test_macro_files_load_into_a_button(self):
-        import json
+    def test_a_macro_as_text(self):
+        steps = [{"hold": ["a"], "ms": 500}, {"hold": [], "ms": 100},
+                 {"hold": ["b", "lt", "up"], "left_stick": "up-left", "right_stick": "right", "ms": 250}]
+        text = mods.macro_text(steps)
+        self.assertEqual(text, "A 500\nwait 100\nB + LT + dpad up + left stick up-left + right stick right 250\n")
+        self.assertEqual(mods.macro_from_text(text), steps)
+        loose = "# a note\n\n  a   500 ms  # jump\nWAIT 100\nlt+B + Up + Left Stick up left + right stick RIGHT 251\n"
+        self.assertEqual(mods.macro_from_text(loose), steps)
+        self.assertEqual(mods.macro_from_text("# nothing yet\n\n"), [])
+        r = random.Random(4)
+        for _ in range(40):
+            for steps in random_macros(r).values():
+                self.assertEqual(mods.macro_from_text(mods.macro_text(steps)), steps)
+        for bad, line in (("A 100\nQ 50\n", "line 2"), ("A\n", "line 1"), ("A 100\n\nleft stick north 5\n", "line 3"),
+                          ("A 0\n", "line 1"), ("left stick up + left stick down 50\n", "line 1"),
+                          ("500\n", "line 1"), ("back 100\n", "line 1"), ("A 5\n" * 41, "41 steps")):
+            with self.assertRaises(mods.ModError) as e:
+                mods.macro_from_text(bad)
+            self.assertIn(line, str(e.exception))
+
+    def test_the_macros_folder(self):
         import tempfile
         import manba_modder
         steps = [{"hold": ["a"], "ms": 500}, {"hold": [], "left_stick": "down", "ms": 100}]
-        other = [{"hold": ["y"], "ms": 20}]
         with tempfile.TemporaryDirectory() as d:
-            one = Path(d) / "macro.json"
-            manba_modder.save_macro(one, steps)
-            self.assertEqual(json.loads(one.read_text())["macro"], steps)
-            self.assertEqual(manba_modder.load_macro(one, "m3"), steps)
-            both = Path(d) / "settings.json"
-            manba_modder.save_settings(both, dict(mods.stock_settings(), macros={"m2": steps, "m4": other}))
-            self.assertEqual(manba_modder.load_macro(both, "m4"), other)
-            self.assertEqual(manba_modder.load_macro(both, "m1"), steps)        # not there: the first one
-            self.assertEqual(manba_modder.load_settings(both)["macros"], {"m2": steps, "m4": other})
-            exe = Path(d) / "built.exe"
-            exe.write_bytes(manba_modder.build(str(STOCK), {"macros": {"m4": other}})[0])
-            self.assertEqual(manba_modder.load_macro(exe, "m4"), other)
-            self.assertIn("macros1", manba_modder.suggested_name({"macros": {"m4": other}}))
-            empty = Path(d) / "empty.json"
-            manba_modder.save_settings(empty, mods.stock_settings())
-            with self.assertRaises(ValueError):
-                manba_modder.load_macro(empty)
+            d = Path(d)
+            self.assertEqual(manba_modder.macro_library(d), {})
+            (d / "Combo.txt").write_text(mods.macro_text(steps), encoding="utf-8")
+            (d / "broken.txt").write_text("A 100\nnope 5\n", encoding="utf-8")
+            (d / "blank.txt").write_text("# later\n", encoding="utf-8")
+            (d / "notes.md").write_text("not a macro", encoding="utf-8")
+            lib = manba_modder.macro_library(d)
+            self.assertEqual(list(lib), ["blank", "broken", "Combo"])
+            self.assertEqual(lib["Combo"][1], steps)
+            self.assertEqual(lib["blank"][1], [])
+            self.assertIsNone(lib["broken"][1])
+            self.assertIn("line 2", lib["broken"][2])
+            # loaded settings: a macro goes to the file that already has it, else to a new one
+            self.assertEqual(manba_modder.keep_macro(steps, "loaded m1", d), "Combo")
+            other = [{"hold": ["y"], "ms": 20}]
+            self.assertEqual(manba_modder.keep_macro(other, "loaded m1", d), "loaded m1")
+            self.assertEqual(manba_modder.keep_macro(other, "loaded m2", d), "loaded m1")
+            self.assertEqual(manba_modder.macro_library(d)["loaded m1"][1], other)
+            self.assertEqual(manba_modder.free_macro_name("loaded m1", d), "loaded m1 2")
+            self.assertEqual(manba_modder.free_macro_name("fresh", d), "fresh")
+        self.assertEqual(mods.macro_from_text(manba_modder.MACRO_EXAMPLE),
+                         [{"hold": ["a"], "ms": 200}, {"hold": [], "ms": 100},
+                          {"hold": ["b"], "left_stick": "up", "ms": 300}])
+        for name, ok in (("combo 2", True), ("", False), (" x", False), ("a/b", False), ("a:b", False), ("..", False)):
+            self.assertEqual(manba_modder.macro_name_ok(name), ok, name)
+        self.assertIn("macros1", manba_modder.suggested_name({"macros": {"m4": other}}))
 
     def test_a_logged_take_becomes_a_macro(self):
         import contextlib
         import io
         import json
         import tempfile
-        import manba_modder
         import pad_logger
         idle = {"b": [], "lx": 0, "ly": 0, "rx": 0, "ry": 0, "lt": 0, "rt": 0}
         states = [(0.0, idle), (1.0, dict(idle, b=["A"])), (1.505, idle),
                   (1.61, dict(idle, b=["B", "Back"], lt=1.0, ly=1.0)), (1.865, dict(idle, b=["Back"])),
                   (1.9, idle), (2.4, dict(idle, b=["Up"], rx=-0.8, ry=-0.8)), (2.43, idle)]
         with tempfile.TemporaryDirectory() as d:
-            log, out = Path(d) / "take.jsonl", Path(d) / "macro.json"
+            log, out = Path(d) / "take.jsonl", Path(d) / "combo.txt"
             rows = [{"type": "header", "tool": "pad_logger", "version": 1}]
             rows += [dict(state, t=t) for t, state in states] + [{"type": "end", "t": 6.0}]
-            log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            log.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
                 pad_logger.main(["macro", str(log), "--out", str(out)])
             self.assertIn("Back", said.getvalue())               # a macro can't hold it
-            self.assertEqual(manba_modder.load_macro(out), [
-                {"hold": ["a"], "ms": 500}, {"hold": [], "ms": 100},
-                {"hold": ["b", "lt"], "left_stick": "up", "ms": 250}, {"hold": [], "ms": 530},
-                {"hold": ["up"], "right_stick": "down-left", "ms": 25}])
+            self.assertEqual(out.read_text(encoding="utf-8"),
+                             "A 500\nwait 100\nB + LT + left stick up 250\nwait 530\n"
+                             "dpad up + right stick down-left 25\n")
             with self.assertRaises(SystemExit):                  # it does not overwrite
                 pad_logger.main(["macro", str(log), "--out", str(out)])
+
+    def test_the_recorder_starts_at_the_first_press_and_ends_when_quiet(self):
+        import pad_logger
+        idle = {"b": [], "lx": 0, "ly": 0, "rx": 0, "ry": 0, "lt": 0, "rt": 0}
+
+        def play(rec, script, until, step=0.001):
+            """Feed a script of (time, state) changes every ms; the time it ended, or None."""
+            t, state, k = 0.0, idle, 0
+            while t < until:
+                while k < len(script) and script[k][0] <= t + 1e-9:
+                    state, k = script[k][1], k + 1
+                if not rec.feed(t, state):
+                    return round(t, 3)
+                t += step
+            return None
+        script = [(2.0, dict(idle, b=["A"])), (2.5, idle), (2.6, dict(idle, b=["B", "Start"], lx=-0.3, ly=0.9)),
+                  (2.85, dict(idle, b=["Start"])), (2.9, idle), (9.0, dict(idle, b=["X"]))]
+        rec = pad_logger.MacroRecorder(quiet=5.0)
+        self.assertTrue(rec.feed(0.0, idle))                 # waiting: the 2 s before the first press don't count
+        self.assertIsNone(rec.started)
+        ended = play(rec, script, 20)
+        self.assertEqual(ended, 7.899)                       # 5 s after everything was let go
+        self.assertTrue(rec.done and not rec.full)
+        self.assertEqual(mods._check(mods.BY_KEY["macros"], {"m1": rec.steps})["m1"],
+                         [{"hold": ["a"], "ms": 495}, {"hold": [], "ms": 95},
+                          {"hold": ["b"], "left_stick": "up", "ms": 245}])     # 5 ms off each: it plays as pressed
+        self.assertEqual(rec.dropped, ["Start"])
+        self.assertFalse(rec.feed(30.0, dict(idle, b=["Y"])))                 # ended: nothing more gets in
+        # Stop while a button is still held: it counts up to the last reading
+        rec = pad_logger.MacroRecorder(quiet=5.0)
+        self.assertIsNone(play(rec, [(1.0, dict(idle, b=["A"])), (1.2, dict(idle, b=["A", "B"]))], 1.5))
+        rec.finish()
+        self.assertEqual([st["hold"] for st in rec.steps], [["a"], ["a", "b"]])
+        self.assertEqual([st["ms"] for st in rec.steps], [195, 295])
+        # nothing pressed, then Stop
+        rec = pad_logger.MacroRecorder()
+        play(rec, [], 1.0)
+        rec.finish()
+        self.assertEqual(rec.steps, [])
+        # a full macro ends the recording
+        taps = []
+        for n in range(30):
+            taps += [(1 + n * 0.1, dict(idle, b=["A"])), (1.05 + n * 0.1, idle)]
+        rec = pad_logger.MacroRecorder()
+        play(rec, taps, 10)
+        self.assertTrue(rec.done and rec.full)
+        self.assertEqual(len(rec.steps), mods.MACRO_MAX_STEPS - 1)            # 20 presses, 19 pauses
+        self.assertEqual(rec.steps[-1]["hold"], ["a"])
+        # a controller that goes away reads as nothing held
+        rec = pad_logger.MacroRecorder(quiet=3.0)
+        self.assertEqual(play(rec, [(1.0, dict(idle, b=["A"])), (1.3, None)], 10), 4.3)
+        self.assertEqual([st["hold"] for st in rec.steps], [["a"]])
 
     def test_the_light_show_and_full_macros_share_the_space(self):
         full = [{"hold": ["a"], "ms": 5}] * mods.MACRO_MAX_STEPS

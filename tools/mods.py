@@ -555,6 +555,60 @@ def macro_ms(steps):
     return sum(st["ms"] + MACRO_UNIT_MS for st in steps)
 
 
+MACRO_WORDS = {"a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT",
+               "ls": "LS", "rs": "RS", "up": "dpad up", "down": "dpad down", "left": "dpad left",
+               "right": "dpad right"}
+MACRO_HELP = ("A, B, X, Y, LB, RB, LT, RT, LS, RS, dpad up/down/left/right, left stick up, "
+              "right stick down-left, or wait")
+
+
+def macro_text(steps):
+    """Steps as the text of a macro file: one step per line, what is held and then the ms."""
+    lines = []
+    for st in steps:
+        held = [MACRO_WORDS[b] for b in st["hold"]]
+        held += [f"{side} stick {st[key]}" for side, key in (("left", "left_stick"), ("right", "right_stick"))
+                 if key in st]
+        lines.append(f"{' + '.join(held) or 'wait'} {st['ms']}")
+    return "".join(line + "\n" for line in lines)
+
+
+def macro_from_text(text):
+    """The checked steps of a macro file's text (none for an empty one). One step per line: what is
+    held, joined with +, then the ms. # starts a note. ModError names the line that is wrong."""
+    import re
+    words = {v.lower(): k for k, v in MACRO_WORDS.items()}
+    for k in ("up", "down", "left", "right"):
+        words.update({k: k, f"d-pad {k}": k})
+    steps = []
+    for n, line in enumerate(text.splitlines(), 1):
+        parts = line.split("#", 1)[0].lower().split()
+        if not parts:
+            continue
+        if parts[-1] == "ms":
+            parts.pop()
+        if len(parts) < 2 or not parts[-1].isdigit():
+            raise ModError(f"line {n}: write what is held and then the ms, like 'A 500' or 'wait 100'")
+        st = {"hold": [], "ms": int(parts.pop())}
+        what = " ".join(parts)
+        for token in ([] if what in ("wait", "nothing", "-") else what.split("+")):
+            token = " ".join(token.split())
+            stick = re.fullmatch(r"(left|right) stick (.+)", token)
+            if stick:
+                key, way = stick.group(1) + "_stick", stick.group(2).replace(" ", "-")
+                if way not in MACRO_DIRS or key in st:
+                    raise ModError(f"line {n}: '{token}': one direction per stick, of {', '.join(MACRO_DIRS)}")
+                st[key] = way
+            elif token in words:
+                st["hold"].append(words[token])
+            else:
+                raise ModError(f"line {n}: '{token}' is not something a macro can hold. Use {MACRO_HELP}")
+        steps.append(_macro_step(f"line {n}", st))
+    if len(steps) > MACRO_MAX_STEPS:
+        raise ModError(f"{len(steps)} steps: a macro holds {MACRO_MAX_STEPS}")
+    return steps
+
+
 def _macro_stub(at, tables):
     """Code at ``at``: the instruction the hook replaced, a copy of each (button, address, length)
     table into RAM, and back to the loader's return."""

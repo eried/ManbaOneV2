@@ -329,30 +329,56 @@ def choose(root, title, text, options):
     return picked[0]
 
 
-def load_macro(path, key="m1"):
-    """Steps of one macro: from a macro file ({"macro": [steps]}), or the macro of ``key`` (else the
-    first one) in a settings file or an updater built here."""
-    path = Path(path)
-    if path.suffix.lower() == ".exe" or path.read_bytes()[:2] == b"MZ":
-        macros = read_updater(path)["macros"]
-    else:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and "macro" in data:
-            macros = {key: data["macro"]}
-        elif isinstance(data, dict):
-            macros = data.get("macros") or {}
-        else:
-            raise ValueError(f"{path.name} is not a macro or settings file")
-    macros = mods._check(mods.BY_KEY["macros"], macros)
-    if not macros:
-        raise ValueError(f"{path.name} has no macro")
-    return macros[key] if key in macros else next(iter(macros.values()))
+MACRO_DIR = ROOT / "macros"                     # one text file per macro, next to the tool
+MACRO_EXAMPLE = """# One step per line: what is held, then for how many ms.
+# Buttons: A B X Y LB RB LT RT LS RS, dpad up, dpad down, dpad left, dpad right
+# Sticks: left stick up, right stick down-left (eight directions, always full tilt)
+# wait = nothing held
+A 200
+wait 100
+B + left stick up 300
+"""
 
 
-def save_macro(path, steps):
-    steps = mods._check(mods.BY_KEY["macros"], {"m1": steps})["m1"]
-    lines = ",\n".join("    " + json.dumps(st) for st in steps)
-    Path(path).write_text('{\n  "macro": [\n' + lines + "\n  ]\n}\n", encoding="utf-8")
+def macro_library(folder=None):
+    """{name: (text, steps, error)} for every .txt in the macros folder. steps is None when the
+    text has an error, and empty for a file with no steps."""
+    out = {}
+    for path in sorted(Path(folder or MACRO_DIR).glob("*.txt"), key=lambda p: p.stem.lower()):
+        try:
+            text = path.read_text(encoding="utf-8")
+            out[path.stem] = (text, mods.macro_from_text(text), "")
+        except mods.ModError as error:
+            out[path.stem] = (text, None, str(error))
+        except (OSError, UnicodeDecodeError) as error:
+            out[path.stem] = ("", None, f"can't read the file: {error}")
+    return out
+
+
+def macro_name_ok(name):
+    return bool(name) and name == name.strip() and name not in (".", "..") and not any(
+        c in '\\/:*?"<>|' or ord(c) < 32 for c in name)
+
+
+def free_macro_name(base, folder=None):
+    """``base``, or ``base 2``, ``base 3``... : a name no file in the macros folder has."""
+    folder, name, n = Path(folder or MACRO_DIR), base, 1
+    while (folder / f"{name}.txt").exists():
+        n += 1
+        name = f"{base} {n}"
+    return name
+
+
+def keep_macro(steps, base, folder=None):
+    """The name of the macro file that holds ``steps``: one already in the folder, else a new one."""
+    folder = Path(folder or MACRO_DIR)
+    for name, (_, have, _) in macro_library(folder).items():
+        if have == steps:
+            return name
+    folder.mkdir(parents=True, exist_ok=True)
+    name = free_macro_name(base, folder)
+    (folder / f"{name}.txt").write_text(mods.macro_text(steps), encoding="utf-8")
+    return name
 
 
 def save_settings(path, settings):
@@ -1869,240 +1895,494 @@ def run_gui():
 
     # ------------------------------------------------------------------ Macros tab
     def build_macros(parent):
+        from tkinter import simpledialog
         mod = mods.BY_KEY["macros"]
-        names = {"a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT",
-                 "ls": "LS", "rs": "RS", "up": "Up", "down": "Down", "left": "Left", "right": "Right"}
-        dirs = ["centered"] + list(mods.MACRO_DIRS)
-        steps = {k: [] for k in mods.MACRO_KEYS}        # what each button plays
-        cur = tk.StringVar(value="m1")
-        loading = [False]                               # the editor is being filled: its changes are not edits
+        bold = ("Segoe UI", 10, "bold")
+        try:
+            if not MACRO_DIR.exists():
+                MACRO_DIR.mkdir()
+                (MACRO_DIR / "example.txt").write_text(MACRO_EXAMPLE, encoding="utf-8")
+        except OSError:
+            pass
+        lib = {}                                        # name -> (text, steps or None, error)
+        slots = {k: {"name": None, "steps": []} for k in mods.MACRO_KEYS}    # what M1 to M4 get
+        cur = [None]                                    # the file in the editor
+        pending = [None]                                # the timer of an edit not saved yet
+        loading = [False]
+        seen = [None]                                   # the folder as last read (names and times)
+        iid_of, name_of = {}, {}
 
         head = ttk.Frame(parent)
         head.grid(row=0, column=0, sticky="ew")
-        title = ttk.Label(head, text=mod.title, font=("Segoe UI", 10, "bold"))
+        title = ttk.Label(head, text=mod.title, font=bold)
         title.pack(anchor="w")
-        ttk.Label(head, text=mod.help, foreground="#555", wraplength=wrap, justify="left").pack(anchor="w")
-        ttk.Label(head, text="Not flashed yet. Which paddle is M1 is not confirmed. Sticks go to full tilt in eight "
-                  "directions and triggers are fully pressed. A macro of one step is held for as long as the "
-                  "paddle is. Each step plays about 5 ms longer than it says.", foreground="#555",
-                  wraplength=wrap, justify="left").pack(anchor="w", pady=(4, 0))
+        ttk.Label(head, text="Each macro is a text file in the macros folder. Drag one onto M1 to M4, or select "
+                  "it and press 1 to 4: that button starts with it every time the controller is switched on. "
+                  "A button left empty keeps what the controller recorded.", foreground="#555",
+                  wraplength=wrap, justify="left").pack(anchor="w")
+        ttk.Label(head, text="Not flashed yet. Which paddle is M1 is not confirmed. A stick is one of eight "
+                  "directions at full tilt and a trigger is fully pressed: a macro has no room for more.",
+                  foreground="#555", wraplength=wrap, justify="left").pack(anchor="w", pady=(4, 0))
 
-        pick = ttk.Frame(parent)
-        pick.grid(row=1, column=0, sticky="w", pady=(10, 4))
-        radios = {}
-        for key in mods.MACRO_KEYS:
-            radios[key] = ttk.Radiobutton(pick, value=key, variable=cur, command=lambda: show())
-            radios[key].pack(side="left", padx=(0, 14))
-
-        cols = (("n", "#", 36), ("ms", "ms", 70), ("hold", "Held", 300), ("left", "Left stick", 110),
-                ("right", "Right stick", 110))
+        body = ttk.Frame(parent)
+        body.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        body.columnconfigure(0, weight=1)
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky="nsew")
+        ttk.Label(left, text="Macros folder", font=bold).pack(anchor="w")
         style.configure("Macro.Treeview", rowheight=tkfont.nametofont("TkDefaultFont").metrics("linespace") + 6)
-        tree = ttk.Treeview(parent, columns=[c for c, _, _ in cols], show="headings", height=10,
-                            selectmode="browse", style="Macro.Treeview")
-        for c, text, width in cols:
-            tree.heading(c, text=text, anchor="w")
-            tree.column(c, width=width, anchor="w", stretch=c == "hold")
-        tree.grid(row=2, column=0, sticky="ew")
-
-        edit = ttk.Frame(parent)
-        edit.grid(row=3, column=0, sticky="w", pady=(8, 0))
-
-        def line(text, pady=6):
-            f = ttk.Frame(edit)
-            f.pack(anchor="w", pady=(pady, 0))
-            ttk.Label(f, text=text, width=10).pack(side="left")
-            return f
-        f = line("Lasts:", 0)
-        ms = tk.StringVar(value="100")
-        ms_box = ttk.Spinbox(f, from_=mods.MACRO_UNIT_MS, to=mods.MACRO_MAX_MS, increment=mods.MACRO_UNIT_MS,
-                             textvariable=ms, width=8)
-        ms_box.pack(side="left")
-        ttk.Label(f, text="ms").pack(side="left", padx=(6, 0))
-        hold, checks = {}, []
-        for text, group in (("Held:", list(mods.MACRO_BUTTONS)[:10]), ("D-pad:", list(mods.MACRO_BUTTONS)[10:])):
-            f = line(text)
-            for b in group:
-                hold[b] = tk.BooleanVar(value=False)
-                checks.append(ttk.Checkbutton(f, text=names[b], variable=hold[b], command=lambda: edited()))
-                checks[-1].pack(side="left", padx=(0, 10))
-        sticks = {}
-        for key, text in (("left_stick", "Left stick:"), ("right_stick", "Right stick:")):
-            f = line(text)
-            sticks[key] = ttk.Combobox(f, values=dirs, width=12, state="readonly")
-            sticks[key].pack(side="left")
-            sticks[key].current(0)
-            sticks[key].bind("<<ComboboxSelected>>", lambda e: edited())
-
-        row = ttk.Frame(parent)
-        row.grid(row=4, column=0, sticky="w", pady=(10, 0))
+        tree = ttk.Treeview(left, columns=("name", "info"), show="headings", height=7, selectmode="browse",
+                            style="Macro.Treeview")
+        tree.heading("name", text="Name", anchor="w")
+        tree.heading("info", text="Length", anchor="w")
+        tree.column("name", width=220, anchor="w")
+        tree.column("info", width=150, anchor="w")
+        tree.pack(fill="x", pady=(4, 0))
+        row = ttk.Frame(left)
+        row.pack(anchor="w", pady=(6, 0))
         buttons_ = {}
-        for name, text in (("add", "Add step"), ("copy", "Duplicate"), ("remove", "Remove"), ("up", "Move up"),
-                           ("down", "Move down"), ("clear", "Clear")):
-            buttons_[name] = ttk.Button(row, text=text)
+        for name, label in (("record", "Record..."), ("new", "New"), ("rename", "Rename"), ("delete", "Delete")):
+            buttons_[name] = ttk.Button(row, text=label)
             buttons_[name].pack(side="left", padx=(0, 6))
-        files = ttk.Frame(parent)
-        files.grid(row=5, column=0, sticky="w", pady=(8, 0))
-        load_btn = ttk.Button(files, text="Load macro...")
-        load_btn.pack(side="left", padx=(0, 6))
-        save_btn = ttk.Button(files, text="Save macro...")
-        save_btn.pack(side="left")
+
+        right = ttk.Frame(body)
+        right.grid(row=0, column=1, sticky="n", padx=(16, 0))
+        ttk.Label(right, text="Goes to the controller", font=bold).pack(anchor="w")
+        slot_w = {}
+        for key in mods.MACRO_KEYS:
+            f = tk.Frame(right, bd=1, relief="solid", bg="white", padx=8, pady=5)
+            f.pack(fill="x", pady=(4, 0))
+            tk.Label(f, text=key.upper(), bg="white", font=bold, width=4, anchor="w").pack(side="left")
+            what = tk.Label(f, bg="white", width=24, anchor="w")
+            what.pack(side="left")
+            x = tk.Label(f, bg="white", fg="#888", width=2, cursor="hand2")
+            x.pack(side="right")
+            x.bind("<Button-1>", lambda e, k=key: assign(k, None))
+            what.bind("<Button-1>", lambda e, k=key: slots[k]["name"] in lib and show(slots[k]["name"]))
+            slot_w[key] = (f, what, x)
+        buttons_["folder"] = ttk.Button(right, text="Open the macros folder")
+        buttons_["folder"].pack(anchor="w", pady=(8, 0))
+
+        edit_title = ttk.Label(parent, font=bold)
+        edit_title.grid(row=2, column=0, sticky="w", pady=(12, 2))
+        text = tk.Text(parent, height=11, wrap="none", font=("Consolas", 10), undo=True)
+        text.grid(row=3, column=0, sticky="ew")
         info = ttk.Label(parent, foreground="#555", wraplength=wrap, justify="left")
-        info.grid(row=6, column=0, sticky="w", pady=(8, 0))
+        info.grid(row=4, column=0, sticky="w", pady=(6, 0))
 
-        def selected():
-            sel = tree.selection()
-            return tree.index(sel[0]) if sel else None
+        def length(name):
+            _, steps, _ = lib[name]
+            if steps is None:
+                return "has an error"
+            if not steps:
+                return "empty"
+            return f"{len(steps)} step{'s' if len(steps) != 1 else ''}, {mods.macro_ms(steps) / 1000:.2f} s"
 
-        def cells(n, st):
-            return (n + 1, st["ms"], " + ".join(names[b] for b in st["hold"]) or "nothing",
-                    st.get("left_stick", ""), st.get("right_stick", ""))
+        def folder_state():
+            try:
+                return sorted((p.name, p.stat().st_mtime_ns) for p in MACRO_DIR.glob("*.txt"))
+            except OSError:
+                return []
 
-        def show(select=None):
-            """Fill the list for the picked button; keep or move the selection."""
-            now = steps[cur.get()]
-            keep = selected() if select is None else select
+        def scan(select=None):
+            """Read the folder again, and take changed files into the buttons that use them."""
+            flush()
+            lib.clear()
+            lib.update(macro_library())
+            seen[0] = folder_state()
+            took = follow()
             tree.delete(*tree.get_children())
-            for n, st in enumerate(now):
-                tree.insert("", "end", values=cells(n, st))
-            if now:
-                tree.selection_set(tree.get_children()[min(keep or 0, len(now) - 1)])
-            for key in mods.MACRO_KEYS:
-                radios[key].configure(text=f"{key.upper()} ({len(steps[key])})" if steps[key] else key.upper())
-            fill()
-            status()
+            iid_of.clear()
+            name_of.clear()
+            for n, name in enumerate(lib):
+                iid_of[name], name_of[f"i{n}"] = f"i{n}", name
+                tree.insert("", "end", iid=f"i{n}", values=(name, length(name)))
+            want = select if select in lib else cur[0] if cur[0] in lib else next(iter(lib), None)
+            cur[0] = None
+            show(want)
+            if took:
+                refresh()
 
-        def fill():
-            """The selected step into the editor."""
-            n = selected()
-            st = steps[cur.get()][n] if n is not None else {"hold": [], "ms": 100}
+        def follow():
+            """Buttons take the new steps of their file; True when one changed."""
+            took = False
+            for slot in slots.values():
+                steps = lib.get(slot["name"], ("", None, ""))[1]
+                if steps and steps != slot["steps"]:
+                    slot["steps"], took = steps, True
+            return took
+
+        def show(name):
+            """A file into the editor."""
+            flush()
+            cur[0] = name
             loading[0] = True
-            ms.set(str(st["ms"]))
-            for b in hold:
-                hold[b].set(b in st["hold"])
-            for key, box in sticks.items():
-                box.current(dirs.index(st.get(key, "centered")))
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            if name is None:
+                edit_title.configure(text="No macro yet: record one, or make a new one.")
+                text.configure(state="disabled")
+            else:
+                text.insert("1.0", lib[name][0])
+                text.edit_reset()
+                edit_title.configure(text=name)
+                if tree.selection() != (iid_of[name],):
+                    tree.selection_set(iid_of[name])
+                tree.see(iid_of[name])
             loading[0] = False
-            for w in [ms_box, *checks]:
-                w.state(["!disabled"] if n is not None else ["disabled"])
-            for box in sticks.values():
-                box.configure(state="readonly" if n is not None else "disabled")
+            status()
 
         def status():
-            now = steps[cur.get()]
-            full = len(now) >= mods.MACRO_MAX_STEPS
-            n = selected()
-            buttons_["add"].state(["disabled"] if full else ["!disabled"])
-            buttons_["copy"].state(["disabled"] if full or n is None else ["!disabled"])
-            for name in ("remove", "up", "down"):
-                buttons_[name].state(["disabled"] if n is None else ["!disabled"])
-            buttons_["clear"].state(["!disabled"] if now else ["disabled"])
-            save_btn.state(["!disabled"] if now else ["disabled"])
-            s = {"macros": get()}
-            used = mods.macro_used(s)
-            text = (f"{cur.get().upper()}: {len(now)} of {mods.MACRO_MAX_STEPS} steps, "
-                    f"{mods.macro_ms(now) / 1000:.2f} s." if now else f"{cur.get().upper()}: no macro built in.")
-            if used:
-                text += f" The macros take {used} bytes of the free space the light show also uses."
-            info.configure(text=text)
+            name = cur[0]
+            for b in ("rename", "delete"):
+                buttons_[b].state(["disabled"] if name is None else ["!disabled"])
+            for key, (f, what, x) in slot_w.items():
+                slot = slots[key]
+                if not slot["steps"]:
+                    label, color = "(empty)", "#888"
+                elif slot["name"] not in lib:
+                    label, color = f"{slot['name']} (file gone)", "#a40000"
+                elif lib[slot["name"]][1] is None:
+                    label, color = f"{slot['name']} (has an error)", "#a40000"
+                else:
+                    label, color = slot["name"], "#000"
+                what.configure(text=label, fg=color)
+                x.configure(text="×" if slot["steps"] else "")
+            if name is None:
+                info.configure(text="")
+            elif lib[name][1] is None:
+                info.configure(text=lib[name][2], foreground="#c00")
+            else:
+                used = mods.macro_used({"macros": get()})
+                info.configure(foreground="#555", text=length(name).capitalize() + "." + (
+                    f" The macros on M1 to M4 take {used} bytes of the free space the light show also uses."
+                    if used else ""))
 
-        def edited(*_):
-            """The editor changed: into the selected step."""
-            n = selected()
-            if loading[0] or n is None:
+        def assign(key, name):
+            """Put a macro on a button (None empties it)."""
+            flush()
+            if name is None:
+                slots[key] = {"name": None, "steps": []}
+            elif not lib[name][1]:
+                say(f"{name} can't go on {key.upper()}: " + (lib[name][2] or "it has no steps") + ".\n")
                 return
-            try:
-                value = int(ms.get())
-            except ValueError:
-                return
-            st = {"hold": [b for b in hold if hold[b].get()], "ms": max(mods.MACRO_UNIT_MS, min(mods.MACRO_MAX_MS, value))}
-            for key, box in sticks.items():
-                if box.current() > 0:
-                    st[key] = dirs[box.current()]
-            st = mods._macro_step("step", st)
-            steps[cur.get()][n] = st
-            tree.item(tree.get_children()[n], values=cells(n, st))
+            else:
+                slots[key] = {"name": name, "steps": lib[name][1]}
             status()
             refresh()
 
-        def change(work):
-            def run():
-                now, n = steps[cur.get()], selected()
-                show(work(now, n))
-                refresh()
-            return run
+        def edited(e=None):
+            if loading[0] or cur[0] is None:
+                return
+            if pending[0]:
+                root.after_cancel(pending[0])
+            pending[0] = root.after(400, flush)
 
-        def add(now, n):
-            at = len(now) if n is None else n + 1
-            now.insert(at, {"hold": [], "ms": 100})
-            return at
-
-        def duplicate(now, n):
-            now.insert(n + 1, dict(now[n], hold=list(now[n]["hold"])))
-            return n + 1
-
-        def remove(now, n):
-            del now[n]
-            return max(0, n - 1) if n >= len(now) else n
-
-        def move(by):
-            def work(now, n):
-                to = n + by
-                if 0 <= to < len(now):
-                    now[n], now[to] = now[to], now[n]
-                    return to
-                return n
-            return work
-
-        def clear(now, n):
-            del now[:]
-            return 0
-
-        for name, work in (("add", add), ("copy", duplicate), ("remove", remove), ("up", move(-1)),
-                           ("down", move(1)), ("clear", clear)):
-            buttons_[name].configure(command=change(work))
-        tree.bind("<<TreeviewSelect>>", lambda e: (fill(), status()))
-        tree.bind("<Delete>", lambda e: selected() is not None and change(remove)())
-        ms.trace_add("write", edited)
-
-        def load_file():
-            path = filedialog.askopenfilename(
-                title=f"Load a macro for {cur.get().upper()}", initialdir=str(OUT_DIR),
-                filetypes=[("Macro, settings or updater", "*.json *.exe"), ("All files", "*.*")])
-            if not path:
+        def flush(e=None):
+            """The editor's text into its file, and into the buttons that use it."""
+            if pending[0]:
+                root.after_cancel(pending[0])
+                pending[0] = None
+            name = cur[0]
+            if name is None or name not in lib:
+                return
+            new = text.get("1.0", "end-1c")
+            if new.rstrip("\n") == lib[name][0].rstrip("\n"):
+                return
+            new = new.rstrip("\n") + "\n"
+            try:
+                (MACRO_DIR / f"{name}.txt").write_text(new, encoding="utf-8")
+            except OSError as error:
+                say(f"Could not save {name}: {error}\n")
                 return
             try:
-                steps[cur.get()] = load_macro(path, cur.get())
-            except (OSError, ValueError) as error:       # ModError is a ValueError
-                say(f"Could not load a macro from {Path(path).name}: {error}\n")
-                return
-            show(0)
-            refresh()
-            say(f"Loaded {len(steps[cur.get()])} step(s) from {Path(path).name} into {cur.get().upper()}.\n")
+                lib[name] = (new, mods.macro_from_text(new), "")
+            except mods.ModError as error:
+                lib[name] = (new, None, str(error))
+            seen[0] = folder_state()
+            tree.set(iid_of[name], "info", length(name))
+            took = follow()
+            status()
+            if took:
+                refresh()
 
-        def save_file():
-            path = filedialog.asksaveasfilename(
-                title=f"Save the macro of {cur.get().upper()}", initialdir=str(OUT_DIR),
-                initialfile=f"macro_{cur.get()}.json", defaultextension=".json", filetypes=[("Macro", "*.json")])
-            if path:
-                save_macro(path, steps[cur.get()])
-                say(f"Saved {path}\n")
-        load_btn.configure(command=load_file)
-        save_btn.configure(command=save_file)
+        # ---- drag a macro onto a button
+        drag = {"name": None, "tip": None, "over": None, "from": (0, 0)}
+
+        def slot_at(x, y):
+            w = root.winfo_containing(x, y)
+            while w is not None:
+                for key, (f, _, _) in slot_w.items():
+                    if w is f:
+                        return key
+                w = w.master
+            return None
+
+        def lit(key):
+            if drag["over"] != key:
+                drag["over"] = key
+                for k, (f, _, _) in slot_w.items():
+                    for w in (f, *f.winfo_children()):
+                        w.configure(bg="#fff3b0" if k == key else "white")
+
+        def press(e):
+            drag["name"], drag["from"] = name_of.get(tree.identify_row(e.y)), (e.x_root, e.y_root)
+
+        def motion(e):
+            if drag["name"] is None:
+                return
+            if drag["tip"] is None:
+                if abs(e.x_root - drag["from"][0]) + abs(e.y_root - drag["from"][1]) < 6:
+                    return
+                drag["tip"] = tk.Toplevel(root)
+                drag["tip"].overrideredirect(True)
+                drag["tip"].attributes("-topmost", True)
+                tk.Label(drag["tip"], text=drag["name"], bg="#ffd43b", padx=8, pady=3).pack()
+            drag["tip"].geometry(f"+{e.x_root + 14}+{e.y_root + 10}")
+            lit(slot_at(e.x_root, e.y_root))
+
+        def release(e):
+            name, tip = drag["name"], drag["tip"]
+            drag["name"] = drag["tip"] = None
+            if tip is not None:
+                tip.destroy()
+                key = slot_at(e.x_root, e.y_root)
+                lit(None)
+                if key:
+                    assign(key, name)
+
+        tree.bind("<ButtonPress-1>", press, add="+")
+        tree.bind("<B1-Motion>", motion, add="+")
+        tree.bind("<ButtonRelease-1>", release, add="+")
+        tree.bind("<<TreeviewSelect>>", lambda e: tree.selection() and name_of.get(tree.selection()[0]) != cur[0]
+                  and show(name_of.get(tree.selection()[0])))
+        for n, key in enumerate(mods.MACRO_KEYS, 1):
+            tree.bind(str(n), lambda e, k=key: cur[0] is not None and assign(k, cur[0]))
+        text.bind("<KeyRelease>", edited)
+        text.bind("<<Paste>>", lambda e: root.after(1, edited))
+        text.bind("<<Cut>>", lambda e: root.after(1, edited))
+        text.bind("<FocusOut>", flush)
+
+        def came_back(e):
+            """The window is in front again: the files may have been edited elsewhere."""
+            if e.widget is root and not pending[0] and folder_state() != seen[0]:
+                scan()
+        root.bind("<FocusIn>", came_back, add="+")
+
+        # ---- the buttons under the list
+        def new():
+            name = free_macro_name("macro")
+            (MACRO_DIR / f"{name}.txt").write_text("# what is held, then ms\nA 100\n", encoding="utf-8")
+            scan(name)
+            text.focus_set()
+
+        def rename():
+            old = cur[0]
+            flush()
+            name = simpledialog.askstring("Rename", "New name:", initialvalue=old, parent=root)
+            if not name or name.strip() == old:
+                return
+            name = name.strip()
+            if not macro_name_ok(name) or (MACRO_DIR / f"{name}.txt").exists():
+                say(f"Can't rename to '{name}': the name is taken or not a file name.\n")
+                return
+            (MACRO_DIR / f"{old}.txt").rename(MACRO_DIR / f"{name}.txt")
+            for slot in slots.values():
+                if slot["name"] == old:
+                    slot["name"] = name
+            cur[0] = None
+            scan(name)
+
+        def delete():
+            name = cur[0]
+            on = [k.upper() for k, slot in slots.items() if slot["name"] == name]
+            if not messagebox.askyesno("Delete", f"Delete the macro {name}? Its file is removed from the macros "
+                                       "folder." + (f"\n\n{', '.join(on)} will be empty." if on else ""),
+                                       icon="warning", default="no", parent=root):
+                return
+            if pending[0]:
+                root.after_cancel(pending[0])
+                pending[0] = None
+            cur[0] = None
+            try:
+                (MACRO_DIR / f"{name}.txt").unlink()
+            except OSError as error:
+                say(f"Could not delete {name}: {error}\n")
+            for key, slot in slots.items():
+                if slot["name"] == name:
+                    slots[key] = {"name": None, "steps": []}
+            scan()
+            refresh()
+
+        def record():
+            """Record from a connected controller: starts at the first press."""
+            import time
+            import pad_logger
+            flush()
+            dlg = tk.Toplevel(root)
+            dlg.title("Record a macro")
+            dlg.transient(root)
+            dlg.resizable(False, False)
+            box = ttk.Frame(dlg, padding=14)
+            box.pack()
+            state = ttk.Label(box, font=bold, width=54)
+            state.pack(anchor="w")
+            detail = ttk.Label(box, foreground="#555", wraplength=430, justify="left")
+            detail.pack(anchor="w", pady=(4, 0))
+            shown = tk.Text(box, height=8, width=54, wrap="none", font=("Consolas", 10), state="disabled")
+            quiet_row = ttk.Frame(box)
+            quiet_row.pack(anchor="w", pady=(10, 0))
+            ttk.Label(quiet_row, text="Ends after").pack(side="left")
+            quiet = tk.StringVar(value="5")
+            ttk.Spinbox(quiet_row, from_=3, to=60, textvariable=quiet, width=4).pack(side="left", padx=6)
+            ttk.Label(quiet_row, text="s with nothing pressed (not part of the macro), or on Stop.").pack(side="left")
+            name_row = ttk.Frame(box)
+            ttk.Label(name_row, text="Name:").pack(side="left")
+            name_var = tk.StringVar()
+            name_box = ttk.Entry(name_row, textvariable=name_var, width=30)
+            name_box.pack(side="left", padx=6)
+            row_ = ttk.Frame(box)
+            row_.pack(anchor="e", pady=(12, 0), fill="x")
+            cancel_btn = ttk.Button(row_, text="Cancel")
+            cancel_btn.pack(side="right")
+            save_btn = ttk.Button(row_, text="Save")
+            again_btn = ttk.Button(row_, text="Record again")
+            stop_btn = ttk.Button(row_, text="Stop")
+            run = {}
+
+            def seconds():
+                try:
+                    return max(3.0, min(60.0, float(quiet.get())))
+                except ValueError:
+                    return 5.0
+
+            def worker(rec, stop, out):
+                try:
+                    pads = pad_logger.find_pads()
+                    if not pads:
+                        out["error"] = "No controller found. Connect it with a cable (XInput mode) and record again."
+                        return
+                    backend, index, out["pad"] = pads[0]
+                    pad = pad_logger.XInputPad(index) if backend == "xinput" else pad_logger.JoystickPad(index)
+                    while not stop.is_set() and rec.feed(time.perf_counter(), pad.read()):
+                        time.sleep(0.001)
+                except (Exception, SystemExit) as error:       # pad_logger exits when XInput is missing
+                    out["error"] = str(error) or "The controller can't be read on this PC."
+
+            def start():
+                for w in (save_btn, again_btn, name_row, shown):
+                    w.pack_forget()
+                stop_btn.pack(side="right", padx=(0, 6))
+                run.update(rec=pad_logger.MacroRecorder(quiet=seconds()), stop=threading.Event(), out={})
+                run["thread"] = threading.Thread(target=worker, args=(run["rec"], run["stop"], run["out"]), daemon=True)
+                run["thread"].start()
+                state.configure(text="Looking for a controller...")
+                detail.configure(text="")
+                tick()
+
+            def tick():
+                if not dlg.winfo_exists():
+                    return
+                rec = run["rec"]
+                if rec.done or not run["thread"].is_alive():
+                    finished()
+                    return
+                rec.quiet = seconds()
+                if rec.started is None:
+                    if run["out"].get("pad"):
+                        state.configure(text="Press anything on the controller to start.")
+                        detail.configure(text=run["out"]["pad"])
+                else:
+                    state.configure(text=f"Recording: {len(rec.steps)} step{'s' if len(rec.steps) != 1 else ''}")
+                    left_s = rec.quiet - (time.perf_counter() - rec.last_input)
+                    held = [f"{'left' if k[0] == 'L' else 'right'} stick {pad_logger.MACRO_DIR[k[2:]]}"
+                            if k[:2] in ("L:", "R:") else k for k in rec.held]
+                    detail.configure(text="Held: " + " + ".join(held) if held
+                                     else f"Nothing held: ends in {max(0, left_s):.0f} s")
+                dlg.after(60, tick)
+
+            def finished():
+                rec = run["rec"]
+                run["stop"].set()
+                if not rec.done:
+                    rec.finish()
+                stop_btn.pack_forget()
+                again_btn.pack(side="right", padx=(0, 6))
+                error = run["out"].get("error")
+                if error or not rec.steps:
+                    state.configure(text="Nothing recorded.")
+                    detail.configure(text=error or "Nothing a macro can hold was pressed.")
+                    return
+                steps = mods._check(mod, {"m1": rec.steps})["m1"]
+                run["steps"] = steps
+                state.configure(text=f"Recorded {len(steps)} step{'s' if len(steps) != 1 else ''}, "
+                                f"{mods.macro_ms(steps) / 1000:.2f} s.")
+                notes = []
+                if rec.full:
+                    notes.append(f"A macro holds {mods.MACRO_MAX_STEPS} steps: the rest is left out.")
+                if rec.dropped:
+                    notes.append(f"Left out, a macro can't hold them: {', '.join(rec.dropped)}.")
+                detail.configure(text=" ".join(notes))
+                shown.configure(state="normal")
+                shown.delete("1.0", "end")
+                shown.insert("1.0", mods.macro_text(steps))
+                shown.configure(state="disabled")
+                shown.pack(anchor="w", pady=(8, 0), before=quiet_row)
+                name_var.set(free_macro_name("recording"))
+                name_row.pack(anchor="w", pady=(10, 0), before=row_)
+                save_btn.pack(side="right", padx=(0, 6))
+                name_box.focus_set()
+                name_box.select_range(0, "end")
+
+            def save():
+                name = name_var.get().strip()
+                if not macro_name_ok(name) or (MACRO_DIR / f"{name}.txt").exists():
+                    detail.configure(text=f"'{name}' is taken or not a file name. Pick another name.")
+                    return
+                (MACRO_DIR / f"{name}.txt").write_text(mods.macro_text(run["steps"]), encoding="utf-8")
+                close()
+                scan(name)
+                say(f"Recorded {name}: {length(name)}. Drag it onto M1 to M4.\n")
+
+            def close():
+                run["stop"].set()
+                dlg.destroy()
+
+            stop_btn.configure(command=lambda: run["stop"].set())
+            again_btn.configure(command=start)
+            save_btn.configure(command=save)
+            cancel_btn.configure(command=close)
+            name_box.bind("<Return>", lambda e: save())
+            dlg.protocol("WM_DELETE_WINDOW", close)
+            dlg.grab_set()
+            start()
+
+        for name, command in (("record", record), ("new", new), ("rename", rename), ("delete", delete),
+                              ("folder", lambda: os.startfile(str(MACRO_DIR)))):
+            buttons_[name].configure(command=command)
 
         def get():
-            return {k: [dict(st, hold=list(st["hold"])) for st in v] for k, v in steps.items() if v}
+            return {k: [dict(st, hold=list(st["hold"])) for st in slot["steps"]] for k, slot in slots.items()
+                    if slot["steps"]}
 
         def set_(value):
+            """Loaded settings: each macro goes on its button as a file of the folder (a new one, "loaded
+            m1", when no file there has the same steps)."""
             try:
                 value = mods._check(mod, value or {})
             except mods.ModError:
                 value = {}
-            for k in mods.MACRO_KEYS:
-                steps[k] = [dict(st, hold=list(st["hold"])) for st in value.get(k, [])]
-            show(0)
+            for key in mods.MACRO_KEYS:
+                steps = value.get(key)
+                try:
+                    slots[key] = {"name": keep_macro(steps, f"loaded {key}"), "steps": steps} if steps else \
+                        {"name": None, "steps": []}
+                except OSError:
+                    slots[key] = {"name": f"loaded {key}", "steps": steps}
+            scan()
 
         widgets["macros"] = dict(get=get, set=set_, mark=title)
-        show()
+        scan()
 
     build_macros(group_frames["Macros"])
 

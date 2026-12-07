@@ -11,7 +11,7 @@ run anywhere. Standard library only; it never writes to the controller.
   python tools/pad_logger.py record take.jsonl --seconds 120
   python tools/pad_logger.py bursts take.jsonl
   python tools/pad_logger.py compare take.jsonl#1 take.jsonl#2 --html report.html
-  python tools/pad_logger.py macro take.jsonl#2 --out macro_m1.json
+  python tools/pad_logger.py macro take.jsonl#2 --out macros/combo.txt
 
 A take is a log file, optionally narrowed to one part of it:
   take.jsonl#2         the 2nd burst of activity (bursts are split by --gap idle seconds)
@@ -713,6 +713,64 @@ def macro_steps(steps):
     return out, sorted(dropped, key=label_order)
 
 
+class MacroRecorder:
+    """A macro recorded live: feed it what the controller reads. It starts at the first input and
+    ends after ``quiet`` seconds with nothing held (that tail is not part of the macro), at a full
+    macro, or when finish() is called."""
+
+    def __init__(self, quiet=5.0, deadzone=0.5, trigger=0.5, min_ms=4.0):
+        self.opts = argparse.Namespace(deadzone=deadzone, trigger=trigger, min_ms=min_ms, ignore=[], gap=quiet)
+        self.quiet = quiet
+        self.changes = []                  # (t, state) at every change of what is held
+        self.started = self.last_input = None
+        self.held, self.done, self.full = (), False, False
+        self._steps = ([], [])
+
+    def feed(self, t, state):
+        """One reading at ``t`` seconds (None: the controller is gone). False once it has ended."""
+        if self.done:
+            return False
+        key = step_key(state, self.opts)
+        if self.started is None:
+            if not key:
+                return True
+            self.started = t
+        if key:
+            self.last_input = t
+        if key != self.held or not self.changes:
+            self.held = key
+            self.changes.append((t, state))
+            self._steps = self._convert(t)
+            if len(self._steps[0]) > MACRO_STEPS:
+                self.full = True
+                self.finish()
+        elif not key and t - self.last_input >= self.quiet:
+            self.finish()
+        return not self.done
+
+    def finish(self):
+        """End now. What was held last counts up to the last reading that still had it."""
+        self.done = True
+        if self.started is not None:
+            self._steps = self._convert(self.last_input)
+
+    def _convert(self, end):
+        return macro_steps(trim(segments(self.changes, self.started, max(end, self.started), self.opts)))
+
+    @property
+    def steps(self):
+        """The macro steps so far (while recording, the step being held is not counted in full)."""
+        steps = self._steps[0][:MACRO_STEPS]
+        while steps and not (steps[-1]["hold"] or len(steps[-1]) > 2):     # a full macro cut at a pause
+            steps = steps[:-1]
+        return steps
+
+    @property
+    def dropped(self):
+        """Inputs that were pressed but that a macro can't hold (Back, Start, Guide)."""
+        return self._steps[1]
+
+
 def cmd_macro(args):
     take = Take(args.take, args)
     steps, dropped = macro_steps(take.steps)
@@ -721,16 +779,17 @@ def cmd_macro(args):
     if len(steps) > MACRO_STEPS:
         raise SystemExit(f"{args.take}: {len(steps)} steps, a macro holds {MACRO_STEPS}. Pick a shorter part "
                          "(file.jsonl@from:to) or raise --min-ms.")
+    import mods                                    # the tool's macro text (tools/mods.py)
+    steps = mods._check(mods.BY_KEY["macros"], {"m1": steps})["m1"]
     out = Path(args.out)
     if out.exists() and not args.force:
         raise SystemExit(f"{out} exists (use --force to overwrite).")
-    lines = ",\n".join("    " + json.dumps(st) for st in steps)
-    out.write_text('{\n  "macro": [\n' + lines + "\n  ]\n}\n", encoding="utf-8")
+    out.write_text(mods.macro_text(steps), encoding="utf-8")
     for n, st in enumerate(steps, 1):
         sticks = [f"{side} stick {st[key]}" for side, key in (("left", "left_stick"), ("right", "right_stick")) if key in st]
         print(f"  {n:2}  {st['ms']:6} ms  {' + '.join(st['hold'] + sticks) or 'nothing'}")
     total = sum(st["ms"] + MACRO_UNIT for st in steps) / 1000
-    print(f"Wrote {out}: {len(steps)} steps, {total:.2f} s. Load it in the tool's Macros tab (Load macro...).")
+    print(f"Wrote {out}: {len(steps)} steps, {total:.2f} s. In the tool's macros folder it shows on the Macros tab.")
     if dropped:
         print(f"Left out, a macro can't hold them: {', '.join(dropped)}")
 
@@ -778,9 +837,9 @@ def main(argv=None):
     step_options(p)
     p.set_defaults(func=cmd_compare)
 
-    p = commands.add_parser("macro", help="turn a take into a macro file for the tool's Macros tab")
+    p = commands.add_parser("macro", help="turn a take into a macro text file for the tool's macros folder")
     p.add_argument("take", help="what to turn into a macro, e.g. take.jsonl#2 (the replay of a macro)")
-    p.add_argument("--out", required=True, help="new macro .json file")
+    p.add_argument("--out", required=True, help="new macro text file, e.g. macros/combo.txt")
     p.add_argument("--force", action="store_true", help="overwrite an existing file")
     step_options(p)
     p.set_defaults(func=cmd_macro)

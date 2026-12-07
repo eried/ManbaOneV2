@@ -27,7 +27,7 @@ EXCLUDED = ["numpy", "PIL._avif", "PIL.AvifImagePlugin", "ssl", "_ssl", "_hashli
 HIDDEN = ["bluetrum", "patches", "usb_watch", "light_fx", "jieli", "_build", "PIL.ImageTk"]
 
 tool = Analysis([os.path.join(REPO, "tools", "manba_modder.py")], pathex=PATHS, datas=DATA,
-                hiddenimports=HIDDEN, excludes=EXCLUDED)
+                hiddenimports=HIDDEN + ["pad_logger"], excludes=EXCLUDED)
 emulator = Analysis([os.path.join(REPO, "emulator", "live.py")], pathex=PATHS,
                     datas=DATA + [(os.path.join(REPO, "emulator", "web"), "web")],
                     binaries=collect_dynamic_libs("unicorn"),
