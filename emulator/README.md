@@ -43,8 +43,9 @@ can't run.
   writes `rig.json` when started with `--edit-points`.
 * The LEDs update after every 10 ms of controller time. The view is only drawn again when something
   in it changes.
-* "Low CPU" runs half the firmware instructions per millisecond: about a third less CPU, less exact
-  timing (1 ms turbo, stick filtering).
+* "Low CPU" runs a quarter of the firmware instructions per millisecond: about half the CPU.
+  Buttons reach the PC up to 3 ms later and a light effect can be a step off; turbo speed, stick
+  readings and the LED rate stay the same.
 * Closing the page or Quit stops the emulator. `--tk` gives the plain window.
 
 The model (`web/model.glb`; in a release `_internal\web\model.glb`) is not in the repository; without
