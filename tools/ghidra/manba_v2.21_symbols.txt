@@ -67,7 +67,7 @@
 0x0001101b label link_state # connection state (4 = connected?)
 0x0001131f label stick_cal_state # cmd 0B
 0x00017dc0 label stick_calibration 0x18 # 0x18 bytes, stored at settings offset 0x7c8
-0x00056870 label macro_tables 0x354 # cmd 08: 4 configs x 0xd5 bytes
+0x00056870 label macro_tables 0x354 # cmd 08: 4 tables (M1-M4) x 0xd5 bytes, kept in flash at 0x7b000
 0x0001103b label host_flag_c9 # set by a 0xC9 message from the host side?
 
 # --- firmware update (USB mass-storage "Updater" mode) ---

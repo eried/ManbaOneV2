@@ -187,12 +187,28 @@ located by pattern, as in `tools/patches.py`.
 * `macro_tables` 0x56870: **4 tables × 0xd5 bytes, one per back button M1-M4** (loop over 4 with
   stride 0xd5 in `macro_play` 0x10015b6e).
 * Table byte 0 is the length in bytes: steps = (length - 2) / 5 (0x10015f9c), the steps from
-  byte 3 on, 5 bytes each (two button bytes, direction, u16 duration). Length 7 (one step) is
-  handled apart in the first loop of `macro_play` (the step held while the button is); 2 or less
-  means no macro. Step decoding is in 0x1004bf40 (buttons through table 0x1004e4d8). Seen in the
-  emulator: a 3-step macro sent with cmd 08 plays when its button is pressed.
-* Steps come from the screen (G01: up to 40 steps of buttons(2) + direction + u16 duration, so
-  5 bytes × 40 = 200 + header). cmd 08 accepts up to `len 0xd6` → 0xd5 bytes.
+  byte 3 on, 5 bytes each. Bytes 1 and 2 were 0 in every test. Length 7 (one step) is handled
+  apart in the first loop of `macro_play` (the step held while the button is); 2 or less means no
+  macro. Step decoding is in 0x1004bf40 (buttons through table 0x1004e4d8).
+* A step [C: emulator, each bit played and read from the XInput report]:
+
+| Byte | Contents |
+|---|---|
+| 0 | sticks at full tilt: low nibble left, high nibble right. 0 up, 1 up-left, 2 left, 3 down-left, 4 down, 5 down-right, 6 right, 7 up-right, 8 and above centered. A step that moves nothing is `88` |
+| 1 | 01 Down, 02 Up, 04 Right, 08 Left, 10 A, 20 B, 40 X, 80 Y |
+| 2 | 01 LB, 02 RB, 04 LT (full), 08 RT (full), 10 LS, 20 RS; 40 and 80 change nothing in the XInput report |
+| 3, 4 | duration, low byte first, in units of 5 ms |
+
+* Steps come from the screen with cmd 08, which accepts up to `len 0xd6` → 0xd5 bytes: room for
+  42 steps (the G01 screen stops at 40).
+* **Kept in flash at 0x7b000**, not in the settings: the four tables, 0xd5 bytes apart. cmd 08
+  erases the 4 KB sector and writes all four at once (0x10019324..0x10019390). At start
+  (0x100134e0) each table's length byte is read; FF means none, otherwise that many bytes are
+  read into `macro_tables`. The first-start defaults (0x10013326) erase the sector [C: emulator;
+  the reload was seen with the settings check at 0x100131e2 forced to "set up", as the
+  emulator's settings do not survive a restart].
+* Nothing known reads them back: the status frame carries only "a macro plays". Whether the
+  screen chip keeps its own copy (per Config?) is not known.
 * `macro_playing` bitmask 0x10fdd (also reported to the screen in buttons byte 3, bit 4).
 * Duration: 5 ms per unit plus about 5 ms per step (50 units gave 255 ms, 100 gave 505 ms,
   200 gave 1005 ms; an earlier reading of 4.8 ms per unit was wrong) [C in the emulator, not timed
