@@ -158,7 +158,8 @@ located by pattern, as in `tools/patches.py`.
 
 ### 1.5 Bluetooth [C for pointers, I for roles]
 * Bluetrum BT stack (BTSTACK_EVENT strings 0x50af0, HCI, SSP crypto 0x1003a404-0x1003b0d2).
-* `bt_name_get` (around 0x10011470-0x10011510):
+* `bt_name_get` 0x10011478. Its one caller (0x1004400c, a step of the stack's start-up) sends
+  the name to the Bluetooth chip as the local name; nothing looks at the characters:
   * mode 3 → "Xbox Wireless Controller" (flash 0x4d8f4, pointer returned directly);
   * Switch → "Pro Controller" (0x4d8e4, direct) unless `0x115fa ∈ {2,5,7}`, which returns the
     address string 0x17d88;
@@ -167,8 +168,17 @@ located by pattern, as in `tools/patches.py`.
 * At settings init (0x10011148-0x100111a0), "Manba One BFM" and "Gamepad_Touch" are copied into
   cfg records (`23 20 0d name`, 16 bytes) at cfg 0x224 / 0x247, and the HID product string into
   cfg 0x201 (`22 20 len name`). This runs only while cfg 0x200 is not 0x83.
-* Issue #106: Bluetooth was lost after a changed name and a factory reset, stock did not fix it.
-  The name is only these 13 copied bytes and mode 3 never reads it, so the cause is not known.
+* **Pairing records**: five in the settings, at cfg 0x510, 0x526, 0x53c, 0x552 and 0x568. Each
+  is 6 bytes (RAM `0x11050`) and a 16-byte key (RAM `0x113b8`). The first-start defaults
+  (0x10013362-0x1001341a) write all five as zeros [C: emulator]. 0x10013594 loads a record; when
+  it is all zeros it makes 16 new random bytes, takes the 6 bytes from `0x17e3c` (byte 5 can be
+  changed) and saves that. So after the defaults ran, the controller has the same address but
+  new keys, and a phone that was paired before still holds the old ones [I].
+* A stock updater leaves the settings alone, so the name records and the pairing records stay [I].
+* Issue #106: Bluetooth stopped showing in the iOS and Android modes after a changed name and a
+  factory reset; Switch mode kept working and stock did not fix it. The name is only those 13
+  copied bytes and mode 3 never reads it. The likely cause is the reset, not the name: the phone
+  has to forget the controller and pair again [I, not confirmed by the reporter].
 * SDP/HID records: 0x4d934-0x4e2ab (PnP 045E:02FD, 057E:2009, 1949:0402; "ZhiXu Tech.",
   "Microsoft Corporation", "Nintendo", "BTP-KP50A BFM").
 * "Nintendo Switch" (0x515cc) is compared by the BT code, probably to detect the host name [I].
@@ -248,7 +258,10 @@ located by pattern, as in `tools/patches.py`.
   `power_flags 0x1134c |= 0x80` (shutdown request). That is 120 s at a 1 ms tick or 600 s at
   5 ms [I]. The same value is stored as a default at cfg 0x43e/0x444 (0x1001321a). Constant at
   0x5077a/0x5077c (`c.lui a4,0x1d ; addi a4,a4,0x4c0`, xcod 0x457a).
-* cmd F0 → `power_off_request 0x12337`, consumed by 0x100150c8.
+* cmd F0 → `power_off_request 0x12337`, consumed by 0x100150c8: it writes cfg 0x43e =
+  `00 00 3f 3f` (the settings mark `6c 5d` is gone) and then turns off. If that write reaches
+  flash, the next start runs the first-start defaults [C: emulator for the write; when the real
+  screen sends F0 is not known].
 
 ### 1.10 Settings storage [C]
 * `cfg_read(buf, off, len)` 0x1001b4be and `cfg_write(buf, off, len)` 0x1001b516 work on a RAM
@@ -272,7 +285,7 @@ located by pattern, as in `tools/patches.py`.
 | 0x4b2 | 13 | 12 bytes → 0x17db4 if byte 0 == 0x0c |
 | 0x4bf / 0x4c0 | 9 / 0x1f | "Update-" record / 0x10c00 block |
 | 0x500 | 4 | `0x115f8`: [0] last frame byte 2, [1] LED mode, [2] saved controller mode, [3] mapping flag |
-| 0x552 | 6 | `0x11050` (address?) [I] |
+| 0x510, 0x526, 0x53c, 0x552, 0x568 | 22 each | pairing records: 6 bytes (`0x11050`) + 16-byte key (`0x113b8`), see 1.5 |
 | 0x558 | 0x10 | |
 | 0x7c8 | 0x22 | stick calibration (`5A` + 0x18 bytes → 0x17dc0) and trigger calibration (`5A` at +0x19, 8 bytes → 0x17e34) |
 
@@ -315,8 +328,8 @@ located by pattern, as in `tools/patches.py`.
 | 0C | 1 | `level 0x17e56` (≤ 100), echoed in status byte 2 |
 | 0D | 1 | `menu_active` (AA = open) |
 | 0E | 5 | `0x12336`, `0x12335`, `0x10f29` (1..5), `0x12334`, `0x17e50`; then 0x1004d6b4(1,0,0) |
-| F0 | | `power_off_request` |
-| FF | | factory reset: rumble 3f/3f/0/0, turbo cleared (mask2 = 00 58 02), mapping cleared, cmd 06/07 defaults, macros cleared |
+| F0 | | `power_off_request`: clears the settings mark at cfg 0x43e, then off (see 1.9) |
+| FF | | factory reset: rumble 3f/3f/0/0, turbo cleared (mask2 = 00 58 02), mapping cleared, cmd 06/07 defaults, macros cleared. Nothing of Bluetooth: names and pairing records stay |
 
 All frames end in the common tail 0x10014934, which stores frame byte 2 → `0x115f8` and writes
 cfg 0x500.
