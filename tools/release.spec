@@ -17,6 +17,7 @@ from PyInstaller.utils.win32 import versioninfo as vi
 REPO = os.path.dirname(SPECPATH)
 FOLDER = "ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL"
 ICON = os.path.join(REPO, "tools", "data", "manba_modder.ico")
+EMULATOR_ICON = os.path.join(REPO, "emulator", "web", "favicon.ico")     # the tool's icon on blue
 PATHS = [os.path.join(REPO, "tools"), os.path.join(REPO, "emulator")]
 DATA = [(os.path.join(REPO, "tools", "data", name), ".")
         for name in ("manba_modder.ico", "manba_leds.png", "manba_front.png")]
@@ -57,8 +58,8 @@ def properties(name, description):
 
 
 programs = []
-for name, analysis, description in (("ManbaModder", tool, "Manba One V2 Tool"),
-                                    ("ManbaEmulator", emulator, "Manba One V2 emulator")):
+for name, analysis, description, icon in (("ManbaModder", tool, "Manba One V2 Tool", ICON),
+                                          ("ManbaEmulator", emulator, "Manba One V2 emulator", EMULATOR_ICON)):
     programs.append(EXE(PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True, name=name,
-                        console=False, icon=ICON, version=properties(name, description)))
+                        console=False, icon=icon, version=properties(name, description)))
 COLLECT(*programs, tool.binaries, tool.datas, emulator.binaries, emulator.datas, name=FOLDER)
