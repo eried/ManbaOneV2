@@ -159,8 +159,8 @@ class RebuiltScreen(unittest.TestCase):
         self.assertEqual(e.screen_frames[-1][19] & 1, 0)
 
     def test_settings_pages_change_what_the_pc_gets(self):
-        """Button mapping, Joystick and Trigger send the firmware's own commands; a Config is the
-        set of them, sent when it is picked."""
+        """Button, Joystick and Trigger send the firmware's own commands; a Config is the set of
+        them, sent when it is picked."""
         from manba import Manba
         from screen import Screen
         e = Manba(slice_instr=10000)
@@ -195,33 +195,63 @@ class RebuiltScreen(unittest.TestCase):
             e.set_axes(**{k: 0 for k in axes})
             run(60)
             return x
+        def settings():
+            menu()
+            tap("down", "right", "start")
+            self.assertEqual(scr.page, "Settings")
+
+        def fires(button):                                               # held, it goes on and off
+            e.press(button)
+            run(60)
+            seen = set()
+            for _ in range(40):
+                run(10)
+                seen.add(button in e.xinput()["buttons"])
+            e.release()
+            run(60)
+            return len(seen) == 2
         run(2000)
         e.usb_connect("xinput")
-        menu()
-        tap("down", "right", "start")                                   # Settings
-        tap("down", "start", "right", "back")                           # Button mapping: A sends B
-        tap("down", "start", "right", "right", "right", "right", "back")    # Joystick: left dead zone 20%
-        tap("down", "start", "right", "right", "right", "right", "back")    # Trigger: LT starts at 30%
+        settings()
+        tap("start", "start")                                           # Button, A
+        self.assertEqual(scr.page, "Button Mapping")
+        tap("b", "start")                                               # A = B, Yes
+        tap("down", "start")                                            # B: a stick flips Turbo Setting
+        e.set_axes(ly=1)
+        run(100)
+        e.set_axes(ly=0)
+        run(100)
+        tap("start", "back")
+        tap("down", "start", "right", "start", "down", "right", "right", "right", "right", "up", "back", "back")
+        self.assertEqual(scr.cfg["sticks"][0]["inner"], 20)             # Joystick, Dead Zone, left 20%
+        tap("down", "start", "start", "down", "right", "right", "right", "right", "up", "back", "back")
+        self.assertEqual(scr.cfg["triggers"][0]["start"], 30)           # Trigger, Dead Zone, left 30%
         self.assertEqual(scr.page, "Settings")
         tap("home")
         self.assertEqual(pc("a")["buttons"], {"b"})
-        self.assertEqual(pc("b")["buttons"], {"b"})
         self.assertEqual(pc(lx=0.1)["lx"], 0)
         self.assertGreater(pc(lx=1)["lx"], 30000)
         self.assertEqual(pc(lt=0.2)["lt"], 0)
         self.assertEqual(pc(lt=1)["lt"], 255)
+        self.assertTrue(fires("b"))
+        self.assertFalse(fires("y"))
         self.assertTrue([ev for ev in e.events if "button mapping: A sends B" in ev[2]])
-        menu()
-        tap("down", "start", "down", "start")                           # Mode, Config 2: nothing changed there
-        self.assertEqual((scr.page, scr.config), ("Config 2", 1))
+        settings()
+        tap("left", "down", "start")                                    # Config2: nothing changed there
+        self.assertEqual((scr.config, scr.col), (1, 1))
         tap("home")
         self.assertEqual(pc("a")["buttons"], {"a"})
+        self.assertFalse(fires("b"))
         self.assertGreater(pc(lx=0.1)["lx"], 2000)
         self.assertGreater(pc(lt=0.2)["lt"], 20)
-        menu()
-        tap("down", "start", "start", "x")                              # Config 1 again, then Reset
-        self.assertEqual((scr.page, scr.config), ("Config 1", 0))
-        tap("home")
+        self.assertEqual(pc(lt=1)["lt"], 255)
+        settings()
+        tap("left", "up", "start", "x")                                 # Config1 again, then Reset
+        self.assertEqual(scr.config, 0)
+        tap("left", "up", "start")                                      # Switch asks first
+        self.assertEqual(scr.page, "Switch mode")
+        tap("start")
+        self.assertEqual((scr.page, scr.config), ("home", 3))
         self.assertEqual(pc("a")["buttons"], {"a"})
         self.assertIsNone(e.crashed)
         self.assertFalse([ev for ev in e.events if ev[1] in ("crash", "stuck")])

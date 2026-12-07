@@ -10,6 +10,8 @@ in the main firmware, so they can't be changed yet:
 Nobody has a copy of the Manba screen firmware. The official updater only
 reaches the main chip.
 
+What the real Settings pages show, from photos: [PAGES.md](PAGES.md).
+
 ## Tools (proven on the Anbernic RG G01)
 
 The G01 is from the same maker and its screen update (`lcd193.ufw`, on the
