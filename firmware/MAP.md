@@ -209,6 +209,13 @@ located by pattern, as in `tools/patches.py`.
   emulator's settings do not survive a restart].
 * Nothing known reads them back: the status frame carries only "a macro plays". Whether the
   screen chip keeps its own copy (per Config?) is not known.
+* Built-in macros (the modder): the loader's last instruction, `0x1001353e`
+  (`sb zero,-0x23(a5)`: no macro plays), jumps to code at the end of the last free gap. It does
+  that store, copies each built-in table over its RAM table and jumps back to `0x10013542`.
+  Registers a0-a3 and t0 only (the loader has restored the rest and is about to return). The
+  tables follow the code downward, in `0x1002c098` first, then the gaps before it; the LED
+  data keeps the front of those gaps. Flash `0x7b000` is not touched, so a macro recorded on
+  the screen comes back for a button that has none built in [C: emulator].
 * `macro_playing` bitmask 0x10fdd (also reported to the screen in buttons byte 3, bit 4).
 * Duration: 5 ms per unit plus about 5 ms per step (50 units gave 255 ms, 100 gave 505 ms,
   200 gave 1005 ms; an earlier reading of 4.8 ms per unit was wrong) [C in the emulator, not timed

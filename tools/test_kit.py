@@ -70,6 +70,24 @@ def turbo_rate(e):
     return presses / 2
 
 
+def paddles_play(e):
+    """What the PC gets from each paddle, e.g. {"m1": "b", ...}: four different buttons."""
+    got = {}
+    for paddle in ("m1", "m2", "m3", "m4"):
+        seen = set()
+        e.press(paddle)
+        for t in range(500):
+            if t == 30:
+                e.release(paddle)
+            e.run_ms(1)
+            seen |= e.xinput()["buttons"]
+        got[paddle] = "".join(sorted(seen))
+    return got
+
+
+MACROS = {key: [{"hold": [button], "ms": 300}, {"hold": [], "ms": 50}]
+          for key, button in zip(("m1", "m2", "m3", "m4"), "abxy")}
+
 TESTS = [
     dict(name="1_passthrough", settings={"macro_passthrough": True},
          check=lambda e: menu_passes_buttons(e), stock=lambda e: not menu_passes_buttons(e),
@@ -109,6 +127,18 @@ TESTS = [
          expect="A fires about {ratio:.1f} times as fast as stock, so slower (emulator: {rate:.1f} against "
                 "{stock:.1f} presses a second).",
          ask=["Presses a second in the log?"]),
+    dict(name="7_macros", settings={"macros": MACROS},
+         check=lambda e: sorted(paddles_play(e).values()) == ["a", "b", "x", "y"],
+         stock=lambda e: not any(paddles_play(e).values()),
+         do="Run `python tools\\pad_logger.py record t7.jsonl --seconds 30` and press each paddle once, "
+            "2 s apart. Then record a macro on the screen for M1, play it, switch off and on, press again.",
+         expect="Built-in macros: M1 presses A, M2 B, M3 X, M4 Y, each for 0.3 s. After the restart M1 "
+                "presses A again, not what you recorded.",
+         ask=["Which paddle gave A, B, X, Y (looking at the back: top left, bottom left, top right, bottom "
+              "right)?",
+              "How long is each press in the log (`python tools\\pad_logger.py bursts t7.jsonl`)?",
+              "After the restart, did M1 play A again? Did a macro recorded before on another paddle "
+              "survive flashing?"]),
 ]
 
 BEFORE = """## Before flashing anything (stock firmware)

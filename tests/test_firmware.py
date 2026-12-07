@@ -336,6 +336,143 @@ class Preview(unittest.TestCase):
                 self.assertEqual(manba_modder.light_up(views[name], colors).tobytes(), want.tobytes(), name)
 
 
+def random_macros(r):
+    out = {}
+    for key in mods.MACRO_KEYS:
+        if r.random() < 0.6:
+            steps = []
+            for _ in range(r.choice([1, 2, 7, mods.MACRO_MAX_STEPS])):
+                st = {"hold": [b for b in mods.MACRO_BUTTONS if r.random() < 0.2]}
+                for stick in ("left_stick", "right_stick"):
+                    if r.random() < 0.3:
+                        st[stick] = r.choice(mods.MACRO_DIRS)
+                st["ms"] = 5 * r.choice([1, 2, 20, 200, 65535, r.randint(1, 65535)])
+                steps.append(st)
+            out[key] = steps
+    return out
+
+
+class Macros(unittest.TestCase):
+    def test_random_macros_round_trip(self):
+        r = random.Random(23)
+        for i in range(60):
+            s = random_settings(r) if i % 2 else mods.stock_settings()
+            s["macros"] = random_macros(r)
+            y, changes = mods.apply(XCOD, s)
+            self.assertEqual(normalized(mods.read(y)), normalized(s), i)
+            self.assertEqual(any("built-in macros" in c[0] for c in changes), bool(s["macros"]), i)
+
+    def test_a_table_is_what_the_firmware_plays(self):
+        steps = [{"hold": ["a"], "ms": 500}, {"hold": [], "ms": 100},
+                 {"hold": ["b", "lt", "up"], "left_stick": "up-left", "right_stick": "right", "ms": 250}]
+        table = mods.macro_table(steps)
+        self.assertEqual(table.hex(), "110000" "8810006400" "8800001400" "6122043200")
+        self.assertEqual(mods.macro_steps(table), steps)
+        self.assertEqual(mods.macro_ms(steps), 865)          # 5 ms more per step
+        for bad in (table[:-1], b"\x07\x01\x00\x88\x10\x00\x01\x00", b"\x07\x00\x00\x98\x10\x00\x01\x00",
+                    b"\x07\x00\x00\x88\x10\x40\x01\x00", b"\x07\x00\x00\x88\x10\x00\x00\x00"):
+            with self.assertRaises(ValueError):
+                mods.macro_steps(bad)
+
+    def test_steps_are_checked_and_tidied(self):
+        check = lambda v: mods._check(mods.BY_KEY["macros"], v)   # noqa: E731
+        self.assertEqual(check({"m2": [{"ms": 7, "hold": ["rt", "a", "a"], "left_stick": "center"}], "m4": []}),
+                         {"m2": [{"hold": ["a", "rt"], "ms": 5}]})
+        for bad in ({"m5": [{"ms": 5}]}, {"m1": [{"hold": ["home"], "ms": 5}]}, {"m1": [{"ms": 0}]},
+                    {"m1": [{"ms": 5}] * (mods.MACRO_MAX_STEPS + 1)}, {"m1": [{"ms": 5, "left_stick": "north"}]},
+                    {"m1": [{"hold": []}]}, {"m1": [{"ms": True}]}, ["m1"]):
+            with self.assertRaises(mods.ModError):
+                check(bad)
+
+    def test_macros_only_touch_their_own_bytes(self):
+        s = dict(mods.stock_settings(), macros={"m3": [{"hold": ["x"], "ms": 300}, {"hold": [], "ms": 50}]})
+        y, _ = mods.apply(XCOD, s)
+        differ = [k for k in range(len(XCOD)) if XCOD[k] != y[k]]
+        hook = mods.MACRO_HOOK - 0x10000000
+        last = mods.GAPS[-1]
+        self.assertTrue(all(hook <= k < hook + 4 or last[0] - 0x10000000 <= k < last[0] + last[1] - 0x10000000
+                            for k in differ), [hex(k) for k in differ[:8]])
+        self.assertEqual(mods.read(mods.apply(XCOD, mods.stock_settings())[0])["macros"], {})
+
+    def test_foreign_macro_bytes_are_refused(self):
+        s = dict(mods.stock_settings(), macros={"m1": [{"hold": ["a"], "ms": 500}]})
+        good = mods.apply(XCOD, s)[0]
+        at = mods.SITES[f"gap{len(mods.GAPS) - 1}"].find(good)
+        size = mods.GAPS[-1][1]
+        for k in (size - 1, size - 40, size - 70, 0):     # the copy loop, the stub, the table, free space
+            y = bytearray(good)
+            y[at + k] ^= 0x10
+            with self.assertRaises(mods.ModError, msg=k):
+                mods.read(bytes(y))
+
+    def test_macro_files_load_into_a_button(self):
+        import json
+        import tempfile
+        import manba_modder
+        steps = [{"hold": ["a"], "ms": 500}, {"hold": [], "left_stick": "down", "ms": 100}]
+        other = [{"hold": ["y"], "ms": 20}]
+        with tempfile.TemporaryDirectory() as d:
+            one = Path(d) / "macro.json"
+            manba_modder.save_macro(one, steps)
+            self.assertEqual(json.loads(one.read_text())["macro"], steps)
+            self.assertEqual(manba_modder.load_macro(one, "m3"), steps)
+            both = Path(d) / "settings.json"
+            manba_modder.save_settings(both, dict(mods.stock_settings(), macros={"m2": steps, "m4": other}))
+            self.assertEqual(manba_modder.load_macro(both, "m4"), other)
+            self.assertEqual(manba_modder.load_macro(both, "m1"), steps)        # not there: the first one
+            self.assertEqual(manba_modder.load_settings(both)["macros"], {"m2": steps, "m4": other})
+            exe = Path(d) / "built.exe"
+            exe.write_bytes(manba_modder.build(str(STOCK), {"macros": {"m4": other}})[0])
+            self.assertEqual(manba_modder.load_macro(exe, "m4"), other)
+            self.assertIn("macros1", manba_modder.suggested_name({"macros": {"m4": other}}))
+            empty = Path(d) / "empty.json"
+            manba_modder.save_settings(empty, mods.stock_settings())
+            with self.assertRaises(ValueError):
+                manba_modder.load_macro(empty)
+
+    def test_a_logged_take_becomes_a_macro(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        import manba_modder
+        import pad_logger
+        idle = {"b": [], "lx": 0, "ly": 0, "rx": 0, "ry": 0, "lt": 0, "rt": 0}
+        states = [(0.0, idle), (1.0, dict(idle, b=["A"])), (1.505, idle),
+                  (1.61, dict(idle, b=["B", "Back"], lt=1.0, ly=1.0)), (1.865, dict(idle, b=["Back"])),
+                  (1.9, idle), (2.4, dict(idle, b=["Up"], rx=-0.8, ry=-0.8)), (2.43, idle)]
+        with tempfile.TemporaryDirectory() as d:
+            log, out = Path(d) / "take.jsonl", Path(d) / "macro.json"
+            rows = [{"type": "header", "tool": "pad_logger", "version": 1}]
+            rows += [dict(state, t=t) for t, state in states] + [{"type": "end", "t": 6.0}]
+            log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                pad_logger.main(["macro", str(log), "--out", str(out)])
+            self.assertIn("Back", said.getvalue())               # a macro can't hold it
+            self.assertEqual(manba_modder.load_macro(out), [
+                {"hold": ["a"], "ms": 500}, {"hold": [], "ms": 100},
+                {"hold": ["b", "lt"], "left_stick": "up", "ms": 250}, {"hold": [], "ms": 530},
+                {"hold": ["up"], "right_stick": "down-left", "ms": 25}])
+            with self.assertRaises(SystemExit):                  # it does not overwrite
+                pad_logger.main(["macro", str(log), "--out", str(out)])
+
+    def test_the_light_show_and_full_macros_share_the_space(self):
+        full = [{"hold": ["a"], "ms": 5}] * mods.MACRO_MAX_STEPS
+        s = dict(mods.stock_settings(), macros={k: full for k in mods.MACRO_KEYS})
+        self.assertEqual(mods.macro_used(s), 4 * 203 + 36 + 4 * 24)
+        for name, (_, make) in light_fx.THEMES.items():
+            t = dict(s)
+            for slot, anim in zip(mods.LED_SLOTS, make()):
+                t[slot], t[mods.ANIM_OF[slot]] = True, anim
+            if mods.led_fits(t):
+                self.assertEqual(mods.read(mods.apply(XCOD, t)[0]), t, name)
+            else:
+                with self.assertRaises(mods.ModError, msg=name) as e:
+                    mods.apply(XCOD, t)
+                self.assertIn("the macros take", str(e.exception))
+
+
 class ScreenTheme(unittest.TestCase):
     def test_recolored_pictures_fit_their_bytes(self):
         try:

@@ -51,6 +51,7 @@
 | Advanced: trigger stop press point | 1x | `0x10015642`, `0x100156fe` |
 | LEDs: flowing rainbow, slower | 1x | `0x10013b8e` |
 | LEDs: same brightness on all | 20% on all but LEDs 5 and 6 | table `xcod 0x3ba8` |
+| Macros: built in for M1 to M4 | none | jump at `0x1001353e`; code and tables at the end of the free gaps (firmware/MAP.md) |
 | Light Show: lots of themes and effects, an animation per LED mode and color, reactions (triggers, sticks, buttons, battery, charging, turbo, macros) and menu colors | off | jumps at `0x10013f5a`, `0x10013fe2`, `0x10014066`, `0x1001406c`; engine at `0x1002b03c`, `0x10019468` and `0x1000ff54`; frames in the free gaps (firmware/MAP.md) |
 
 * DInput and Bluetooth names show after a factory reset.
@@ -58,6 +59,9 @@
   reset, and going back to stock did not fix it
   ([issue #106](https://github.com/eried/ManbaOneV2/issues/106)). The tool asks before building it.
 * Switch and iOS names are fixed: consoles check them.
+* Macros: a button with a built-in macro starts with it every time the controller is switched on. One recorded on
+  the screen for that button lasts until power off; buttons left empty keep what the controller
+  recorded. Not flashed yet, and which paddle is M1 is not confirmed.
 * Hidden: stick center snap (not tested yet) and the forced power-off wait (no visible effect, the
   power switch cuts the battery first).
 * Flashed so far: the pass-through and the v0.3.1 LED animation (Order test).
