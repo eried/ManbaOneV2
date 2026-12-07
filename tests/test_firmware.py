@@ -123,6 +123,20 @@ class Sites(unittest.TestCase):
         self.assertIn("/issues/106", mods.BY_KEY["name_bt_android"].danger)
 
 
+    def test_load_asks_only_when_there_is_a_choice(self):
+        import manba_modder
+        stock = mods.stock_settings()
+        show = {**stock, "led_even": True}
+        other = {**stock, "macro_passthrough": True}
+        both = {**show, "macro_passthrough": True}
+        self.assertEqual(manba_modder.load_differs(stock, stock), (False, False))
+        self.assertEqual(manba_modder.load_differs(stock, show), (True, False))      # same either way
+        self.assertEqual(manba_modder.load_differs(stock, other), (False, True))
+        self.assertEqual(manba_modder.load_differs(stock, both), (True, True))       # the tool asks
+        self.assertEqual(manba_modder.load_differs(other, show), (True, True))       # a shared light show
+        self.assertEqual(set(manba_modder.SHOW_KEYS) - set(stock), set())
+
+
 class RoundTrip(unittest.TestCase):
     def test_random_settings(self):
         r = random.Random(11)

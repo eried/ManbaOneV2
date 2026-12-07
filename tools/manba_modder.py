@@ -280,6 +280,55 @@ def load_settings(path):
     return settings
 
 
+# the light show on its own: the four light modes, their animations, the rainbow speed, the menu
+# colors and the LED brightness. Load can take only these from a file.
+SHOW_KEYS = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed", "menu_colors", "led_even"]
+
+
+def load_differs(current, loaded):
+    """(light show differs, other settings differ) between what the tool shows and a loaded file.
+    Only when both do is there a choice: load everything, or only the light show."""
+    show = any(loaded[k] != current[k] for k in SHOW_KEYS)
+    rest = any(v != current[k] for k, v in loaded.items() if k not in SHOW_KEYS)
+    return show, rest
+
+
+def choose(root, title, text, options):
+    """A question with named buttons (& marks the Alt letter); the index picked, or None for Cancel."""
+    import tkinter as tk
+    from tkinter import ttk
+    picked = [None]
+    dlg = tk.Toplevel(root)
+    dlg.withdraw()                             # shown once it is placed
+    dlg.title(title)
+    dlg.transient(root)
+    dlg.resizable(False, False)
+    f = ttk.Frame(dlg, padding=16)
+    f.pack(fill="both")
+    ttk.Label(f, text=text, wraplength=400, justify="left").pack(anchor="w")
+    row = ttk.Frame(f)
+    row.pack(anchor="e", pady=(14, 0))
+
+    def pick(k):
+        picked[0] = k
+        dlg.destroy()
+    mnemonic(dlg, ttk.Button(row, command=dlg.destroy), "&Cancel").pack(side="right")
+    for k, label in reversed(list(enumerate(options))):
+        mnemonic(dlg, ttk.Button(row, width=max(10, len(label) + 2), command=lambda k=k: pick(k)), label).pack(
+            side="right", padx=(0, 6))
+    dlg.bind("<Escape>", lambda e: dlg.destroy())
+    dlg.update_idletasks()
+    x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2
+    y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2
+    dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+    dlg.deiconify()
+    dlg.lift()
+    dlg.focus_force()
+    dlg.grab_set()
+    root.wait_window(dlg)
+    return picked[0]
+
+
 def save_settings(path, settings):
     Path(path).write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
@@ -842,9 +891,6 @@ def run_gui():
         theme_head.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         theme_toggle = ttk.Label(theme_head, font=bold, cursor="hand2")
         theme_toggle.pack(side="left")
-        mnemonic(root, ttk.Button(theme_head, command=lambda: import_show()), "&Import...").pack(side="right")
-        mnemonic(root, ttk.Button(theme_head, command=lambda: export_show()), "E&xport...").pack(
-            side="right", padx=(0, 4))
         theme_body = ttk.Frame(parent)
         theme_open = [False]
 
@@ -864,7 +910,7 @@ def run_gui():
         theme_about = ttk.Label(theme_body, foreground="#555")
         theme_about.pack(anchor="w", pady=(2, 0))
 
-        theme_base = [None]                 # the four light modes as the last theme, import or load left them
+        theme_base = [None]                 # the four light modes as the last theme or load left them
 
         def light_state():
             return json.dumps([(custom[s].get(), anims[mods.ANIM_OF[s]]) for s in slots], sort_keys=True)
@@ -1029,35 +1075,6 @@ def run_gui():
         for name in fx.CATEGORIES:
             ttk.Radiobutton(fx_cats, text=name, value=name, variable=fx_cat, style="Toolbutton",
                             command=show_effects).pack(side="left", padx=(0, 2))
-
-        # a light show on its own (the four light modes and the rainbow speed), to share
-        show_keys = list(mods.LED_SLOTS) + list(mods.ANIM_OF.values()) + ["rainbow_speed", "menu_colors", "led_even"]
-
-        def export_show():
-            path = filedialog.asksaveasfilename(
-                title="Export light show", initialdir=str(OUT_DIR), initialfile="my_light_show.json",
-                defaultextension=".json", filetypes=[("Light show", "*.json")])
-            if path:
-                save_settings(path, {k: widgets[k]["get"]() for k in show_keys})
-                say(f"Exported the light show to {path}\n")
-
-        def import_show():
-            path = filedialog.askopenfilename(title="Import light show", initialdir=str(OUT_DIR),
-                                              filetypes=[("Light show or settings", "*.json")])
-            if not path:
-                return
-            try:
-                data = load_settings(path)
-                for k in show_keys:
-                    mods._check(mods.BY_KEY[k], data.get(k, mods.BY_KEY[k].default))
-            except Exception as error:
-                messagebox.showerror("Not imported", str(error), parent=root)
-                return
-            for k in show_keys:
-                widgets[k]["set"](data.get(k, mods.BY_KEY[k].default))
-            place_editor()
-            theme_base[0] = light_state()
-            say(f"Imported the light show from {Path(path).name}; other settings unchanged.\n")
 
         def animate_tiles():
             """Only the tiles in view (a strip shows a few of its tiles), and only the dots that changed."""
@@ -1932,6 +1949,18 @@ def run_gui():
         if error is not None:
             say(f"Could not load {Path(path).name}: {error}\n")
             return
+        name = Path(path).name
+        if all(load_differs(get_values(), settings)):          # a light show and other settings: which?
+            pick = choose(root, "Load", f"Load everything from {name}, or only its light show?\n\n"
+                          "Only the light show keeps your other settings as they are.",
+                          ["&Everything", "Only the &light show"])
+            if pick is None:
+                say(f"Nothing loaded from {name}.\n")
+                return
+            if pick == 1:
+                set_values({k: settings[k] for k in SHOW_KEYS})
+                say(f"Loaded the light show from {name}; other settings unchanged.\n")
+                return
         set_values(settings)
         diff = changed(settings)
         say(f"Loaded {Path(path).name}: " + (", ".join(
@@ -2104,7 +2133,8 @@ def run_gui():
     log_toggle = ttk.Label(details, foreground="#555", cursor="hand2")
     log_toggle.pack(anchor="w")
     log_toggle.bind("<Button-1>", lambda e: (log_open.__setitem__(0, not log_open[0]), show_log()))
-    say("Load reads settings from a .json file or from any updater built here.\n")
+    say("Load reads settings from a .json file or from any updater built here: all of them, or only "
+        "the light show.\n")
 
     ready.append(True)
     for key, w in widgets.items():
