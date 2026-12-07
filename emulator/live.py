@@ -103,9 +103,9 @@ class Live:
         self.root = tk.Tk()
         self.root.title("Manba One V2 emulator (EXPERIMENTAL): "
                         + (Path(updater).name if updater else "stock V2.21"))
-        try:
-            import manba_modder
-            self.root.iconbitmap(default=str(manba_modder.DATA_DIR / "manba_modder.ico"))
+        try:                         # the emulator's own icon (the tool's, on blue)
+            web = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "web"
+            self.root.iconbitmap(default=str(web / "favicon.ico"))
         except Exception:  # an icon is not worth failing over
             pass
         self.updater = updater
