@@ -31,7 +31,7 @@ from manba import Manba  # noqa: E402
 from screen import Screen  # noqa: E402
 
 STEP_MS = 10                     # controller time per pass of the emulation thread
-SLICE = 10000                    # firmware instructions per millisecond; "Low CPU" runs half
+SLICE = 10000                    # firmware instructions per millisecond; "Low CPU" runs a quarter
 SCREEN_S = 0.033                 # the screen is looked at this often; the LEDs after every pass
 
 TYPES = {".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".glb": "model/gltf-binary",
@@ -93,7 +93,7 @@ class Sim:
             e.board.vbus = bool(p["vbus"])
         if "power" in p:
             e.board.power_on = bool(p["power"])
-        e.slice = SLICE // 2 if p.get("low_cpu") else SLICE
+        e.slice = SLICE // 4 if p.get("low_cpu") else SLICE
         usb = p.get("usb") or None
         if usb != self.usb:
             if usb:
