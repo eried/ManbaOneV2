@@ -100,10 +100,18 @@ colors and modes, vibration, stick calibration, button test and Help. It reads t
 status frames and sends the real commands (LED settings, rumble, menu open, battery), so the
 firmware reacts as it would. Layout, colors and exact values are approximations.
 
-Settings has Button mapping, Joystick (dead zones, response) and Trigger (start and full press):
-they send the firmware's own commands, each byte checked against the running firmware. Mode keeps
-four Configs, each a set of the Settings sent when picked; what a Config holds on the real screen
-is a guess. Language shows English only.
+Settings follows photos of the real screen ([screen/PAGES.md](../screen/PAGES.md)): Config1 to 3
+and Switch on the left, each with its own Button, Joystick, Trigger and Vibration.
+
+* Button: eight single buttons and M1 to M4. A single button opens Button Mapping: tap the button
+  it should send, flick a stick for Turbo, + keeps it.
+* Joystick: Curve and Dead Zone. Trigger: Dead Zone and Stroke (50% to 100%).
+* Picking Switch asks first, then goes back to the home page. The mode change itself is not sent:
+  the firmware then waits on Bluetooth.
+* They send the firmware's own commands, each byte checked against the running firmware.
+* Guesses: the pages behind Curve and the Dead Zone tabs, the limits, the two extra curves, and
+  when a Config is sent (here: when it is picked). The macro recorder behind M1 to M4 and the main
+  menu's Mode page are not rebuilt. Language shows English only.
 
 ## What is real
 
