@@ -56,6 +56,8 @@ All read only:
 
 * `pad_logger.py`: logs every input and compares a macro's recording with its replay.
 * `usb_watch.py`: shows which USB device the controller presents, button by button.
+* `test_kit.py`: builds one updater per thing to test, runs each in the emulator, and writes them
+  with a checklist to `updater	est_kit` (not committed). Flashing is by hand.
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter
   ([screen/README.md](../screen/README.md)).
 
