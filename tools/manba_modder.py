@@ -329,14 +329,14 @@ def choose(root, title, text, options):
 
 
 MACRO_DIR = ROOT / "macros"                     # one text file per macro, next to the tool
-MACRO_EXAMPLE = """# One step per line: what is held, then for how many ms.
-# Buttons: A B X Y LB RB LT RT LS RS, dpad up, dpad down, dpad left, dpad right
-# Sticks: left stick up, right stick down-left (eight directions, always full tilt)
+MACRO_RULES = """# One step per line: held, then ms
+# Buttons: A B X Y LB RB LT RT LS RS
+# dpad up, down, left or right
+# left stick up, right stick down-left
+# (8 directions, always full tilt)
 # wait = nothing held
-A 200
-wait 100
-B + left stick up 300
 """
+MACRO_EXAMPLE = MACRO_RULES + "A 200\nwait 100\nB + left stick up 300\n"
 
 
 # The folders next to the tool. Each gets a file whose name says what goes there: no extension, so it
@@ -2041,7 +2041,7 @@ def run_gui():
                             compound="left" if name == "record" else "image")
             if tip and name in icons:
                 tooltip(b, tip)
-            b.pack(side="left", padx=(0, 6))
+            b.pack(side="left", fill="y", padx=(0, 6))
 
         edit_title = ttk.Label(body, font=bold)
         edit_title.grid(row=0, column=1, sticky="w", padx=(16, 0))
@@ -2095,8 +2095,7 @@ def run_gui():
                 sy = y0 + round(high * (0.66 if lower else 0.40))
                 if "picture" in back:
                     px, py = x0 + MACRO_SPOTS[key][0] * wide, y0 + MACRO_SPOTS[key][1] * high
-                    band.create_line(sx + side if on_left else sx, sy, px, py, fill="#999")
-                    band.create_oval(px - 3, py - 3, px + 3, py + 3, fill="#444", outline="")
+                    band.create_line(sx + side if on_left else sx, sy, px, py, fill="#777")
                 band.create_window(sx, sy, window=slot_w[key][0], anchor="w", width=side)
         band.bind("<Configure>", lay_out)
 
@@ -2155,7 +2154,7 @@ def run_gui():
             else:
                 text.insert("1.0", lib[name][0])
                 text.edit_reset()
-                edit_title.configure(text=name)
+                edit_title.configure(text=f'Edit "{name}"')
                 if tree.selection() != (iid_of[name],):
                     tree.selection_set(iid_of[name])
                 tree.see(iid_of[name])
@@ -2302,7 +2301,7 @@ def run_gui():
         # ---- the buttons under the list
         def new():
             name = free_macro_name("macro")
-            (MACRO_DIR / f"{name}.txt").write_text("# what is held, then ms\nA 100\n", encoding="utf-8")
+            (MACRO_DIR / f"{name}.txt").write_text(MACRO_RULES + "A 100\n", encoding="utf-8")
             scan(name)
             text.focus_set()
 
