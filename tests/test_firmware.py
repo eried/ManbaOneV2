@@ -552,8 +552,9 @@ class Macros(unittest.TestCase):
             d = Path(d)
             r, lines = rt.compare(take(d / "passthrough.jsonl", MACRO))          # levels as pressed
             text = " ".join(lines)
-            self.assertEqual((r["recorded"], r["replayed"], r["same"], r["menu_before"], r["menu_after"]),
-                             (9, 9, True, 4, 2))
+            self.assertEqual((r["recorded"], r["replayed"], r["same"]), (9, 9, True))    # the menu presses left out
+            self.assertTrue(r["fits"] > 0.85 and abs(r["from_s"] - 1.07) < 0.02, r)       # lined up by time
+            self.assertIn("Lined up by time: the replay fits what the PC got from 1.1 s to 2.6 s", text)
             self.assertTrue(abs(r["longer_ms"] - 5) < 0.5 and abs(r["speed"] - 1) < 0.03, r)
             self.assertEqual(r["levels_differ"], 3)
             self.assertIn("step 3: LT 60% while recording, 100% replayed", text)
@@ -573,6 +574,14 @@ class Macros(unittest.TestCase):
             r, lines = rt.compare(take(d / "wrong.jsonl", wrong))
             self.assertFalse(r["same"])
             self.assertIn("DIFFERENT", " ".join(lines))
+            other = [({"b": ["Y"]}, 90), ({}, 700), ({"b": ["A"]}, 60), ({}, 60), ({"b": ["Y"]}, 400)]
+            r, lines = rt.compare(take(d / "other.jsonl", other))                # another macro played
+            self.assertTrue(r["fits"] < 0.5, r)
+            self.assertIn("That is a poor fit", " ".join(lines))
+            many = [({"lt": 1.0}, 150), ({}, 300)] * 6 + MACRO                     # the same press many times before
+            r, lines = rt.compare(take(d / "many.jsonl", many))
+            self.assertEqual((r["recorded"], r["same"]), (9, True))
+            self.assertTrue(abs(r["from_s"] - (1.07 + 6 * 0.45)) < 0.02, r)
             table = " ".join(rt.overview({"stock": rt.compare(d / "stock.jsonl")[0],
                                            "passthrough": rt.compare(d / "passthrough.jsonl")[0]}))
             self.assertIn("nothing", table)

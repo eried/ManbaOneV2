@@ -128,18 +128,45 @@ def steps_of(take, opts):
     return pad_logger.trim(pad_logger.segments(take.states, *take.window, opts))
 
 
-def align(a, b):
-    """The steps of ``a`` (what the PC got while recording) between its first and last step that
-    the replay ``b`` also has: (first, last + 1, score). Menu presses before and after fall
-    outside. The score is the matched steps less the ones only one side has in between."""
-    rows = pad_logger.match_steps(a, b)
-    both = [i for i, j in rows if i is not None and j is not None]
-    if not both:
-        return 0, 0, -len(b)
-    first, last = both[0], both[-1]
-    only_a = sum(1 for i, j in rows if j is None and first < i < last)
-    only_b = sum(1 for i, j in rows if i is None)
-    return first, last + 1, len(both) - only_a - only_b
+COARSE = [(d, g) for d in (0.2, 0.35, 0.5, 0.65, 0.8) for g in (0.1, 0.3, 0.5, 0.7)]
+TICK = 0.005                                     # the replay is compared every 5 ms
+
+
+def keys_at(steps, times):
+    """What is held at each of ``times`` (rising), from steps that follow each other."""
+    out, i = [], 0
+    for t in times:
+        while i < len(steps) and steps[i].end <= t:
+            i += 1
+        out.append(steps[i].key if i < len(steps) and steps[i].start <= t else ())
+    return out
+
+
+def agree(got, want):
+    """How much of the time that either side holds something both hold the same, 0..1. Pauses do
+    not count: silence fits silence anywhere."""
+    held = sum(1 for x, y in zip(got, want) if x or y)
+    return sum(1 for x, y in zip(got, want) if x and x == y) / held if held else 0.0
+
+
+def fit(whole, replay):
+    """Where the replay fits what the PC got while recording: (shift, share). ``whole``: every
+    step of the recording take, pauses included. ``shift`` seconds added to a time of the replay
+    give the time in the recording; ``share`` is ``agree`` over the replay's time."""
+    if not replay or not whole:
+        return 0.0, 0.0
+    b0, span = replay[0].start, replay[-1].end - replay[0].start
+    times = [b0 + n * TICK for n in range(max(1, int(span / TICK)))]
+    want = keys_at(replay, times)
+
+    def share(shift):
+        return agree(keys_at(whole, [x + shift for x in times]), want)
+    starts = [s.start - b0 for s in whole if s.key == replay[0].key] or [s.start - b0 for s in whole if s.key]
+    if not starts:
+        return 0.0, 0.0
+    best = max(starts, key=share)
+    best = max((best + n * TICK for n in range(-12, 13)), key=share)      # and 60 ms to either side
+    return best, share(best)
 
 
 def levels(states, t0, t1):
@@ -175,51 +202,57 @@ def spread(values):
 
 def compare(log):
     """Compare what the PC got while recording (the log up to mark 1) with the replay (mark 1 to
-    mark 2): a dict of numbers, and the lines of the report."""
+    mark 2), lined up by time: the replay is slid along the recording to where both hold the same
+    for the longest. A dict of numbers, and the lines of the report."""
     a, b = pad_logger.Take(f"{log}@:m1", options()), pad_logger.Take(f"{log}@m1:m2", options())
     b.steps = steps_of(b, options())
-    out = {"recorded": 0, "replayed": len(b.steps), "menu_before": 0, "menu_after": 0}
-    lines = []
-    # the thresholds that make the PC's view of the recording match the replay best
-    scores = {(d, g): align(steps_of(a, options(d, g)), b.steps) for d in GRID for g in GRID}
-    best = max(s[2] for s in scores.values())
-    fits = [k for k, s in scores.items() if s[2] == best]
-    pick = min(fits, key=lambda k: abs(k[0] - 0.5) + abs(k[1] - 0.5))
-    opts = options(*pick)
-    whole = steps_of(a, opts)
-    first, end, _ = scores[pick]
-    if not whole:
-        lines.append("  While you recorded, the PC got nothing." + ("" if not b.steps else
-                     " (Stock does that: nothing is sent while the menu is open.)"))
-    a.steps = whole[first:end]
-    out.update(recorded=len(a.steps), menu_before=first if a.steps else len(whole),
-               menu_after=len(whole) - end if a.steps else 0)
-    if whole and not a.steps:
-        lines.append(f"  While you recorded, the PC got {len(whole)} step(s), none of them like the replay.")
-    elif a.steps:
-        left = out["menu_before"] + out["menu_after"]
-        lines.append(f"  While you recorded, the PC got {len(a.steps)} steps"
-                     + (f" ({left} more before and after were left out: menu presses)." if left else "."))
-    lines.append(f"  The replay has {len(b.steps)} steps, {b.steps[-1].end - b.steps[0].start:.2f} s."
-                 if b.steps else "  The replay sent nothing: no macro played.")
-    if not a.steps or not b.steps:
+    every = lambda opts: pad_logger.segments(a.states, *a.window, opts)
+    out = {"recorded": 0, "replayed": len(b.steps), "fits": 0.0}
+    lines = [f"  The replay has {len(b.steps)} steps, {b.steps[-1].end - b.steps[0].start:.2f} s."
+             if b.steps else "  The replay sent nothing: no macro played."]
+    if not any(s.key for s in every(options(0.2, 0.1))):
+        lines.insert(0, "  While you recorded, the PC got nothing." + ("" if not b.steps else
+                        " (Stock does that: nothing is sent while the menu is open.)"))
+    if not b.steps or not any(s.key for s in every(options(0.2, 0.1))):
         if b.steps:
             lines += ["", "  The replay:"] + [f"    {s.start - b.origin:8.3f} s  {s.length * 1000:7.1f} ms  "
                                              f"{pad_logger.describe(s.key)}" for s in b.steps]
         return out, lines
+    # where the replay fits, for a few thresholds; then every threshold at that place
+    shift, share, pick = max((fit(every(options(*k)), b.steps) + (k,) for k in COARSE), key=lambda r: r[1])
+    b0, b1 = b.steps[0].start, b.steps[-1].end
+    times = [b0 + n * TICK for n in range(max(1, int((b1 - b0) / TICK)))]
+    want = keys_at(b.steps, times)
+    shares = {(d, g): agree(keys_at(every(options(d, g)), [x + shift for x in times]), want)
+              for d in GRID for g in GRID}
+    share = max(shares.values())
+    fits = [k for k, v in shares.items() if v >= share - 0.005]
+    pick = min(fits, key=lambda k: abs(k[0] - 0.5) + abs(k[1] - 0.5))
+    opts = options(*pick)
+    a.steps = pad_logger.trim([s for s in steps_of(a, opts) if s.end > b0 + shift - 0.03 and s.start < b1 + shift + 0.03])
+    first, last = (a.steps[0].start, a.steps[-1].end) if a.steps else (b0 + shift, b1 + shift)
+    out.update(recorded=len(a.steps), fits=share, from_s=first - a.window[0])
+    lines.insert(0, f"  Lined up by time: the replay fits what the PC got from {out['from_s']:.1f} s to "
+                    f"{last - a.window[0]:.1f} s of the recording. Of the time something is held there, "
+                    f"both hold the same {share:.0%}.")
+    if share < 0.7:
+        lines.insert(1, "  That is a poor fit: no part of what the PC got while you recorded looks like this "
+                        "replay. Did the paddle play the macro you just recorded?")
+    if not a.steps:
+        return out, lines
     summary, table, notes = pad_logger.analyze(a, b)
     out.update(same=summary["same_order"], matched=summary["matched"], only_recording=summary["missing_in_b"],
                only_replay=summary["extra_in_b"], speed=summary["speed"],
-               longer_ms=summary["duration_error_ms"]["mean"], worst_ms=summary["duration_error_ms"]["max"])
+               longer_ms=summary["duration_error_ms"]["mean"] if summary["duration_error_ms"] else 0.0,
+               worst_ms=summary["duration_error_ms"]["max"] if summary["duration_error_ms"] else 0.0)
     lines.append("  Steps: the same steps in the same order." if out["same"] else
                  f"  Steps: DIFFERENT. {out['matched']} match, {out['only_recording']} only while recording, "
                  f"{out['only_replay']} only in the replay.")
     lines.append(f"  Timing: a replayed step is {out['longer_ms']:+.1f} ms longer on average (the most: "
                  f"{out['worst_ms']:.1f} ms).")
     # the level each held trigger and stick was sent at, against the replay's
-    rows = pad_logger.match_steps(a.steps, b.steps)
     differ = []
-    for i, j in rows:
+    for i, j in pad_logger.match_steps(a.steps, b.steps):
         if i is None or j is None:
             continue
         sa, sb = a.steps[i], b.steps[j]
@@ -244,7 +277,7 @@ def compare(log):
     text = io.StringIO()
     with contextlib.redirect_stdout(text):
         pad_logger.print_report(summary, table, notes)
-    lines += ["", "  A = what the PC got while you recorded, B = the replay:"]
+    lines += ["", "  A = what the PC got while you recorded (that part), B = the replay:"]
     lines += ["  " + line for line in text.getvalue().splitlines()]
     page = pad_logger.html_report(a, b, summary, table, notes, opts.trigger)
     Path(log).with_suffix(".html").write_text(page, encoding="utf-8")
@@ -254,14 +287,14 @@ def compare(log):
 
 def overview(results):
     """The firmwares side by side, as lines of text."""
-    lines = ["", f"{'Firmware':<40}{'PC while recording':<20}{'replay':<11}{'same steps':<12}"
+    lines = ["", f"{'Firmware':<40}{'PC while recording':<22}{'replay':<11}{'same steps':<12}"
                  f"{'step length':<13}levels differ"]
     for key, title, _ in FIRMWARES:
         r = results.get(key)
         if r is None:
             continue
-        got = f"{r['recorded']} steps" if r["recorded"] else "nothing"
-        lines.append(f"{title:<40}{got:<20}{str(r['replayed']) + ' steps':<11}"
+        got = f"{r['recorded']} steps, fits {r['fits']:.0%}" if r["recorded"] else "nothing"
+        lines.append(f"{title:<40}{got:<22}{str(r['replayed']) + ' steps':<11}"
                      + (f"{'yes' if r['same'] else 'NO':<12}{format(r['longer_ms'], '+.1f') + ' ms':<13}"
                         f"{str(r['levels_differ']) + ' step(s)' if r['levels_differ'] else 'no'}"
                         if "same" in r else "-           -            -"))
@@ -327,6 +360,10 @@ def one(key, title, pad, ask, say, live=None):
         wipe()
     result, lines = compare(log)
     say("\n".join([f"\n  Result for {title}:"] + lines))
+    page = log.with_suffix(".html")
+    if live and result.get("recorded") and page.is_file():       # both takes on one timeline, in the browser
+        import os
+        os.startfile(page)
     return result
 
 
