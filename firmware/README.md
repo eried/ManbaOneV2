@@ -48,6 +48,11 @@ The rest of the `.bin` is zero padding.
   The modded updater flips one byte (`0x1ae8`) so the PC side allows it.
 * `firmware_tool.py patch` recomputes every CRC; rebuilding unchanged gives
   the same bytes.
+* Seen on a controller (2026-12-09), cause unknown: three writes in a row failed with "Upgrade
+  error[1], please try again!" and the controller kept coming up in update mode. The next write
+  worked and it started normally. The failed ones were stock over stock and the one that worked
+  was another firmware, but stock over stock has worked many times before, so that is not the
+  cause. Update mode stays available after such a failure: write again.
 
 ## Contents
 

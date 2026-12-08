@@ -489,6 +489,17 @@ class Macros(unittest.TestCase):
         macro_timing.flash("y.exe", Seen, lambda prompt: next(answers), said.append,
                            lambda path: opened.append(path) or 8, lambda handle: None)
         self.assertEqual(opened, ["x.exe", "y.exe"])
+        self.assertNotIn("Turn the controller off", " ".join(said[-4:]))   # in update mode already: no steps
+
+        def refused(path, tries=[]):                                      # Windows' prompt answered No, once
+            tries.append(path)
+            if len(tries) == 1:
+                raise OSError(22, "The operation was canceled by the user.")
+            return 9
+        answers = iter(["", ""])
+        macro_timing.flash("z.exe", Seen, lambda prompt: next(answers), said.append, refused, lambda handle: None)
+        self.assertIn("did not open: The operation was canceled by the user.", " ".join(said))
+        self.assertEqual(list(answers), [])
         import tempfile
         with tempfile.TemporaryDirectory() as d:                          # the log of the whole test
             said = []

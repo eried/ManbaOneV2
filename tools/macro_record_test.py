@@ -66,9 +66,10 @@ def build():
 class Recorder:
     """Logs every change the controller sends, in pad_logger's format. ``mark()`` notes a moment."""
 
-    def __init__(self, path, note="", on_step=None, stick_step=0.01):
+    def __init__(self, path, note="", on_step=None, on_state=None, stick_step=0.01):
         self.lock, self.marks, self.last, self.key = threading.Lock(), 0, None, None
         self.on_step, self.stick_step, self.t, self.done, self.thread = on_step, stick_step, 0.0, False, None
+        self.on_state = on_state
         self.opts = options()
         self.file = open(path, "w", encoding="utf-8", newline="\n")
         self.write({"type": "header", "tool": "pad_logger", "version": 1, "backend": "XInputPad",
@@ -92,6 +93,8 @@ class Recorder:
             if key != self.key and self.on_step and (key or self.key is not None):
                 self.on_step(t, key)
             self.key = key
+        if self.on_state:
+            self.on_state(t, state)
 
     def start(self, pad):
         def run():
@@ -267,30 +270,61 @@ def overview(results):
 
 # ----------------------------------------------------------------------------- the guided test
 
-def one(key, title, pad, ask, say, live=True):
-    """Record and replay on the firmware that is on the controller now: the numbers of ``compare``."""
+def now_line(state):
+    """What the PC gets right now, on one line: buttons, triggers and sticks in percent."""
+    if not state or state.get("lost"):
+        return "    PC gets: (the controller is not connected)"
+    bar = lambda v: ("#" * round(v * 5)).ljust(5, ".")
+    held = " ".join(state.get("b", ())) or "-"
+    lt, rt = state.get("lt", 0), state.get("rt", 0)
+    return (f"    PC gets: {held[:22]:<22} LT {bar(lt)} {lt:4.0%}  RT {bar(rt)} {rt:4.0%}"
+            f"  L {state.get('lx', 0):+5.0%} {state.get('ly', 0):+5.0%}"
+            f"  R {state.get('rx', 0):+5.0%} {state.get('ry', 0):+5.0%}")
+
+
+def one(key, title, pad, ask, say, live=None):
+    """Record and replay on the firmware that is on the controller now: the numbers of ``compare``.
+    ``live``: also keep one line on the console with what the PC gets right now."""
     log = OUT / f"{key}.jsonl"
-    shown = [0]
+    live = sys.stdout.isatty() if live is None else live
+    shown, drawn, width = [0], [0.0], 100
+
+    def wipe():
+        if live:
+            print("\r" + " " * width + "\r", end="", flush=True)
+
+    def tell(text):
+        wipe()
+        say(text)
 
     def on_step(t, step):
-        if live and shown[0] < 400:                  # each change, so you see what reaches the PC
+        if shown[0] < 400:                           # each change, so there is a list of what reached the PC
             shown[0] += 1
-            say(f"      {t:8.3f}  {pad_logger.describe(step)}")
-    rec = Recorder(log, note=title, on_step=on_step)
+            tell(f"      {t:8.3f}  {pad_logger.describe(step)}")
+
+    def on_state(t, state):
+        if live and t - drawn[0] >= 0.05:
+            drawn[0] = t
+            print("\r" + now_line(state)[:width].ljust(width), end="", flush=True)
+    rec = Recorder(log, note=title, on_step=on_step, on_state=on_state)
     rec.start(pad)
     try:
-        say("  Record a macro on the controller:\n"
-            "    1. Open the controller's menu and start recording a macro on a back paddle.\n"
-            "    2. Press buttons, the d-pad, tilt both sticks (halfway and fully), press both\n"
-            "       triggers (halfway and fully). Ten to twenty presses, some of them together.\n"
-            "    3. End the recording, save it and close the menu.")
-        ask("  Press Enter here when the macro is saved and the menu is closed... ")
+        tell("  Record a macro on the controller:\n"
+             "    1. Open the controller's menu and start recording a macro on a back paddle.\n"
+             "    2. Press buttons, the d-pad, tilt both sticks (halfway and fully), press both\n"
+             "       triggers (halfway and fully). Ten to twenty presses, some of them together.\n"
+             "    3. End the recording, save it and close the menu.\n"
+             "  Below: every change the PC gets, and on the last line what it gets right now.\n"
+             "  Press Enter here when the macro is saved and the menu is closed.")
+        ask("")
         rec.mark()
-        say("  Now press that paddle once and wait until the macro has finished.")
-        ask("  Press Enter here when it has finished... ")
+        tell("  Now press that paddle once and wait until the macro has finished.\n"
+             "  Press Enter here when it has finished.")
+        ask("")
         rec.mark()
     finally:
         rec.stop()
+        wipe()
     result, lines = compare(log)
     say("\n".join([f"\n  Result for {title}:"] + lines))
     return result

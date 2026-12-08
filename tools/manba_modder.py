@@ -638,7 +638,7 @@ def start_updater(path):
                     ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
                     ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY), ("dwHotKey", wintypes.DWORD),
                     ("hIconOrMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
-    path = Path(path)
+    path = Path(path).resolve()                 # a relative path would be looked for in its own folder
     info = ShellExecuteInfo(cbSize=ctypes.sizeof(ShellExecuteInfo), fMask=0x40,   # NOCLOSEPROCESS
                             lpVerb="open", lpFile=str(path), lpDirectory=str(path.parent), nShow=1)
     shell32 = ctypes.WinDLL("shell32", use_last_error=True)

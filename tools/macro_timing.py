@@ -176,20 +176,24 @@ class Watch:
 
 
 def flash(path, watch, ask, say, start, wait):
-    """Guide one flash: update mode, Enter, the updater opens, wait until it is closed. False when
-    the user says no."""
-    say("  1. Turn the controller off and unplug it.\n"
-        "  2. Click the left stick in (LS) and keep it in while you plug in the USB cable.\n"
-        "     If it comes up in normal mode it was not fully off, or LS was let go too early: try again.")
+    """Guide one flash: update mode, Enter, the updater opens, wait until it is closed."""
     if watch.mode == "update":
         say("  -> The controller is in update mode.")
+    else:
+        say("  1. Turn the controller off and unplug it.\n"
+            "  2. Click the left stick in (LS) and keep it in while you plug in the USB cable.\n"
+            "     If it comes up in normal mode it was not fully off, or LS was let go too early: try again.")
     while True:
         ask(f"  Press Enter to open {Path(path).name} (Ctrl+C stops)... ")
-        if watch.mode == "update":
+        if watch.mode != "update" and ask("  No controller in update mode is seen. Open the updater anyway? "
+                                          "(y/N) ").strip().lower() != "y":
+            continue
+        try:
+            handle = start(path)
             break
-        if ask("  No controller in update mode is seen. Open the updater anyway? (y/N) ").strip().lower() == "y":
-            break
-    handle = start(path)
+        except OSError as error:                     # the permission prompt of Windows answered No
+            say(f"  The updater did not open: {error.strerror or error}\n"
+                "  Windows asks whether it may run: answer Yes.")
     say("  The updater is open. Click through it, and close it when it is done.\n"
         "  Waiting for the updater to close...")
     wait(handle)
