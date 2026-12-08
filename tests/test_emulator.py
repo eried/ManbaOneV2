@@ -419,6 +419,73 @@ class ModdedFirmware(unittest.TestCase):
             self.assertLessEqual(abs(got - want), 12, (gaps(played), gaps(pressed)))
         self.assertIsNone(e.crashed)
 
+    def test_every_input_of_a_macro_plays_on_its_paddle(self):
+        """Four macros made as text, one per button, that together hold every button, every d-pad
+        direction, both triggers and the eight directions of both sticks, alone and in chords: each
+        paddle plays one of them, step by step as written."""
+        import core
+        import mods
+        from manba import Manba
+        dirs = list(mods.MACRO_DIRS)
+        texts = {
+            "m1": "".join(f"{mods.MACRO_WORDS[b]} 40\n" for b in mods.MACRO_BUTTONS),
+            "m2": "".join(f"left stick {d} 40\n" for d in dirs) + "".join(f"right stick {d} 40\n" for d in dirs),
+            "m3": "A + B + X + Y 40\nLB + RB + LT + RT 40\nLS + RS + dpad up + dpad left 40\n"
+                  "dpad down + dpad right + left stick up-left + right stick down-right 40\n"
+                  "A + LT + left stick down + right stick up 40\n",
+            "m4": "A 100\nwait 250\nB 500\n",
+        }
+        macros = {key: mods.macro_from_text(text) for key, text in texts.items()}
+        y, _ = mods.apply(core.load_xcod(), dict(mods.stock_settings(), macros=macros))
+        e = Manba(xcod=y)
+        e.boot()
+        e.run_ms(300)
+        e.usb_connect("xinput")
+        e.run_ms(100)
+        idle = e.xinput()
+
+        def stick(x, y):
+            """One of the eight directions, or None: what a macro step holds for a stick."""
+            far = 20000
+            v = "up" if y > far else "down" if y < -far else ""
+            h = "left" if x < -far else "right" if x > far else ""
+            return "-".join(p for p in (v, h) if p) or None
+
+        def seen():
+            x = e.xinput()
+            hold = sorted(x["buttons"] | ({"lt"} if x["lt"] > 128 else set()) | ({"rt"} if x["rt"] > 128 else set()))
+            return (tuple(hold), stick(x["lx"] - idle["lx"], x["ly"] - idle["ly"]),
+                    stick(x["rx"] - idle["rx"], x["ry"] - idle["ry"]))
+
+        def want(steps):
+            return [(tuple(sorted(st["hold"])), st.get("left_stick"), st.get("right_stick")) for st in steps]
+        nothing = ((), None, None)
+        played = {}
+        for paddle in ("m1", "m2", "m3", "m4"):
+            e.run_ms(300)
+            e.press(paddle)
+            rows, last = [], nothing
+            for t in range(1400):
+                if t == 30:
+                    e.release(paddle)
+                e.run_ms(1)
+                now = seen()
+                if now != last:
+                    rows.append((t, now))
+                    last = now
+            states = [state for _, state in rows]
+            while states and states[-1] == nothing:
+                states.pop()
+            key = next((k for k, steps in macros.items() if want(steps) == states), None)
+            self.assertIsNotNone(key, (paddle, states))
+            played[paddle] = key
+            if key == "m4":                                     # and for as long as written
+                gaps = [b[0] - a[0] for a, b in zip(rows, rows[1:])]
+                for got, ms in zip(gaps, (100, 250, 500)):
+                    self.assertTrue(ms <= got <= ms + 8, (gaps, paddle))
+        self.assertEqual(sorted(played.values()), ["m1", "m2", "m3", "m4"], played)
+        self.assertIsNone(e.crashed)
+
     def logged_as_macro(self, log):
         """What the PC got, as pad_logger would log it, turned into a macro by its macro command."""
         import contextlib
