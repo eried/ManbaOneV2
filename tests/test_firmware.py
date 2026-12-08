@@ -471,6 +471,18 @@ class Macros(unittest.TestCase):
         late = macro_timing.report({"m1": play(20, 105), "m2": play(40, 55)})
         self.assertIn("every step lasts about +5.0 ms longer than written", " ".join(late))
         self.assertIn("M1 played the tool's M2, M2 played the tool's M1", " ".join(late))
+        # the updater is opened only after Enter, and without a controller in update mode only on a yes
+        class Seen:
+            mode = None
+        opened, said, answers = [], [], iter(["", "n", "", "y"])
+        macro_timing.flash("x.exe", Seen, lambda prompt: next(answers), said.append,
+                           lambda path: opened.append(path) or 7, lambda handle: said.append(f"waited {handle}"))
+        self.assertEqual((opened, said[-2:]), (["x.exe"], ["waited 7", "  The updater is closed."]))
+        self.assertEqual(list(answers), [])
+        Seen.mode, answers = "update", iter([""])
+        macro_timing.flash("y.exe", Seen, lambda prompt: next(answers), said.append,
+                           lambda path: opened.append(path) or 8, lambda handle: None)
+        self.assertEqual(opened, ["x.exe", "y.exe"])
         right = macro_timing.report({"m1": play(40, 50), "m2": play(20, 100)})
         self.assertIn("No correction is needed", " ".join(right))
         self.assertIn("each one played the macro the tool put on it", " ".join(right))

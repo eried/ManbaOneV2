@@ -72,8 +72,9 @@ All read only:
   replay of a macro, or your own presses) into a macro file for the tool's Macros tab.
 * `usb_watch.py`: shows which USB device the controller presents, button by button.
 * `macro_timing.py`: measures how long the steps of a built-in macro really last and which paddle
-  plays which macro. `build` writes a test updater (four macros of 2 seconds), then run it with
-  the flashed controller on USB and press M1 to M4; `emulator` does the same on the emulator.
+  plays which macro. It guides the whole test: says when to enter update mode, opens the test
+  updater on Enter, waits until it is closed, finds the controller, asks for M1 to M4, then opens
+  the updater that puts a firmware back. `measure` only measures, `emulator` does it on the emulator.
 * `test_kit.py`: builds one updater per thing to test, runs each in the emulator, and writes them
   with a checklist to `updater\test_kit` (not committed). Flashing is by hand.
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter
