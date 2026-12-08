@@ -477,6 +477,35 @@ class Macros(unittest.TestCase):
             manba_modder.make_folders(d)                         # folders that exist are left as they are
             self.assertEqual(sorted(p.name for p in (d / "macros").iterdir()), ["Macro files go here"])
             self.assertEqual(list((d / "build").iterdir()), [])
+        with tempfile.TemporaryDirectory() as d:                 # a text file dragged onto the tool
+            d = Path(d)
+            folder, src = d / "macros", d / "elsewhere"
+            (src / "other").mkdir(parents=True)
+            (src / "combo.txt").write_text("A 100\nB 200\n", encoding="utf-8")
+            (src / "other" / "combo.txt").write_text("X 300\n", encoding="utf-8")
+            (src / "wide.txt").write_bytes("Y 120\r\nwait 40\r\n".encode("utf-16"))
+            (src / "old.txt").write_bytes(b"A 100 # caf" + bytes([0xE9]) + b"\r\n")
+            self.assertEqual(manba_modder.take_macro_file(src / "combo.txt", folder), "combo")
+            self.assertEqual(manba_modder.take_macro_file(src / "combo.txt", folder), "combo")     # it is there
+            self.assertEqual(manba_modder.take_macro_file(src / "other" / "combo.txt", folder), "combo 2")
+            self.assertEqual(manba_modder.take_macro_file(src / "wide.txt", folder), "wide")
+            self.assertEqual(manba_modder.take_macro_file(src / "old.txt", folder), "old")
+            self.assertEqual(manba_modder.take_macro_file(folder / "combo.txt", folder), "combo")  # of the folder
+            self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                             ["combo 2.txt", "combo.txt", "old.txt", "wide.txt"])
+            lib = manba_modder.macro_library(folder)
+            self.assertEqual(lib["wide"][1], [{"hold": ["y"], "ms": 120}, {"hold": [], "ms": 40}])
+            self.assertEqual(lib["old"][1], [{"hold": ["a"], "ms": 100}])
+            self.assertEqual(lib["combo 2"][1], [{"hold": ["x"], "ms": 300}])
+            (src / "big.txt").write_bytes(b"A 100\n" * 20000)
+            with self.assertRaises(OSError):
+                manba_modder.take_macro_file(src / "big.txt", folder)
+        rules = manba_modder.MACRO_RULES.splitlines()            # short lines, and the examples are macros
+        self.assertTrue(all(line.startswith("#") and len(line) <= 38 for line in rules), rules)
+        examples = "".join(line[1:] + "\n" for line in rules[rules.index("# Like:") + 1:])
+        self.assertEqual(mods.macro_from_text(examples),
+                         [{"hold": ["a", "b"], "ms": 200}, {"hold": [], "ms": 150}, {"hold": ["down"], "ms": 100},
+                          {"hold": ["x"], "left_stick": "down-right", "ms": 300}])
         self.assertEqual(mods.macro_from_text(manba_modder.MACRO_EXAMPLE),
                          [{"hold": ["a"], "ms": 200}, {"hold": [], "ms": 100},
                           {"hold": ["b"], "left_stick": "up", "ms": 300}])

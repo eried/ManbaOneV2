@@ -16,7 +16,8 @@ python tools\manba_modder.py --list                            # settings keys
 * Options are in `mods.py`, each a unique byte pattern checked before patching.
 * Macros tab: each macro is a text file in the `macros` folder (not committed), one step per line:
   what is held, then the ms (`A 500`, `wait 100`, `B + LT + left stick up 250`). Drag a macro onto
-  M1 to M4 and it is built into the updater. "Record..." records one from a connected controller:
+  M1 to M4 and it is built into the updater. A `.txt` dragged in from Explorer is copied to the
+  folder. "Record..." records one from a connected controller:
   it starts at your first press and stops after 5 seconds without inputs, or on Stop.
   Sticks are one of eight directions at full tilt, triggers fully pressed.
   Save keeps the steps and which file is on each button; a file that is gone is made again on Load.

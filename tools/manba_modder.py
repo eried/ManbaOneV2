@@ -334,7 +334,12 @@ MACRO_RULES = """# One step per line: held, then ms
 # dpad up, down, left or right
 # left stick up, right stick down-left
 # (8 directions, always full tilt)
-# wait = nothing held
+# Hold several with +, pause with wait
+# Like:
+#   A + B 200
+#   wait 150
+#   dpad down 100
+#   X + left stick down-right 300
 """
 MACRO_EXAMPLE = MACRO_RULES + "A 200\nwait 100\nB + left stick up 300\n"
 
@@ -434,6 +439,36 @@ def free_macro_name(base, folder=None):
     while (folder / f"{name}.txt").exists():
         n += 1
         name = f"{base} {n}"
+    return name
+
+
+def take_macro_file(path, folder=None):
+    """Copy a text file into the macros folder (as UTF-8) and return its name there. A file that is
+    already in the folder, or whose text the folder has under that name, is not copied; a taken name
+    gets a number."""
+    path, folder = Path(path), Path(folder or MACRO_DIR)
+    if path.parent.resolve() == folder.resolve():
+        return path.stem
+    if path.stat().st_size > 100_000:
+        raise OSError("too big to be a macro")
+    data = path.read_bytes()
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = data.decode("utf-16", "replace")
+    else:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("latin-1")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    base = path.stem.strip() or "macro"
+    try:
+        if (folder / f"{base}.txt").read_text(encoding="utf-8") == text:
+            return base
+    except (OSError, UnicodeDecodeError):
+        pass
+    name = free_macro_name(base, folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.txt").write_text(text, encoding="utf-8")
     return name
 
 
@@ -728,6 +763,65 @@ def center_on(root, dlg, w, h, up=0):
     x = min(max(cx - w // 2 - fx, left), right - w - 2 * fx)
     y = min(max(cy - h // 2 - fy, top), bottom - h - fy - fx)
     dlg.geometry(f"+{x}+{y}")
+
+
+def accept_files(win, handler):
+    """Windows: files dragged from Explorer and let go on ``win`` reach ``handler(paths, x, y)``, with
+    x, y where on the screen. False where that can't be set up.
+
+    The window procedure only notes the files and a timer hands them over: a Tk call from inside
+    it leaves tkinter without its thread state, and the next Tk callback ends the program."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, shell32 = ctypes.WinDLL("user32"), ctypes.WinDLL("shell32")    # own copies: argtypes set here
+        result = ctypes.c_ssize_t
+        proc_type = ctypes.WINFUNCTYPE(result, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        set_proc = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+        set_proc.argtypes, set_proc.restype = (wintypes.HWND, ctypes.c_int, ctypes.c_void_p), ctypes.c_void_p
+        user32.CallWindowProcW.argtypes = (ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM,
+                                           wintypes.LPARAM)
+        user32.CallWindowProcW.restype = result
+        user32.ClientToScreen.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+        shell32.DragAcceptFiles.argtypes = (wintypes.HWND, wintypes.BOOL)
+        shell32.DragQueryFileW.argtypes = (ctypes.c_void_p, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT)
+        shell32.DragQueryFileW.restype = wintypes.UINT
+        shell32.DragQueryPoint.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.POINT))
+        shell32.DragFinish.argtypes = (ctypes.c_void_p,)
+        hwnd = win.winfo_id()
+        old, waiting = [], []
+
+        def proc(h, msg, wparam, lparam):
+            if msg != 0x0233:                                               # WM_DROPFILES
+                return user32.CallWindowProcW(old[0], h, msg, wparam, lparam)
+            try:
+                paths = []
+                for i in range(shell32.DragQueryFileW(wparam, 0xFFFFFFFF, None, 0)):
+                    name = ctypes.create_unicode_buffer(shell32.DragQueryFileW(wparam, i, None, 0) + 1)
+                    shell32.DragQueryFileW(wparam, i, name, len(name))
+                    paths.append(name.value)
+                at = wintypes.POINT()
+                shell32.DragQueryPoint(wparam, ctypes.byref(at))
+                user32.ClientToScreen(h, ctypes.byref(at))
+                shell32.DragFinish(wparam)
+                waiting.append((paths, at.x, at.y))
+            except Exception:  # noqa: BLE001 - nothing may escape into Windows
+                pass
+            return 0
+        win._drop_proc = proc_type(proc)                                    # kept: Windows calls it
+        old.append(set_proc(hwnd, -4, ctypes.cast(win._drop_proc, ctypes.c_void_p)))     # GWL_WNDPROC
+        shell32.DragAcceptFiles(hwnd, True)
+
+        def hand_over():
+            while waiting:
+                handler(*waiting.pop(0))
+            win.after(100, hand_over)
+        hand_over()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def hide_close_button(win):
@@ -2056,16 +2150,19 @@ def run_gui():
         band = tk.Canvas(parent, height=MACRO_BAND, bg="white", highlightthickness=1, highlightbackground="#bbb")
         band.grid(row=4, column=0, sticky="ew", pady=(4, 0))
         slot_w = {}
-        for key in mods.MACRO_KEYS:
+        for n, key in enumerate(mods.MACRO_KEYS, 1):
             f = tk.Frame(band, bd=1, relief="solid", bg="white", padx=8, pady=5)
-            tk.Label(f, text=key.upper(), bg="white", font=bold, anchor="w").pack(side="left")
+            tag = tk.Label(f, text=key.upper(), bg="white", font=bold, anchor="w")
+            tag.pack(side="left")
             x = tk.Label(f, bg="white", fg="#888", width=2, cursor="hand2")
             x.pack(side="right")
             what = tk.Label(f, bg="white", anchor="w")
             what.pack(side="left", fill="x", expand=True, padx=(8, 0))
             x.bind("<Button-1>", lambda e, k=key: assign(k, None))
             what.bind("<Button-1>", lambda e, k=key: slots[k]["name"] in lib and show(slots[k]["name"]))
-            tooltip(what, lambda k=key: slots[k]["name"] if slots[k]["steps"] else "")
+            for w in (f, tag, what):
+                tooltip(w, lambda k=key, n=n: slots[k]["name"] if slots[k]["steps"] else
+                        f"Drag a macro here from the Macros folder, or select it and press {n}")
             slot_w[key] = (f, what, x)
         back = {}
         try:
@@ -2297,6 +2394,29 @@ def run_gui():
             if e.widget is root and not pending[0] and folder_state() != seen[0]:
                 scan()
         root.bind("<FocusIn>", came_back, add="+")
+
+        def dropped(paths, x, y):
+            """Files dragged in from Explorer: each .txt is copied into the macros folder. One let go
+            on M1 to M4 also goes on that button."""
+            flush()
+            took, left_out = [], []
+            for path in map(Path, paths):
+                try:
+                    if path.suffix.lower() != ".txt" or not path.is_file():
+                        raise OSError("not a .txt file")
+                    took.append(take_macro_file(path))
+                except OSError as error:
+                    left_out.append(f"{path.name}: {error.strerror or error}")
+            if took:
+                notebook.select(mods.GROUPS.index("Macros"))
+                root.update_idletasks()
+                scan(took[-1])
+            say("".join(f"{name} is in the macros folder.\n" for name in took)
+                + "".join(f"Left out, {line}.\n" for line in left_out))
+            key = slot_at(x, y)
+            if key and len(took) == 1:
+                assign(key, took[0])
+        accept_files(root, dropped)
 
         # ---- the buttons under the list
         def new():
