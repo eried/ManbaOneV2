@@ -319,9 +319,7 @@ def choose(root, title, text, options):
             side="right", padx=(0, 6))
     dlg.bind("<Escape>", lambda e: dlg.destroy())
     dlg.update_idletasks()
-    x = root.winfo_rootx() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2
-    y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2
-    dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+    center_on(root, dlg, dlg.winfo_reqwidth(), dlg.winfo_reqheight())
     dlg.deiconify()
     dlg.lift()
     dlg.focus_force()
@@ -339,6 +337,34 @@ A 200
 wait 100
 B + left stick up 300
 """
+
+
+# The folders next to the tool. Each gets a file whose name says what goes there: no extension, so it
+# reads in the folder listing and is not taken for a macro or an updater.
+FOLDER_NOTES = {
+    "build": ("Updaters you build go here", "Updaters built with the tool and settings you save go here.\n"),
+    "macros": ("Macro files go here", "One text file per macro, like example.txt. The tool's Macros tab lists them.\n"),
+}
+
+
+def make_folder(path, kind):
+    """Make the build or macros folder with its note (macros also gets the example). Nothing when the
+    folder is already there; True when it was made."""
+    path = Path(path)
+    if path.exists():
+        return False
+    path.mkdir(parents=True)
+    name, text = FOLDER_NOTES[kind]
+    (path / name).write_text(text, encoding="utf-8")
+    if kind == "macros":
+        (path / "example.txt").write_text(MACRO_EXAMPLE, encoding="utf-8")
+    return True
+
+
+def make_folders(root):
+    """Both folders in ``root``: the GitHub build calls this on the release folder before it zips."""
+    for kind in FOLDER_NOTES:
+        make_folder(Path(root) / kind, kind)
 
 
 def macro_library(folder=None):
@@ -649,6 +675,20 @@ def monitor_area(win):
     return 0, 0, win.winfo_screenwidth(), win.winfo_screenheight()
 
 
+def center_on(root, dlg, w, h, up=0):
+    """Place ``dlg`` (inside size w x h) with its inside centered on the main window's inside, ``up``
+    pixels higher, and kept on the main window's screen (any of several: left of or above the main
+    screen the coordinates are negative)."""
+    cx = root.winfo_rootx() + root.winfo_width() // 2
+    cy = root.winfo_rooty() + root.winfo_height() // 2 - up
+    fx = dlg.winfo_rootx() - dlg.winfo_x() if dlg.winfo_ismapped() else root.winfo_rootx() - root.winfo_x()
+    fy = dlg.winfo_rooty() - dlg.winfo_y() if dlg.winfo_ismapped() else root.winfo_rooty() - root.winfo_y()
+    left, top, right, bottom = monitor_area(root)
+    x = min(max(cx - w // 2 - fx, left), right - w - 2 * fx)
+    y = min(max(cy - h // 2 - fy, top), bottom - h - fy - fx)
+    dlg.geometry(f"+{x}+{y}")
+
+
 def hide_close_button(win):
     """Windows: take the close button off the title bar of ``win``."""
     if sys.platform != "win32":
@@ -679,7 +719,7 @@ def run_gui():
         pass
     if FROZEN:
         try:
-            OUT_DIR.mkdir(exist_ok=True)   # so the file dialogs open in it
+            make_folder(OUT_DIR, "build")  # so the file dialogs open in it
         except OSError:
             pass
     root = tk.Tk()
@@ -1916,9 +1956,7 @@ def run_gui():
         mod = mods.BY_KEY["macros"]
         bold = ("Segoe UI", 10, "bold")
         try:
-            if not MACRO_DIR.exists():
-                MACRO_DIR.mkdir()
-                (MACRO_DIR / "example.txt").write_text(MACRO_EXAMPLE, encoding="utf-8")
+            make_folder(MACRO_DIR, "macros")
         except OSError:
             pass
         lib = {}                                        # name -> (text, steps or None, error)
@@ -2367,10 +2405,12 @@ def run_gui():
             dlg.bind("<Escape>", lambda e: close())
             start()
             dlg.update_idletasks()
-            x = root.winfo_x() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2          # frame to frame
-            y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2 - 90   # room to grow
-            dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+            center_on(root, dlg, dlg.winfo_reqwidth(), dlg.winfo_reqheight(), up=90)    # room to grow
             dlg.deiconify()
+            dlg.update_idletasks()
+            center_on(root, dlg, dlg.winfo_width(), dlg.winfo_height(), up=90)
+            dlg.lift()
+            dlg.focus_force()
             dlg.grab_set()
 
         for name, command in (("record", record), ("new", new), ("rename", rename), ("delete", delete),
@@ -2676,20 +2716,11 @@ def run_gui():
         mnemonic(dlg, ttk.Button(row, command=go), "&Build").pack(side="right", padx=(0, 6))
         dlg.bind("<Return>", lambda e: go())
         dlg.bind("<Escape>", lambda e: dlg.destroy())
-        def center(w, h):                      # its inside centered on the main window's inside, on
-            cx = root.winfo_rootx() + root.winfo_width() // 2      # the main window's screen
-            cy = root.winfo_rooty() + root.winfo_height() // 2
-            fx = dlg.winfo_rootx() - dlg.winfo_x() if dlg.winfo_ismapped() else root.winfo_rootx() - root.winfo_x()
-            fy = dlg.winfo_rooty() - dlg.winfo_y() if dlg.winfo_ismapped() else root.winfo_rooty() - root.winfo_y()
-            left, top, right, bottom = monitor_area(root)
-            x = min(max(cx - w // 2 - fx, left), right - w - 2 * fx)
-            y = min(max(cy - h // 2 - fy, top), bottom - h - fy - fx)
-            dlg.geometry(f"+{x}+{y}")
         dlg.update_idletasks()
-        center(dlg.winfo_reqwidth(), dlg.winfo_reqheight())
+        center_on(root, dlg, dlg.winfo_reqwidth(), dlg.winfo_reqheight())
         dlg.deiconify()
         dlg.update_idletasks()
-        center(dlg.winfo_width(), dlg.winfo_height())     # again with its real size and frame
+        center_on(root, dlg, dlg.winfo_width(), dlg.winfo_height())     # again with its real size and frame
         dlg.lift()                             # above the preview too
         dlg.focus_force()
         dlg.grab_set()

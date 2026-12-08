@@ -57,6 +57,9 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "emulator check failed: $($p.ExitCode)" }
           "emulator ok"
 
+      - name: Add the build and macros folders, each with a file that says what goes there
+        run: python -c "import sys; sys.path.insert(0, 'tools'); import manba_modder; manba_modder.make_folders(r'dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL')"
+
       - name: Zip the folder's files (no folder inside the zip, so "Extract all" gives one folder)
         shell: pwsh
         run: Compress-Archive -Path dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL\* -DestinationPath dist\ManbaOne_V2.21_Tool_and_Emulator_EXPERIMENTAL.zip

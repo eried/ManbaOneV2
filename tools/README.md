@@ -20,6 +20,7 @@ python tools\manba_modder.py --list                            # settings keys
   it starts at your first press and stops after 5 seconds without inputs, or on Stop.
   Sticks are one of eight directions at full tilt, triggers fully pressed.
   Save keeps the steps and which file is on each button; a file that is gone is made again on Load.
+  In a release, `build` and `macros` each hold a file whose name says what goes there.
 
 Release folder: the tool and the emulator `.exe`, the files they share and the stock updater
 (`release.spec`, run by `.github/workflows/build-modder.yml`). The tool saves its updaters in

@@ -465,6 +465,18 @@ class Macros(unittest.TestCase):
             self.assertEqual(manba_modder.load_settings(saved)["macros"], {"m2": steps})
             self.assertEqual(manba_modder.load_macro_files(saved), {"m2": "twin"})
             self.assertEqual(manba_modder.load_macro_files(d / "none.json"), {})
+        # the folders of a release: each with a file that says what goes there, macros with the example
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            manba_modder.make_folders(d)
+            self.assertEqual(sorted(p.name for p in (d / "build").iterdir()), ["Updaters you build go here"])
+            self.assertEqual(sorted(p.name for p in (d / "macros").iterdir()), ["Macro files go here", "example.txt"])
+            self.assertEqual(list(manba_modder.macro_library(d / "macros")), ["example"])    # the note is no macro
+            (d / "macros" / "example.txt").unlink()
+            (d / "build" / "Updaters you build go here").unlink()
+            manba_modder.make_folders(d)                         # folders that exist are left as they are
+            self.assertEqual(sorted(p.name for p in (d / "macros").iterdir()), ["Macro files go here"])
+            self.assertEqual(list((d / "build").iterdir()), [])
         self.assertEqual(mods.macro_from_text(manba_modder.MACRO_EXAMPLE),
                          [{"hold": ["a"], "ms": 200}, {"hold": [], "ms": 100},
                           {"hold": ["b"], "left_stick": "up", "ms": 300}])
