@@ -367,6 +367,47 @@ def make_folders(root):
         make_folder(Path(root) / kind, kind)
 
 
+# The back of the controller (data/manba_back.png, 810 x 596): where each paddle is, 0..1 of its
+# width and height. Seen from the back, M1 and M2 are on the left and M3 and M4 on the right.
+MACRO_SPOTS = {"m1": (0.3235, 0.4983), "m2": (0.3173, 0.5973), "m3": (0.6765, 0.4983), "m4": (0.6852, 0.5973)}
+MACRO_BAND = 300                                # height of the picture's panel on the Macros tab
+# Windows' own icon font (Segoe MDL2 Assets, or Segoe Fluent Icons): add, rename, delete
+MACRO_GLYPHS = {"new": "", "rename": "", "delete": ""}
+
+
+def macro_icons(height):
+    """{name: (picture, greyed picture)} for the buttons under the macro list, ``height`` pixels: a
+    red dot for Record and Windows' icons for the rest. Empty without Pillow, and a name is left out
+    when the icon font is not there: that button then shows its word."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont, ImageTk
+    except ImportError:
+        return {}
+    size = max(12, round(height * 0.8))
+    out = {}
+
+    def pair(draw):
+        made = []
+        for color in ("#333333", "#a0a0a0"):
+            big = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
+            draw(ImageDraw.Draw(big), size * 4, color)
+            made.append(ImageTk.PhotoImage(big.resize((size, size), Image.LANCZOS)))
+        return tuple(made)
+    out["record"] = pair(lambda d, s, color: d.ellipse(
+        (s * 0.2, s * 0.2, s * 0.8, s * 0.8), fill="#d01818" if color == "#333333" else color))
+    font = None
+    for name in ("segmdl2.ttf", "SegoeIcons.ttf"):
+        try:
+            font = ImageFont.truetype(name, size * 4)
+            break
+        except OSError:
+            pass
+    if font is not None:
+        for name, glyph in MACRO_GLYPHS.items():
+            out[name] = pair(lambda d, s, color, glyph=glyph: d.text((s / 2, s / 2), glyph, font=font, fill=color, anchor="mm"))
+    return out
+
+
 def macro_library(folder=None):
     """{name: (text, steps, error)} for every .txt in the macros folder. steps is None when the
     text has an error, and empty for a file with no steps."""
@@ -1969,52 +2010,95 @@ def run_gui():
 
         wanted = {}                                     # the file names a loaded settings file gives
 
+        # ---- top: the folder's macros with their buttons, and the text of the selected one
         body = ttk.Frame(parent)
         body.grid(row=1, column=0, sticky="ew")
-        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(1, weight=1)
         left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky="nsew")
+        left.grid(row=0, column=0, rowspan=2, sticky="nsew")
         ttk.Label(left, text="Macros folder", font=bold).pack(anchor="w")
         style.configure("Macro.Treeview", rowheight=tkfont.nametofont("TkDefaultFont").metrics("linespace") + 6)
-        tree = ttk.Treeview(left, columns=("name", "info"), show="headings", height=7, selectmode="browse",
+        tree = ttk.Treeview(left, columns=("name", "info"), show="headings", height=9, selectmode="browse",
                             style="Macro.Treeview")
         tree.heading("name", text="Name", anchor="w")
         tree.heading("info", text="Length", anchor="w")
-        tree.column("name", width=220, anchor="w")
+        tree.column("name", width=210, anchor="w")
         tree.column("info", width=150, anchor="w")
         tree.pack(fill="x", pady=(4, 0))
         row = ttk.Frame(left)
         row.pack(anchor="w", pady=(6, 0))
+        style.configure("Tool.TButton", padding=(6, 2))
+        icons = macro_icons(tkfont.nametofont("TkDefaultFont").metrics("linespace"))
         buttons_ = {}
-        for name, label in (("record", "Record..."), ("new", "New"), ("rename", "Rename"), ("delete", "Delete")):
-            buttons_[name] = ttk.Button(row, text=label)
-            buttons_[name].pack(side="left", padx=(0, 6))
+        for name, label, tip in (("record", "Record...", ""), ("new", "New", "New macro"),
+                                 ("rename", "Rename", "Rename"), ("delete", "Delete", "Delete"),
+                                 ("folder", "Open folder", "")):
+            b = buttons_[name] = ttk.Button(row, text=label, style="Tool.TButton", width=0)
+            if name in icons:
+                b.icons = icons[name]                       # kept: Tk drops an image nothing holds
+                b.configure(image=[b.icons[0], "disabled", b.icons[1]],
+                            compound="left" if name == "record" else "image")
+            if tip and name in icons:
+                tooltip(b, tip)
+            b.pack(side="left", padx=(0, 6))
 
-        right = ttk.Frame(body)
-        right.grid(row=0, column=1, sticky="n", padx=(16, 0))
-        title = ttk.Label(right, text="Controller macros", font=bold)
-        title.pack(anchor="w")
+        edit_title = ttk.Label(body, font=bold)
+        edit_title.grid(row=0, column=1, sticky="w", padx=(16, 0))
+        text = tk.Text(body, height=6, width=20, wrap="none", font=("Consolas", 10), undo=True)
+        text.grid(row=1, column=1, sticky="nsew", padx=(16, 0), pady=(4, 0))
+        info = ttk.Label(parent, foreground="#555", wraplength=wrap, justify="left")
+        info.grid(row=2, column=0, sticky="w", pady=(6, 0))
+
+        # ---- bottom: M1 to M4 where they are on the back of the controller
+        title = ttk.Label(parent, text="Controller macros", font=bold)
+        title.grid(row=3, column=0, sticky="w", pady=(12, 0))
+        band = tk.Canvas(parent, height=MACRO_BAND, bg="white", highlightthickness=1, highlightbackground="#bbb")
+        band.grid(row=4, column=0, sticky="ew", pady=(4, 0))
         slot_w = {}
         for key in mods.MACRO_KEYS:
-            f = tk.Frame(right, bd=1, relief="solid", bg="white", padx=8, pady=5)
-            f.pack(fill="x", pady=(4, 0))
-            tk.Label(f, text=key.upper(), bg="white", font=bold, width=4, anchor="w").pack(side="left")
-            what = tk.Label(f, bg="white", width=24, anchor="w")
-            what.pack(side="left")
+            f = tk.Frame(band, bd=1, relief="solid", bg="white", padx=8, pady=5)
+            tk.Label(f, text=key.upper(), bg="white", font=bold, anchor="w").pack(side="left")
             x = tk.Label(f, bg="white", fg="#888", width=2, cursor="hand2")
             x.pack(side="right")
+            what = tk.Label(f, bg="white", anchor="w")
+            what.pack(side="left", fill="x", expand=True, padx=(8, 0))
             x.bind("<Button-1>", lambda e, k=key: assign(k, None))
             what.bind("<Button-1>", lambda e, k=key: slots[k]["name"] in lib and show(slots[k]["name"]))
+            tooltip(what, lambda k=key: slots[k]["name"] if slots[k]["steps"] else "")
             slot_w[key] = (f, what, x)
-        buttons_["folder"] = ttk.Button(right, text="Open the macros folder")
-        buttons_["folder"].pack(anchor="w", pady=(8, 0))
+        back = {}
+        try:
+            from PIL import Image, ImageTk
+            back["picture"] = Image.open(DATA_DIR / "manba_back.png").convert("RGB")
+        except Exception:  # noqa: BLE001 - no Pillow or no picture: the four buttons alone
+            pass
 
-        edit_title = ttk.Label(parent, font=bold)
-        edit_title.grid(row=2, column=0, sticky="w", pady=(12, 2))
-        text = tk.Text(parent, height=11, wrap="none", font=("Consolas", 10), undo=True)
-        text.grid(row=3, column=0, sticky="ew")
-        info = ttk.Label(parent, foreground="#555", wraplength=wrap, justify="left")
-        info.grid(row=4, column=0, sticky="w", pady=(6, 0))
+        def lay_out(e=None):
+            """The picture in the middle, M1 and M2 left of it and M3 and M4 right, a line to each paddle."""
+            w = band.winfo_width()
+            if w < 200:
+                return
+            band.delete("all")
+            high = MACRO_BAND - 16
+            wide = round(high * 810 / 596)
+            x0, y0 = (w - wide) // 2, 8
+            if "picture" in back:
+                if back.get("size") != (wide, high):
+                    back["size"] = (wide, high)
+                    back["tk"] = ImageTk.PhotoImage(back["picture"].resize((wide, high), Image.LANCZOS))
+                band.create_image(x0, y0, image=back["tk"], anchor="nw")
+            side = max(120, x0 - 24)
+            for n, key in enumerate(mods.MACRO_KEYS):
+                on_left, lower = n < 2, n % 2
+                sx = 12 if on_left else w - 12 - side
+                sy = y0 + round(high * (0.66 if lower else 0.40))
+                if "picture" in back:
+                    px, py = x0 + MACRO_SPOTS[key][0] * wide, y0 + MACRO_SPOTS[key][1] * high
+                    band.create_line(sx + side if on_left else sx, sy, px, py, fill="#999")
+                    band.create_oval(px - 3, py - 3, px + 3, py + 3, fill="#444", outline="")
+                band.create_window(sx, sy, window=slot_w[key][0], anchor="w", width=side)
+        band.bind("<Configure>", lay_out)
 
         def length(name):
             _, steps, _ = lib[name]

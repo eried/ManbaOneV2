@@ -20,7 +20,7 @@ ICON = os.path.join(REPO, "tools", "data", "manba_modder.ico")
 EMULATOR_ICON = os.path.join(REPO, "emulator", "web", "favicon.ico")     # the tool's icon on blue
 PATHS = [os.path.join(REPO, "tools"), os.path.join(REPO, "emulator")]
 DATA = [(os.path.join(REPO, "tools", "data", name), ".")
-        for name in ("manba_modder.ico", "manba_leds.png", "manba_front.png")]
+        for name in ("manba_modder.ico", "manba_leds.png", "manba_front.png", "manba_back.png")]
 DATA.append((os.path.join(REPO, "updater", "ManbaOne_V2.21.exe"), "."))
 # not used: numpy, Pillow's AVIF plugin (8 MB) and OpenSSL (6 MB; hashlib has its own SHA-256)
 EXCLUDED = ["numpy", "PIL._avif", "PIL.AvifImagePlugin", "ssl", "_ssl", "_hashlib"]
