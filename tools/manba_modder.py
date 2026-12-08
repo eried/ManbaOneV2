@@ -2220,6 +2220,7 @@ def run_gui():
             import pad_logger
             flush()
             dlg = tk.Toplevel(root)
+            dlg.withdraw()                             # shown once it is placed
             dlg.title("Record a macro")
             dlg.transient(root)
             dlg.resizable(False, False)
@@ -2232,10 +2233,10 @@ def run_gui():
             shown = tk.Text(box, height=8, width=54, wrap="none", font=("Consolas", 10), state="disabled")
             quiet_row = ttk.Frame(box)
             quiet_row.pack(anchor="w", pady=(10, 0))
-            ttk.Label(quiet_row, text="Ends after").pack(side="left")
+            ttk.Label(quiet_row, text="Stop recording after").pack(side="left")
             quiet = tk.StringVar(value="5")
             ttk.Spinbox(quiet_row, from_=3, to=60, textvariable=quiet, width=4).pack(side="left", padx=6)
-            ttk.Label(quiet_row, text="s with nothing pressed (not part of the macro), or on Stop.").pack(side="left")
+            ttk.Label(quiet_row, text="seconds without inputs").pack(side="left")
             name_row = ttk.Frame(box)
             ttk.Label(name_row, text="Name:").pack(side="left")
             name_var = tk.StringVar()
@@ -2260,7 +2261,7 @@ def run_gui():
                 try:
                     pads = pad_logger.find_pads()
                     if not pads:
-                        out["error"] = "No controller found. Connect it with a cable (XInput mode) and record again."
+                        out["error"] = "No controller found."
                         return
                     backend, index, out["pad"] = pads[0]
                     pad = pad_logger.XInputPad(index) if backend == "xinput" else pad_logger.JoystickPad(index)
@@ -2298,7 +2299,7 @@ def run_gui():
                     held = [f"{'left' if k[0] == 'L' else 'right'} stick {pad_logger.MACRO_DIR[k[2:]]}"
                             if k[:2] in ("L:", "R:") else k for k in rec.held]
                     detail.configure(text="Held: " + " + ".join(held) if held
-                                     else f"Nothing held: ends in {max(0, left_s):.0f} s")
+                                     else f"Nothing held: stops in {max(0, left_s):.0f} s")
                 dlg.after(60, tick)
 
             def finished():
@@ -2310,8 +2311,9 @@ def run_gui():
                 again_btn.pack(side="right", padx=(0, 6))
                 error = run["out"].get("error")
                 if error or not rec.steps:
-                    state.configure(text="Nothing recorded.")
-                    detail.configure(text=error or "Nothing a macro can hold was pressed.")
+                    state.configure(text=error or "Nothing recorded.")
+                    detail.configure(text="" if error or not rec.dropped else
+                                     f"Left out, a macro can't hold them: {', '.join(rec.dropped)}.")
                     return
                 steps = mods._check(mod, {"m1": rec.steps})["m1"]
                 run["steps"] = steps
@@ -2354,8 +2356,14 @@ def run_gui():
             cancel_btn.configure(command=close)
             name_box.bind("<Return>", lambda e: save())
             dlg.protocol("WM_DELETE_WINDOW", close)
-            dlg.grab_set()
+            dlg.bind("<Escape>", lambda e: close())
             start()
+            dlg.update_idletasks()
+            x = root.winfo_x() + (root.winfo_width() - dlg.winfo_reqwidth()) // 2          # frame to frame
+            y = root.winfo_rooty() + (root.winfo_height() - dlg.winfo_reqheight()) // 2 - 90   # room to grow
+            dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+            dlg.deiconify()
+            dlg.grab_set()
 
         for name, command in (("record", record), ("new", new), ("rename", rename), ("delete", delete),
                               ("folder", lambda: os.startfile(str(MACRO_DIR)))):
