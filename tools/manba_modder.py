@@ -331,9 +331,10 @@ def choose(root, title, text, options):
 MACRO_DIR = ROOT / "macros"                     # one text file per macro, next to the tool
 MACRO_RULES = """# One step per line: held, then ms
 # Buttons: A B X Y LB RB LT RT LS RS
-# dpad, left stick, right stick go
-# up, down, left, right or between,
-# like down-right. Sticks: full tilt
+# Write a direction after dpad,
+# left stick or right stick: up,
+# down, left, right, up-left...
+# Sticks tilt fully, LT RT press fully
 # Hold several with +, pause with wait
 # Like:
 #   A + B 200

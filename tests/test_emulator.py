@@ -432,7 +432,8 @@ class ModdedFirmware(unittest.TestCase):
             "m2": "".join(f"left stick {d} 40\n" for d in dirs) + "".join(f"right stick {d} 40\n" for d in dirs),
             "m3": "A + B + X + Y 40\nLB + RB + LT + RT 40\nLS + RS + dpad up + dpad left 40\n"
                   "dpad down + dpad right + left stick up-left + right stick down-right 40\n"
-                  "A + LT + left stick down + right stick up 40\n",
+                  "A + LT + left stick down + right stick up 40\n"
+                  "dpad up-right 40\ndpad down-left 40\ndpad up-left 40\ndpad down-right 40\n",
             "m4": "A 100\nwait 250\nB 500\n",
         }
         macros = {key: mods.macro_from_text(text) for key, text in texts.items()}
@@ -460,7 +461,7 @@ class ModdedFirmware(unittest.TestCase):
         def want(steps):
             return [(tuple(sorted(st["hold"])), st.get("left_stick"), st.get("right_stick")) for st in steps]
         nothing = ((), None, None)
-        played = {}
+        played, levels = {}, set()
         for paddle in ("m1", "m2", "m3", "m4"):
             e.run_ms(300)
             e.press(paddle)
@@ -470,6 +471,10 @@ class ModdedFirmware(unittest.TestCase):
                     e.release(paddle)
                 e.run_ms(1)
                 now = seen()
+                x = e.xinput()
+                levels |= {x["lt"], x["rt"]}
+                for sx, sy in ((x["lx"] - idle["lx"], x["ly"] - idle["ly"]), (x["rx"] - idle["rx"], x["ry"] - idle["ry"])):
+                    self.assertTrue(abs(sx) + abs(sy) < 2000 or sx * sx + sy * sy > 32000 ** 2, (sx, sy))
                 if now != last:
                     rows.append((t, now))
                     last = now
@@ -484,6 +489,7 @@ class ModdedFirmware(unittest.TestCase):
                 for got, ms in zip(gaps, (100, 250, 500)):
                     self.assertTrue(ms <= got <= ms + 8, (gaps, paddle))
         self.assertEqual(sorted(played.values()), ["m1", "m2", "m3", "m4"], played)
+        self.assertEqual(levels, {0, 255})                      # triggers: fully pressed or not at all
         self.assertIsNone(e.crashed)
 
     def logged_as_macro(self, log):
