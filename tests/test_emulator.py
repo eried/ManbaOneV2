@@ -352,6 +352,73 @@ class ModdedFirmware(unittest.TestCase):
         self.assertEqual(again.m.read(tables[2], 13), mods.macro_table(s["macros"]["m3"]))
         self.assertIsNone(again.crashed)
 
+    def test_a_recording_from_the_controller_plays_back_as_pressed(self):
+        """The whole way, with the emulated controller as the one that is connected: the Record window's
+        loop hears what is pressed, the macro goes through its text file onto M1 and into a build, and
+        the paddle then plays what was pressed."""
+        import core
+        import mods
+        import pad_logger
+        from manba import Manba
+        names = {"home": "Guide", "back": "Back", "start": "Start"}
+
+        def heard(x):
+            """An XInput report the way pad_logger reads one."""
+            return {"b": [names.get(b, b.upper() if len(b) < 3 else b.capitalize()) for b in x["buttons"]],
+                    "lt": x["lt"] / 255, "rt": x["rt"] / 255,
+                    **{k: max(-1.0, x[k] / 32767) for k in ("lx", "ly", "rx", "ry")}}
+
+        def timeline(e, ms, script=(), rec=None):
+            """Run ``ms``: the script's (time, action) happen on the controller, every change of what the
+            PC sees is a (time, state) row, and the recorder (if any) hears each ms like the window does."""
+            idle, last, rows, todo = e.xinput(), None, [], list(script)
+            for t in range(ms):
+                while todo and todo[0][0] <= t:
+                    todo.pop(0)[1](e)
+                e.run_ms(1)
+                x = e.xinput()
+                now = (tuple(sorted(x["buttons"])), x["rt"] > 128, x["ly"] - idle["ly"] > 20000)
+                if now != last:
+                    rows.append((t, now))
+                    last = now
+                if rec is not None and not rec.feed(t / 1000, heard(x)):
+                    break
+            return rows
+
+        def boot(xcod=None):
+            e = Manba(xcod=xcod) if xcod is not None else Manba()
+            e.boot()
+            e.run_ms(300)
+            e.usb_connect("xinput")
+            e.run_ms(100)
+            return e
+        # pressed by hand on a stock controller: A 300 ms, a pause, B with RT and the left stick up
+        script = [(200, lambda e: e.press("a")), (500, lambda e: e.release("a")),
+                  (620, lambda e: (e.press("b"), e.set_axes(ly=1.0, rt=1.0))),
+                  (880, lambda e: (e.release("b"), e.set_axes(ly=0.0, rt=0.0)))]
+        rec = pad_logger.MacroRecorder(quiet=1.0)
+        pressed = timeline(boot(), 4000, script, rec)
+        self.assertTrue(rec.done and not rec.full)
+        text = mods.macro_text(mods._check(mods.BY_KEY["macros"], {"m1": rec.steps})["m1"])
+        steps = mods.macro_from_text(text)                       # as the tab reads its file
+        held = [(st["hold"], st.get("left_stick")) for st in steps]
+        self.assertEqual(held[:2], [(["a"], None), ([], None)], text)
+        self.assertIn((["b", "rt"], "up"), held, text)     # the stick and trigger land a few ms after B
+        # built onto M1 and played by its paddle
+        y, _ = mods.apply(core.load_xcod(), dict(mods.stock_settings(), macros={"m1": steps}))
+        e = boot(y)
+        paddle = next(p for p in ("m1", "m2", "m3", "m4") if self.plays(e, p) and "a" in self.seen)
+        e.run_ms(900)
+        played = timeline(e, 1200, [(0, lambda e: e.press(paddle)), (30, lambda e: e.release(paddle))])
+        idle = ((), False, False)
+        played, pressed = ([row for row in rows if row[1] != idle or row is not rows[0]]
+                           for rows in (played, pressed))      # from the first press on
+        self.assertEqual([state for _, state in played], [state for _, state in pressed])
+        gaps = lambda rows: [b[0] - a[0] for a, b in zip(rows, rows[1:])]
+        for got, want in zip(gaps(played), gaps(pressed)):
+            self.assertLessEqual(abs(got - want), 12, (gaps(played), gaps(pressed)))
+        self.assertIsNone(e.crashed)
+
     def logged_as_macro(self, log):
         """What the PC got, as pad_logger would log it, turned into a macro by its macro command."""
         import contextlib

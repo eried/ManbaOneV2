@@ -450,6 +450,21 @@ class Macros(unittest.TestCase):
             self.assertEqual(manba_modder.macro_library(d)["loaded m1"][1], other)
             self.assertEqual(manba_modder.free_macro_name("loaded m1", d), "loaded m1 2")
             self.assertEqual(manba_modder.free_macro_name("fresh", d), "fresh")
+            # the file a settings file names: itself while it has the steps, else it is made again
+            (d / "twin.txt").write_text(mods.macro_text(steps), encoding="utf-8")
+            self.assertEqual(manba_modder.keep_macro(steps, "twin", d), "twin")      # not Combo, the first with them
+            (d / "twin.txt").unlink()
+            (d / "Combo.txt").unlink()
+            self.assertEqual(manba_modder.keep_macro(steps, "twin", d), "twin")      # the file was gone: it is back
+            self.assertEqual(manba_modder.macro_library(d)["twin"][1], steps)
+            (d / "twin.txt").write_text("B 50\n", encoding="utf-8")                 # edited since: both are kept
+            self.assertEqual(manba_modder.keep_macro(steps, "twin", d), "twin 2")
+            saved = d / "my.json"
+            manba_modder.save_settings(saved, dict(mods.stock_settings(), macros={"m2": steps},
+                                                   macro_files={"m2": "twin", "m9": "x", "m1": "a/b"}))
+            self.assertEqual(manba_modder.load_settings(saved)["macros"], {"m2": steps})
+            self.assertEqual(manba_modder.load_macro_files(saved), {"m2": "twin"})
+            self.assertEqual(manba_modder.load_macro_files(d / "none.json"), {})
         self.assertEqual(mods.macro_from_text(manba_modder.MACRO_EXAMPLE),
                          [{"hold": ["a"], "ms": 200}, {"hold": [], "ms": 100},
                           {"hold": ["b"], "left_stick": "up", "ms": 300}])

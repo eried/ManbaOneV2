@@ -256,6 +256,7 @@ def load_settings(path):
     if path.suffix.lower() == ".exe" or path.read_bytes()[:2] == b"MZ":
         return read_updater(path)
     data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("macro_files", None)              # which file is on M1 to M4: see load_macro_files
     if "settings" in data:                     # older files: {"settings": {...}, "macro_passthrough": ...}
         data = dict(data["settings"], macro_passthrough=data.get("macro_passthrough", False))
     if "led_colors" in data:                   # files from before animations
@@ -369,10 +370,26 @@ def free_macro_name(base, folder=None):
     return name
 
 
+def load_macro_files(path):
+    """{"m1": "combo", ...} from a settings file: the macro file each button had when it was saved.
+    Empty for an updater and for files without it."""
+    try:
+        names = json.loads(Path(path).read_text(encoding="utf-8")).get("macro_files", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(names, dict):
+        return {}
+    return {k: v for k, v in names.items() if k in mods.MACRO_KEYS and isinstance(v, str) and macro_name_ok(v)}
+
+
 def keep_macro(steps, base, folder=None):
-    """The name of the macro file that holds ``steps``: one already in the folder, else a new one."""
+    """The name of the macro file that holds ``steps``: ``base`` when it has them, else another one
+    of the folder that does, else a new one (``base``, or ``base 2`` when that name is taken)."""
     folder = Path(folder or MACRO_DIR)
-    for name, (_, have, _) in macro_library(folder).items():
+    lib = macro_library(folder)
+    if lib.get(base, ("", None, ""))[1] == steps:
+        return base
+    for name, (_, have, _) in lib.items():
         if have == steps:
             return name
     folder.mkdir(parents=True, exist_ok=True)
@@ -1912,20 +1929,10 @@ def run_gui():
         seen = [None]                                   # the folder as last read (names and times)
         iid_of, name_of = {}, {}
 
-        head = ttk.Frame(parent)
-        head.grid(row=0, column=0, sticky="ew")
-        title = ttk.Label(head, text=mod.title, font=bold)
-        title.pack(anchor="w")
-        ttk.Label(head, text="Each macro is a text file in the macros folder. Drag one onto M1 to M4, or select "
-                  "it and press 1 to 4: that button starts with it every time the controller is switched on. "
-                  "A button left empty keeps what the controller recorded.", foreground="#555",
-                  wraplength=wrap, justify="left").pack(anchor="w")
-        ttk.Label(head, text="Not flashed yet. Which paddle is M1 is not confirmed. A stick is one of eight "
-                  "directions at full tilt and a trigger is fully pressed: a macro has no room for more.",
-                  foreground="#555", wraplength=wrap, justify="left").pack(anchor="w", pady=(4, 0))
+        wanted = {}                                     # the file names a loaded settings file gives
 
         body = ttk.Frame(parent)
-        body.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        body.grid(row=1, column=0, sticky="ew")
         body.columnconfigure(0, weight=1)
         left = ttk.Frame(body)
         left.grid(row=0, column=0, sticky="nsew")
@@ -1947,7 +1954,8 @@ def run_gui():
 
         right = ttk.Frame(body)
         right.grid(row=0, column=1, sticky="n", padx=(16, 0))
-        ttk.Label(right, text="Goes to the controller", font=bold).pack(anchor="w")
+        title = ttk.Label(right, text="Controller macros", font=bold)
+        title.pack(anchor="w")
         slot_w = {}
         for key in mods.MACRO_KEYS:
             f = tk.Frame(right, bd=1, relief="solid", bg="white", padx=8, pady=5)
@@ -2374,8 +2382,9 @@ def run_gui():
                     if slot["steps"]}
 
         def set_(value):
-            """Loaded settings: each macro goes on its button as a file of the folder (a new one, "loaded
-            m1", when no file there has the same steps)."""
+            """Loaded settings: each macro goes on its button as a file of the folder. The file the
+            settings name when it still has those steps, else any file that has them, else a new one
+            under that name ("loaded m1" for an updater, which has no names)."""
             try:
                 value = mods._check(mod, value or {})
             except mods.ModError:
@@ -2383,13 +2392,21 @@ def run_gui():
             for key in mods.MACRO_KEYS:
                 steps = value.get(key)
                 try:
-                    slots[key] = {"name": keep_macro(steps, f"loaded {key}"), "steps": steps} if steps else \
-                        {"name": None, "steps": []}
+                    slots[key] = {"name": keep_macro(steps, wanted.get(key) or f"loaded {key}"), "steps": steps} \
+                        if steps else {"name": None, "steps": []}
                 except OSError:
-                    slots[key] = {"name": f"loaded {key}", "steps": steps}
+                    slots[key] = {"name": wanted.get(key) or f"loaded {key}", "steps": steps}
+            wanted.clear()
             scan()
 
-        widgets["macros"] = dict(get=get, set=set_, mark=title)
+        def files():
+            return {k: slot["name"] for k, slot in slots.items() if slot["steps"] and slot["name"]}
+
+        def names(given):
+            wanted.clear()
+            wanted.update(given)
+
+        widgets["macros"] = dict(get=get, set=set_, mark=title, files=files, names=names)
         scan()
 
     build_macros(group_frames["Macros"])
@@ -2516,6 +2533,7 @@ def run_gui():
                 set_values({k: settings[k] for k in SHOW_KEYS})
                 say(f"Loaded the light show from {name}; other settings unchanged.\n")
                 return
+        widgets["macros"]["names"](load_macro_files(path))
         set_values(settings)
         diff = changed(settings)
         say(f"Loaded {Path(path).name}: " + (", ".join(
@@ -2527,7 +2545,8 @@ def run_gui():
             title="Save settings", initialdir=str(OUT_DIR), initialfile="my_manba.json",
             defaultextension=".json", filetypes=[("Settings", "*.json")])
         if path:
-            save_settings(path, get_values())
+            files = widgets["macros"]["files"]()       # which file is on M1 to M4, next to the steps
+            save_settings(path, dict(get_values(), **({"macro_files": files} if files else {})))
             say(f"Saved {path}\n")
 
     def do_reset():
