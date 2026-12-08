@@ -5,13 +5,15 @@
     python tools\\macro_timing.py measure     # only measure (the test firmware is on the controller)
     python tools\\macro_timing.py emulator    # the same measurement on the emulator
 
-The test firmware is stock except for four macros. Each presses A and B in turn, 2 seconds as
-written, with a different number of steps:
+The test firmware is stock except for four macros. Each presses A and B in turn:
 
-    M1  40 steps of 50 ms      M2  20 steps of 100 ms      M3  10 steps of 200 ms      M4  4 steps of 500 ms
+    M1  40 steps of 50 ms (2 s)        M2  40 steps of 250 ms (10 s)
+    M3  10 steps of 1000 ms (10 s)     M4  4 steps of 2500 ms (10 s)
 
-If the controller adds a fixed time to every step, the macros with more steps come out longer.
-The number of steps also tells which macro a paddle played.
+A fixed time added to every step makes the macros with more steps longer (M2, M3 and M4 are
+all 10 s as written). A clock that runs fast or slow changes all of them by the same share (M1
+and M2 have the same steps, of different length). The steps and their length also tell which
+macro a paddle played.
 
 The whole test tells you when to put the controller in update mode, opens the updater when you
 press Enter, waits until you have closed it, finds the controller again, asks for M1 to M4 and
@@ -30,7 +32,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "emulator")]
 import manba_modder  # noqa: E402
 import mods  # noqa: E402
 
-TESTS = {"m1": (40, 50), "m2": (20, 100), "m3": (10, 200), "m4": (4, 500)}       # steps, ms each
+TESTS = {"m1": (40, 50), "m2": (40, 250), "m3": (10, 1000), "m4": (4, 2500)}     # steps, ms each
 OUT = ROOT / "updater" / "test_kit"
 UPDATER = OUT / "ManbaOne_V2.21_macro_timing_test.exe"
 RESULT = OUT / "macro_timing_result.json"
@@ -80,40 +82,55 @@ def listen(held, clock, wait, limit=20.0):
 
 
 def measure(starts, end):
-    """What was played: the test macro with that many steps (else the nearest step length), the
-    measured ms per step and the ms it is longer than written."""
+    """What was played: the test macro with that many steps and the nearest step length (else the
+    nearest step length alone), the measured ms per step and the ms it is longer than written."""
     steps, per = len(starts), (end - starts[0]) * 1000 / len(starts)
-    key = next((k for k, (n, _) in TESTS.items() if n == steps), None)
-    sure = key is not None
-    if key is None:
-        key = min(TESTS, key=lambda k: abs(TESTS[k][1] - per))
-    return {"macro": key, "sure": sure, "steps": steps, "written_ms": TESTS[key][1], "measured_ms": round(per, 2),
-            "extra_ms": round(per - TESTS[key][1], 2), "total_ms": round((end - starts[0]) * 1000, 1)}
+    same = [k for k, (n, _) in TESTS.items() if n == steps]
+    key = min(same or TESTS, key=lambda k: abs(TESTS[k][1] - per))
+    return {"macro": key, "sure": bool(same), "steps": steps, "written_ms": TESTS[key][1],
+            "measured_ms": round(per, 2), "extra_ms": round(per - TESTS[key][1], 2),
+            "total_ms": round((end - starts[0]) * 1000, 1), "total_written_ms": TESTS[key][0] * TESTS[key][1]}
+
+
+def fit(results):
+    """(extra ms per step, clock factor) that explain the measured step lengths best:
+    measured = written x factor + extra. The start and the end of a macro are each read a few ms
+    off, so a macro counts by its number of steps. None with fewer than two step lengths."""
+    points = [(r["written_ms"], r["measured_ms"], r["steps"] ** 2) for r in results.values() if r["sure"]]
+    if len({x for x, _, _ in points}) < 2:
+        return None
+    w = sum(k for _, _, k in points)
+    mx, my = sum(x * k for x, _, k in points) / w, sum(y * k for _, y, k in points) / w
+    factor = (sum(k * (x - mx) * (y - my) for x, y, k in points) / sum(k * (x - mx) ** 2 for x, _, k in points))
+    return my - factor * mx, factor
 
 
 def report(results):
     """The table and what it means, as lines of text."""
-    lines = ["", "Paddle  played     steps  written  measured  longer per step  total (2000 written)"]
+    lines = ["", "Paddle  played     steps  written  measured  longer per step  whole macro"]
     for paddle, r in results.items():
         lines.append(f"{paddle.upper():<7} tool's {r['macro'].upper():<4} {r['steps']:>5}  {r['written_ms']:>5} ms"
-                     f"  {r['measured_ms']:>6.1f} ms  {r['extra_ms']:>+8.1f} ms     {r['total_ms']:>7.0f} ms"
+                     f"  {r['measured_ms']:>6.1f} ms  {r['extra_ms']:>+8.1f} ms     "
+                     f"{r['total_ms'] / 1000:.3f} s of {r['total_written_ms'] / 1000:g} s"
                      + ("" if r["sure"] else "   (steps were missed: guessed from the step length)"))
-    good = [r for r in results.values() if r["sure"]]
-    if good:
-        extra = sorted(r["extra_ms"] for r in good)
-        mid = extra[len(extra) // 2]
-        many, few = [r for r in good if r["steps"] >= 20], [r for r in good if r["steps"] <= 10]
-        lines.append("")
-        if all(abs(e) < 1.5 for e in extra):
+    found = fit(results)
+    lines.append("")
+    if found is None:
+        lines.append("Result: too few macros were measured to tell an extra per step from a clock that runs fast or slow.")
+    else:
+        extra, factor = found
+        off = (factor - 1) * 100
+        if abs(extra) < 1.5 and abs(off) < 0.3:
             lines.append("Result: the steps last as long as written. No correction is needed.")
-        elif max(extra) - min(extra) < 2.0:
-            lines.append(f"Result: every step lasts about {mid:+.1f} ms longer than written, whatever its length.")
-        else:
-            lines.append("Result: the extra time changes with the step length: "
-                         + ", ".join(f"{r['written_ms']} ms steps {r['extra_ms']:+.1f} ms" for r in good) + ".")
-        if many and few:
-            lines.append("(The macros with many short steps are the precise ones: an error of a few ms at the "
-                         "start and end is shared by all the steps.)")
+        if abs(extra) >= 1.5:
+            lines.append(f"Result: every step lasts about {extra:+.1f} ms longer than written, whatever its length.")
+        if abs(off) >= 0.3:
+            lines.append(f"{'Result' if abs(extra) < 1.5 else 'Also'}: the controller's clock runs {abs(off):.1f}% "
+                         f"{'slow' if off > 0 else 'fast'} against this PC: 10 s as written take "
+                         f"{10 * factor:.2f} s, apart from the extra per step.")
+        lines.append("(Fitted over all macros: measured = written x clock + extra. The macros with many steps "
+                     "weigh most: a few ms of error at the start and end are shared by all their steps.)")
+    good = [r for r in results.values() if r["sure"]]
     swapped = {p: r["macro"] for p, r in results.items() if r["sure"] and r["macro"] != p}
     if swapped:
         lines.append("Paddles: " + ", ".join(f"{p.upper()} played the tool's {m.upper()}" for p, m in swapped.items()) + ".")
@@ -204,7 +221,7 @@ def press_paddles(pad, say):
         return {b for b in (state or {}).get("b", ()) if b in ("A", "B")}
     results = {}
     for paddle in TESTS:
-        say(f"  Press {paddle.upper()} once and let go (it plays for about 2 seconds)...")
+        say(f"  Press {paddle.upper()} once and let go, then wait: it plays for up to 11 seconds...")
         got = listen(held, time.perf_counter, lambda: time.sleep(0.0005), limit=120.0)
         if got is None:
             say("     nothing came in two minutes, skipped.")
@@ -221,8 +238,8 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
         import usb_watch
         ids = usb_watch.present_ids
     say("Macro timing test\n\n"
-        "It flashes a test firmware: stock, plus four macros that press A and B in turn (2 seconds each:\n"
-        "M1 40 steps of 50 ms, M2 20 of 100 ms, M3 10 of 200 ms, M4 4 of 500 ms). What is on the controller\n"
+        "It flashes a test firmware: stock, plus four macros that press A and B in turn (M1 40 steps of\n"
+        "50 ms, M2 40 of 250 ms, M3 10 of 1000 ms, M4 4 of 2500 ms: 2 s, then 10 s each). What is on the controller\n"
         "now is replaced; the last step puts a firmware back. You click through the updater yourself.\n")
     build()
     watch = Watch(ids, say)
