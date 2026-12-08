@@ -329,6 +329,9 @@ def choose(root, title, text, options):
 
 
 MACRO_DIR = ROOT / "macros"                     # one text file per macro, next to the tool
+# The Macros tab is hidden: on a real controller the screen chip sends its own macro list at start
+# and that overwrites the built-in ones (firmware/MAP.md 1.7). Hidden, no macro goes into a build.
+SHOW_MACROS = False
 MACRO_RULES = """# One step per line: held, then ms
 # Buttons: A B X Y LB RB LT RT LS RS
 # Write a direction after dpad,
@@ -370,7 +373,8 @@ def make_folder(path, kind):
 def make_folders(root):
     """Both folders in ``root``: the GitHub build calls this on the release folder before it zips."""
     for kind in FOLDER_NOTES:
-        make_folder(Path(root) / kind, kind)
+        if kind != "macros" or SHOW_MACROS:
+            make_folder(Path(root) / kind, kind)
 
 
 # The back of the controller (data/manba_back.png, 810 x 596): where each paddle is, 0..1 of its
@@ -919,7 +923,9 @@ def run_gui():
         canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
         notebook.add(outer, text=name)
-        if name in TAB_KEYS:                   # Alt + a letter of the name opens the tab
+        if name == "Macros" and not SHOW_MACROS:
+            notebook.hide(outer)
+        elif name in TAB_KEYS:                 # Alt + a letter of the name opens the tab
             k = TAB_KEYS[name]
             alt_cues(root).append((lambda u, tab=outer: notebook.tab(tab, underline=u), k))
             for key in {name[k].lower(), name[k].upper()}:
@@ -2094,7 +2100,8 @@ def run_gui():
         mod = mods.BY_KEY["macros"]
         bold = ("Segoe UI", 10, "bold")
         try:
-            make_folder(MACRO_DIR, "macros")
+            if SHOW_MACROS:
+                make_folder(MACRO_DIR, "macros")
         except OSError:
             pass
         lib = {}                                        # name -> (text, steps or None, error)
@@ -2437,7 +2444,8 @@ def run_gui():
             key = slot_at(x, y)
             if key and len(took) == 1:
                 assign(key, took[0])
-        accept_files(root, dropped)
+        if SHOW_MACROS:
+            accept_files(root, dropped)
 
         # ---- the buttons under the list
         def new():
@@ -2678,7 +2686,8 @@ def run_gui():
 
 
     def get_values():
-        return dict(hidden, **{key: w["get"]() for key, w in widgets.items()})
+        values = dict(hidden, **{key: w["get"]() for key, w in widgets.items()})
+        return values if SHOW_MACROS else dict(values, macros={})
 
     def set_values(settings):
         for key, value in settings.items():

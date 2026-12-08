@@ -14,7 +14,10 @@ python tools\manba_modder.py --list                            # settings keys
 * Starts from the stock `ManbaOne_V2.21.exe` (checked by SHA-256).
 * Loads settings from a `.json` or from any updater it built.
 * Options are in `mods.py`, each a unique byte pattern checked before patching.
-* Macros tab: each macro is a text file in the `macros` folder (not committed), one step per line:
+* Macros tab, **hidden** (`SHOW_MACROS` in `manba_modder.py`): tested on a controller, the screen
+  chip sends its own macro list at start and that overwrites the built-in macros, so they never
+  play. While hidden, no macro goes into a build. What it does when shown:
+  each macro is a text file in the `macros` folder (not committed), one step per line:
   what is held, then the ms (`A 500`, `wait 100`, `B + LT + left stick up 250`). Drag a macro onto
   M1 to M4 and it is built into the updater. A `.txt` dragged in from Explorer is copied to the
   folder. "Record..." records one from a connected controller:
@@ -26,7 +29,8 @@ python tools\manba_modder.py --list                            # settings keys
   A macro has no levels: sticks play at full tilt and triggers fully pressed. "Record as played"
   (Buttons tab) makes the controller send them that way while its menu is open, so with "Macro
   pass-through" the game gets what the macro will replay.
-  In a release, `build` and `macros` each hold a file whose name says what goes there.
+  In a release, `build` (and `macros`, when the tab is shown) holds a file whose name says what
+  goes there.
 
 Release folder: the tool and the emulator `.exe`, the files they share and the stock updater
 (`release.spec`, run by `.github/workflows/build-modder.yml`). The tool saves its updaters in
@@ -75,7 +79,10 @@ All read only:
   plays which macro, with four test macros (2 s and 10 s) that tell a fixed extra per step from a
   clock that runs fast or slow. It guides the whole test: says when to enter update mode, opens the test
   updater on Enter, waits until it is closed, finds the controller, asks for M1 to M4, then opens
-  the updater that puts a firmware back. `measure` only measures, `emulator` does it on the emulator.
+  the updater that puts a firmware back. `measure` only measures, `back` only puts a firmware
+  back, `emulator` does it on the emulator. It writes what it says and is answered to
+  `updater\test_kit\macro_timing_log.txt`. On a controller the test macros do not play (see the
+  Macros tab above).
 * `test_kit.py`: builds one updater per thing to test, runs each in the emulator, and writes them
   with a checklist to `updater\test_kit` (not committed). Flashing is by hand.
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter

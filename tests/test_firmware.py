@@ -543,6 +543,12 @@ class Macros(unittest.TestCase):
             self.assertEqual(manba_modder.load_macro_files(saved), {"m2": "twin"})
             self.assertEqual(manba_modder.load_macro_files(d / "none.json"), {})
         # the folders of a release: each with a file that says what goes there, macros with the example
+        self.assertFalse(manba_modder.SHOW_MACROS)               # the Macros tab is hidden: no macros folder
+        with tempfile.TemporaryDirectory() as d:
+            manba_modder.make_folders(d)
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["build"])
+        self.addCleanup(setattr, manba_modder, "SHOW_MACROS", False)
+        manba_modder.SHOW_MACROS = True
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             manba_modder.make_folders(d)
