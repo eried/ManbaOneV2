@@ -83,6 +83,11 @@ All read only:
   back, `emulator` does it on the emulator. It writes what it says and is answered to
   `updater\test_kit\macro_timing_log.txt`. On a controller the test macros do not play (see the
   Macros tab above).
+* `macro_record_test.py`: for stock, Macro pass-through and pass-through with Record as played, it
+  opens the updater on Enter, logs what the PC gets while you record a macro on the controller,
+  logs the paddle's replay and compares the two: same steps, step lengths, and the level of
+  sticks and triggers. Menu presses around the recording are left out. `report` compares again
+  from the logs in `updater\test_kit\macro_record_test`.
 * `test_kit.py`: builds one updater per thing to test, runs each in the emulator, and writes them
   with a checklist to `updater\test_kit` (not committed). Flashing is by hand.
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter

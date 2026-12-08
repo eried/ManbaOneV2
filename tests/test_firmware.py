@@ -502,6 +502,73 @@ class Macros(unittest.TestCase):
         self.assertIn("No correction is needed", " ".join(right))
         self.assertIn("each one played the macro the tool put on it", " ".join(right))
 
+    def test_the_macro_record_test(self):
+        """macro_record_test.py: from a log of a recording and its replay it leaves the menu presses
+        out, says whether the steps and their lengths agree, which levels differ and where the
+        screen's thresholds must be."""
+        import tempfile
+        import macro_record_test as rt
+        NONE = {"b": [], "lx": 0, "ly": 0, "rx": 0, "ry": 0, "lt": 0, "rt": 0}
+        MACRO = [({"b": ["A"]}, 200), ({}, 100), ({"b": ["B"], "lt": 0.6}, 300), ({}, 100),
+                 ({"lx": 0.7}, 250), ({}, 150), ({"rt": 0.3}, 200), ({}, 100), ({"b": ["X"], "ry": 1.0}, 120)]
+        FULL = {"lt": 1.0, "rt": 1.0, "lx": 1.0}
+
+        def take(path, sent, longer=5):
+            """A log: the menu presses and ``sent`` (None: nothing reaches the PC), mark 1, the
+            replay with every step ``longer`` ms longer and at full level, mark 2."""
+            rec, t = rt.Recorder(path), [0]
+
+            def hold(state, ms):
+                for _ in range(ms):
+                    rec.feed(t[0] / 1000, dict(NONE, **state))
+                    t[0] += 1
+            hold({}, 300)
+            if sent is not None:
+                for state, ms in [({"b": ["Down"]}, 80), ({}, 200), ({"b": ["A"]}, 90), ({}, 400)] + sent \
+                        + [({}, 500), ({"b": ["B"]}, 70)]:
+                    hold(state, ms)
+            hold({}, 600)
+            rec.mark()
+            hold({}, 400)
+            for state, ms in MACRO:
+                hold({k: FULL.get(k, v) for k, v in state.items()}, ms + longer)
+            hold({}, 700)
+            rec.mark()
+            rec.stop()
+            return path
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            r, lines = rt.compare(take(d / "passthrough.jsonl", MACRO))          # levels as pressed
+            text = " ".join(lines)
+            self.assertEqual((r["recorded"], r["replayed"], r["same"], r["menu_before"], r["menu_after"]),
+                             (9, 9, True, 4, 2))
+            self.assertTrue(abs(r["longer_ms"] - 5) < 0.5 and abs(r["speed"] - 1) < 0.03, r)
+            self.assertEqual(r["levels_differ"], 3)
+            self.assertIn("step 3: LT 60% while recording, 100% replayed", text)
+            self.assertIn("step 5: left stick 70% while recording, 100% replayed", text)
+            self.assertIn("a stick as tilted from between 5% and 70%", text)
+            self.assertIn("a trigger as pressed from between 5% and 30%", text)
+            self.assertTrue((d / "passthrough.html").is_file())
+            full = [({k: FULL.get(k, v) for k, v in s.items()}, ms) for s, ms in MACRO]
+            r, lines = rt.compare(take(d / "as_played.jsonl", full, longer=0))   # sent as replayed
+            self.assertEqual((r["same"], r["levels_differ"], round(r["longer_ms"])), (True, 0, 0))
+            self.assertIn("sent at the level the macro replays", " ".join(lines))
+            self.assertNotIn("The screen counts", " ".join(lines))
+            r, lines = rt.compare(take(d / "stock.jsonl", None))                 # nothing while recording
+            self.assertEqual((r["recorded"], r["replayed"], "same" in r), (0, 9, False))
+            self.assertIn("the PC got nothing", " ".join(lines))
+            wrong = [s for s in MACRO if s[0] != {"lx": 0.7}]                      # a step the PC never got
+            r, lines = rt.compare(take(d / "wrong.jsonl", wrong))
+            self.assertFalse(r["same"])
+            self.assertIn("DIFFERENT", " ".join(lines))
+            table = " ".join(rt.overview({"stock": rt.compare(d / "stock.jsonl")[0],
+                                           "passthrough": rt.compare(d / "passthrough.jsonl")[0]}))
+            self.assertIn("nothing", table)
+            self.assertIn("3 step(s)", table)
+        self.assertEqual([s for _, _, s in rt.FIRMWARES],
+                         [{}, {"macro_passthrough": True}, {"macro_passthrough": True, "macro_exact": True}])
+
     def test_the_macros_folder(self):
         import tempfile
         import manba_modder
