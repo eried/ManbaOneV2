@@ -525,6 +525,110 @@ class ModdedFirmware(unittest.TestCase):
             self.seen |= e.xinput()["buttons"]
         return bool(self.seen)
 
+    def test_record_as_played_sends_what_a_macro_replays(self):
+        """Record as played with pass-through: while the screen menu is open the PC gets sticks and
+        triggers exactly as a macro plays them, fully tilted or pressed, or nothing, and every frame
+        the screen is told says the same. With the menu closed nothing changes. Without
+        pass-through the PC gets nothing, as in stock, and the screen is still told all or nothing."""
+        import core
+        import mods
+        from manba import Manba
+
+        def boot(**settings):
+            y, _ = mods.apply(core.load_xcod(), dict(mods.stock_settings(), **settings))
+            e = Manba(xcod=y)
+            e.boot()
+            e.run_ms(300)
+            e.usb_connect("xinput")
+            e.run_ms(300)
+            return e
+
+        # what a macro plays: each direction of the left stick, then the triggers
+        text = "".join(f"left stick {d} 40\n" for d in mods.MACRO_DIRS) + "LT + RT 40\n"
+        e = boot(macros={"m1": mods.macro_from_text(text)})
+        idle = e.xinput()
+        played, last = [], (idle["lx"], idle["ly"], 0, 0)
+        for paddle in ("m1", "m2"):                              # the emulator's name of the paddle
+            e.press(paddle)
+            for t in range(500):
+                if t == 30:
+                    e.release(paddle)
+                e.run_ms(1)
+                x = e.xinput()
+                now = (x["lx"], x["ly"], x["lt"], x["rt"])
+                if now != last:
+                    played.append(now)
+                    last = now
+            if played:
+                break
+        ways = {d: xy[:2] for d, xy in zip(mods.MACRO_DIRS, played)}
+        self.assertEqual(len(played), 10, played)                # eight directions, the triggers, the end
+        self.assertEqual(played[8][2:], (255, 255))
+        self.assertEqual(sorted(set(ways.values())),
+                         sorted({(x - 0x8000, 0x7FFF - y if y != 0x8000 else 0)       # centered reads as 0
+                                 for n, (x, y) in enumerate(mods.SNAP_AXES) if n != 4}))
+
+        def told(frame):
+            """What a status frame tells the screen: each stick's direction, LT and RT."""
+            def way(x, y):                                       # percent, y as 100 - y
+                v = "up" if y > 75 else "down" if y < 25 else ""
+                h = "left" if x < 25 else "right" if x > 75 else ""
+                return "-".join(p for p in (v, h) if p) or None
+            self.assertIn(frame[16], (0, 100), frame.hex())
+            self.assertIn(frame[17], (0, 100), frame.hex())
+            self.assertEqual(frame[13] & 3, (frame[16] == 100) | (frame[17] == 100) << 1, frame.hex())
+            return way(frame[8], frame[9]), way(frame[10], frame[11]), frame[16] == 100, frame[17] == 100
+
+        def sent(e):
+            """The same from the XInput report; a stick must be centered or exactly as a macro plays it."""
+            x = e.xinput()
+            out = []
+            for sx, sy in ((x["lx"], x["ly"]), (x["rx"], x["ry"])):
+                if (sx, sy) == (0, 0):
+                    out.append(None)
+                else:
+                    self.assertIn((sx, sy), ways.values(), x)
+                    out.append(next(d for d, xy in ways.items() if xy == (sx, sy)))
+            self.assertIn(x["lt"], (0, 255), x)
+            self.assertIn(x["rt"], (0, 255), x)
+            return out[0], out[1], x["lt"] == 255, x["rt"] == 255
+
+        tilt = {"up": (0, 1), "up-left": (-1, 1), "left": (-1, 0), "down-left": (-1, -1), "down": (0, -1),
+                "down-right": (1, -1), "right": (1, 0), "up-right": (1, 1)}
+        cases = [(d, d2, lt, rt, 0.95) for d, d2, lt, rt in zip(
+            mods.MACRO_DIRS, mods.MACRO_DIRS[3:] + mods.MACRO_DIRS[:3], (0.9, 0.2) * 4, (0.1, 0.1, 0.8, 0.8) * 2)]
+        cases += [("up", "left", 0.4, 0.6, 0.15), ("down-right", "up", 0.0, 1.0, 0.2)]     # light tilts: nothing
+        for passthrough in (True, False):
+            e = boot(macro_exact=True, macro_passthrough=passthrough)
+            e.set_axes(lt=0.4, lx=0.5)
+            e.run_ms(60)
+            raw = e.xinput()
+            self.assertTrue(0 < raw["lt"] < 255 and 2000 < raw["lx"] < 30000, raw)        # menu closed: as it is
+            e.send_screen(0x0D, b"\xaa")
+            for left, right, lt, rt, far in cases:
+                norm = lambda d: [v * far / (2 ** 0.5 if all(tilt[d]) else 1) for v in tilt[d]]
+                (lx, ly), (rx, ry) = norm(left), norm(right)
+                e.set_axes(lx=lx, ly=ly, rx=rx, ry=ry, lt=lt, rt=rt)
+                e.run_ms(60)
+                e.screen_frames.clear()
+                e.run_ms(25)
+                want = (left, right, lt > 0.5, rt > 0.5) if far > 0.5 else (None, None, lt > 0.5, rt > 0.5)
+                frames = [f for f in e.screen_frames if len(f) >= 21 and f[:2] == b"\x55\xaa"]
+                self.assertTrue(frames)
+                for f in frames:
+                    self.assertEqual(told(f), want, (f.hex(), passthrough))
+                if passthrough:
+                    self.assertEqual(sent(e), want)
+                else:
+                    x = e.xinput()
+                    self.assertEqual((x["lx"], x["ly"], x["rx"], x["ry"], x["lt"], x["rt"]), (0,) * 6)
+            e.send_screen(0x0D, b"\x00")
+            e.set_axes(lx=0.5, ly=0, rx=0, ry=0, lt=0.4, rt=0)
+            e.run_ms(60)
+            raw = e.xinput()
+            self.assertTrue(0 < raw["lt"] < 255 and 2000 < raw["lx"] < 30000, raw)        # closed again
+            self.assertIsNone(e.crashed)
+
     def test_random_builds_run_and_match_the_model(self):
         """Whole random builds (every mod at once) boot, run every light mode with random inputs
         without a crash, and each LED frame of a custom light mode is what the engine's model gives."""

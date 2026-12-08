@@ -109,6 +109,22 @@ located by pattern, as in `tools/patches.py`.
     curve. The preset is chosen when bit 3 of record byte 6 is clear (0x10017220 → 0x10017760).
 * Center snap [C]: if both deadzone bytes are 0 and the axis is within 0x8000-2..0x8000 (a window 3 wide), it is snapped
   (`c.li a1,3` at 0x10017326 and 0x10017420).
+* Order inside `input_process` [C: emulator]: triggers read (0x10017152, 0x1001715e) → r[8], r[9] →
+  LT/RT bits r[1] → LT %, RT % for the screen (`0x113ac`, `0x113ad`, 0x100171a4); sticks mapped →
+  `axes16` (final at 0x1001743e) → r[4..7] → stick percents for the screen `0x1102c` (0x1001748c);
+  last, with the menu open (`0x1233b`) and `0x1103b` clear, 0x10016e3a blanks the report
+  (0x100176fa). That call does not touch what the screen is told. The screen frame can be sent
+  between these writes: a value corrected at the end of the function reaches the screen raw now
+  and then.
+* "Record as played" (tool): `jal` at 0x10017162 (`lbu a4,8(s0)`) and 0x1001743e
+  (`lhu a5,0x58(s11)`) to code at the end of the last free gap. With the menu open and `0x1103b`
+  clear it makes r[8] and RT (a0) 0 or 0xff (from 0x80) and writes `axes16` as a macro plays the
+  direction (table below), or centered; a stick counts as tilted past 0x3100 of 0x8000 on an axis.
+  Everything after is worked out from these, so the report and the screen agree [C: emulator].
+* What a macro writes into `axes16` (x, y) [C: emulator]: up `8000 0000`, up-left `257e 257d`, left
+  `0000 8000`, down-left `257e da82`, down `8000 ffff`, down-right `da82 da81`, right `ffff 8000`,
+  up-right `da82 257e`. r[4..7] are not changed by a macro; r[8], r[9] become `ff` and r[1] gets the
+  LT/RT bits.
 
 ### 1.4 USB stack and mode selection [C]
 * `usb_get_descriptor` **0x1000d2b8** (setup packet at `0x12558`). Inputs:

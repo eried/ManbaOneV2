@@ -23,6 +23,9 @@ python tools\manba_modder.py --list                            # settings keys
   triggers fully pressed. Loose spellings pass (`leftstick down right`, `100ms`); a wrong line is
   marked in the editor, with a guess of what was meant.
   Save keeps the steps and which file is on each button; a file that is gone is made again on Load.
+  A macro has no levels: sticks play at full tilt and triggers fully pressed. "Record as played"
+  (Buttons tab) makes the controller send them that way while its menu is open, so with "Macro
+  pass-through" the game gets what the macro will replay.
   In a release, `build` and `macros` each hold a file whose name says what goes there.
 
 Release folder: the tool and the emulator `.exe`, the files they share and the stock updater

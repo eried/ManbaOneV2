@@ -146,6 +146,18 @@ def lhu(rd, imm, rs1):
     return _i(0x03, 5, rd, rs1, imm)
 
 
+def sh(rs2, imm, rs1):
+    return _u32(int.from_bytes(sb(rs2, imm, rs1), "little") | (1 << 12))
+
+
+def slt(rd, rs1, rs2):
+    return _r(0, 2, rd, rs1, rs2)
+
+
+def jalr(rd, rs1, imm):
+    return _i(0x67, 0, rd, rs1, imm)
+
+
 BRANCH = {"beq": 0, "bne": 1, "blt": 4, "bge": 5, "bltu": 6, "bgeu": 7}
 
 
@@ -230,6 +242,9 @@ def _usb_name(text, limit):
 SITES = {
     # 0x100176fa: the call that blanks the report while the screen menu is open (patches.py)
     "passthrough": Site("c96783c7b733d5cbcdea", "eff00ff4", "9640"),
+    # input_process: the triggers are read (LT stored, RT in a0) / the mapped sticks are final
+    "snap_trigger": Site("89451545efe06fc6", "03478400", "a304a400"),
+    "snap_stick": Site("23139901", "83d78d05", "a1832302f400"),
     # bInterval of the HID and Switch Pro IN endpoints
     "poll_hid": Site("070581034000", "05", "0705010340000a"),
     "poll_switch": Site("070581034000", "08", "07050103400008"),
@@ -245,7 +260,7 @@ SITES = {
     # 0x10016290: c.li a4,10 once more in turbo(), for the latched ("auto") turbo buttons
     "turbo_auto": Site("1377f7fb05b7", "2947", "3387e602"),
     # c.li a3,16: trigger travel for the digital bit
-    "trigger": Site("03478400a304a400", "c146", "63f8"),
+    "trigger": Site("a304a400", "c146", "63f8"),     # not the instruction in front: site snap_trigger
     # 0x10015a64/7a/e8/fe: the button remap pass rebuilds the LT/RT bits with its own c.li a4,16
     "trigger_remap1": Site("970061c32384070083c68700", "4147", "6378d700"),
     "trigger_remap2": Site("a380e70083c69700", "4147", "6378d700"),
@@ -395,6 +410,11 @@ MODS = [
         "Buttons and sticks keep reaching the PC or console while the screen menu is open, so a macro "
         "you record also plays in the game as you record it. Stock: nothing is sent while the menu "
         "is open.", "bool", False),
+    Mod("macro_exact", "Buttons", "Record as played",
+        "While the screen menu is open, sticks and triggers are all or nothing: fully tilted past "
+        "38%, fully pressed past half, like a macro plays them. With Macro pass-through the game "
+        "gets exactly what the macro will replay. The menu's own stick and trigger pages show "
+        "them that way too.", "bool", False),
     Mod("turbo_factor", "Buttons", "Turbo speed",
         "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
@@ -655,12 +675,17 @@ def _macro_stub(at, tables):
     return out
 
 
-def _macro_plan(macros):
+def _macro_plan(macros, snap=None):
     """(stub address, {address: bytes}) for checked ``macros``; (None, {}) when there are none.
-    Everything is packed against the end of the last free gaps, so the light show keeps the front."""
-    if not macros:
-        return None, {}
+    Everything is packed against the end of the last free gaps, so the light show keeps the front.
+    ``snap``: the code of _snap_of, which then sits at the very end with the macros in front of it."""
     room = [[a, a + size] for a, size, _, _ in reversed(GAPS[MACRO_GAPS:])]
+    fixed = {}
+    if snap:
+        room[0][1] = SNAP_AT
+        fixed[SNAP_AT] = snap
+    if not macros:
+        return None, fixed
 
     def take(size):
         for f in room:
@@ -669,7 +694,7 @@ def _macro_plan(macros):
                 return f[1]
         raise ModError("the macros don't fit in the free space")
     stub_at = take(36 + 24 * len(macros))          # first: code needs an even address
-    out, tables = {}, []
+    out, tables = dict(fixed), []
     for key, steps in macros.items():
         data = macro_table(steps)
         at = take(len(data))
@@ -680,8 +705,10 @@ def _macro_plan(macros):
 
 
 def macro_used(s):
-    """Bytes the built-in macros in ``s`` take from the free space the light show also uses."""
-    return sum(len(d) for d in _macro_plan(_check(BY_KEY["macros"], s.get("macros") or {}))[1].values())
+    """Bytes the built-in macros in ``s`` (and Record as played) take from the free space the light
+    show also uses."""
+    return sum(len(d) for d in _macro_plan(_check(BY_KEY["macros"], s.get("macros") or {}),
+                                           _snap_of(s))[1].values())
 
 LED_SCALE_STOCK = (20, 20, 20, 20, 100, 100, 20, 20, 20, 20)   # % per LED after the effect, LED 1 first
 LED_ENTRY = 0x10013F5A       # start of the stock multicolor block (134 bytes)
@@ -1060,6 +1087,91 @@ def _asm(items, at, labels_out=None):
 def _hi_lo(addr):
     hi = (addr + 0x800) >> 12
     return hi & 0xFFFFF, addr - (hi << 12)
+
+
+# ----------------------------------------------------------------------------- all or nothing in the menu
+SNAP_TRIGGER_AT = 0x10017162  # site "snap_trigger": LT is stored, RT is in a0, nothing is derived yet
+SNAP_STICK_AT = 0x1001743E    # site "snap_stick": the mapped sticks are final, nothing is derived yet
+MENU_OPEN = 0x1233B           # set by the screen (cmd 0D AA) while its menu is open
+MENU_KEEP = 0x1103B           # set: the stock firmware does not blank the report in the menu
+SNAP_TILT = 0x3100            # a stick counts as tilted past this, of 0x8000 (38%: eight equal parts at full tilt)
+SNAP_PRESS = 0x80             # a trigger counts as pressed from this, of 0xff
+# what a macro plays for each direction (x, y of 0xffff, 0x8000 centered; read from the emulator)
+SNAP_AXES = ((0x257E, 0x257D), (0x8000, 0x0000), (0xDA82, 0x257E),     # up-left, up, up-right
+             (0x0000, 0x8000), (0x8000, 0x8000), (0xFFFF, 0x8000),     # left, centered, right
+             (0x257E, 0xDA82), (0x8000, 0xFFFF), (0xDA82, 0xDA81))     # down-left, down, down-right
+
+
+def _snap_code(at, entries=None):
+    """Code at ``at`` for "Record as played": two routines called from input_process (0x10016f4e)
+    in place of one instruction each, which they run before they return. While the screen menu is
+    open (and the stock firmware would blank the report), sticks and triggers become what a macro
+    plays: fully tilted or pressed, or nothing.
+
+    * Triggers, at SNAP_TRIGGER_AT: LT is in the report (8(s0)) and RT in a0. The LT and RT bits
+      and the percents for the screen are worked out after it, from these.
+    * Sticks, at SNAP_STICK_AT: the 16-bit axes (s2) are final. The report bytes and the percents
+      for the screen are worked out after it, from these.
+
+    Uses a1 to a5 (and a0 as the stock code leaves it), which the stock code sets again before it
+    reads them. ``entries`` gets the two entry addresses."""
+    def menu_open(reg, skip):
+        hi, lo = _hi_lo(MENU_OPEN)
+        hi2, lo2 = _hi_lo(MENU_KEEP)
+        return [lui(reg, hi), lbu(reg, lo, reg), ("b", "beq", reg, "zero", skip),
+                lui(reg, hi2), lbu(reg, lo2, reg), ("b", "bne", reg, "zero", skip)]
+    tilt_hi = (SNAP_TILT + 0x800) >> 12
+    items = ["triggers:"] + menu_open("a1", "t_done") + [
+        lbu("a1", 8, "s0"), sltiu("a1", "a1", SNAP_PRESS), addi("a1", "a1", -1), sb("a1", 8, "s0"),   # LT 0 or ff
+        sltiu("a0", "a0", SNAP_PRESS), addi("a0", "a0", -1), andi("a0", "a0", 0xFF),                 # RT 0 or ff
+        "t_done:",
+        bytes.fromhex(SITES["snap_trigger"].stock),            # lbu a4, 8(s0)
+        jalr("zero", "ra", 0),
+        "sticks:"] + menu_open("a1", "s_done") + [
+        lui("a5", tilt_hi), addi("a5", "a5", SNAP_TILT - (tilt_hi << 12)),
+        addi("a1", "s2", 0),
+        "stick:",
+        lhu("a2", 0, "a1"), lhu("a3", 2, "a1"),
+        lui("a4", 0xFFFF8), add("a2", "a2", "a4"), add("a3", "a3", "a4"),       # from the center
+        slt("a4", "a5", "a2"), add("a2", "a2", "a5"), srli("a2", "a2", 31),
+        sub("a4", "a4", "a2"), addi("a4", "a4", 1),                             # a4: 0 left, 1, 2 right
+        slt("a2", "a5", "a3"), add("a3", "a3", "a5"), srli("a3", "a3", 31),
+        sub("a2", "a2", "a3"), addi("a2", "a2", 1),                             # a2: 0 up, 1, 2 down
+        slli("a3", "a2", 1), add("a3", "a3", "a2"), add("a3", "a3", "a4"), slli("a3", "a3", 2),
+        ("la", "a2", "table"), add("a3", "a3", "a2"),
+        lhu("a2", 0, "a3"), lhu("a4", 2, "a3"),
+        sh("a2", 0, "a1"), sh("a4", 2, "a1"),
+        addi("a1", "a1", 4), addi("a2", "s2", 8),
+        ("b", "bne", "a1", "a2", "stick"),
+        "s_done:",
+        bytes.fromhex(SITES["snap_stick"].stock),              # lhu a5, 0x58(s11)
+        jalr("zero", "ra", 0),
+        "table:",
+        b"".join(x.to_bytes(2, "little") + y.to_bytes(2, "little") for x, y in SNAP_AXES)]
+    pos, where = 0, {}                                # ("la", rd, label): lui + addi of the label's address
+    for it in items:
+        if isinstance(it, str):
+            where[it.rstrip(":")] = at + pos
+        else:
+            pos += 8 if it[0] == "la" else len(it) if isinstance(it, bytes) else 4
+    hi, lo = _hi_lo(where["table"])
+    flat = []
+    for it in items:
+        flat += [lui(it[1], hi), addi(it[1], it[1], lo)] if not isinstance(it, (str, bytes)) and it[0] == "la" else [it]
+    if entries is not None:
+        entries.update(triggers=where["triggers"], sticks=where["sticks"])
+    return _asm(flat, at)
+
+
+SNAP_LEN = len(_snap_code(0x10000000))
+SNAP_AT = GAPS[-1][0] + GAPS[-1][1] - SNAP_LEN         # the very end of the free space
+SNAP_ENTRIES = {}
+_snap_code(SNAP_AT, SNAP_ENTRIES)
+
+
+def _snap_of(s):
+    """The code of "Record as played" when ``s`` has it, else None."""
+    return _snap_code(SNAP_AT) if s.get("macro_exact") else None
 
 
 def _engine_v1():
@@ -1583,7 +1695,7 @@ def _led_layout(s, version=8):
     remap = s.get("menu_colors") or {}
     if remap and version < 5:
         raise ModError("v0.9.0 and older builds had no menu colors")
-    macros = _macro_plan(_check(BY_KEY["macros"], s.get("macros") or {}))[1]
+    macros = _macro_plan(_check(BY_KEY["macros"], s.get("macros") or {}), _snap_of(s))[1]
     s = _effective(s)
     if not any(s[k] for k in LED_SLOTS):
         return {}
@@ -1812,6 +1924,9 @@ def _writes(s, legacy=False, min_press=2):
 
     if s["macro_passthrough"]:
         put("passthrough", 0, addi("zero", "zero", 0), "macro pass-through")
+    if s["macro_exact"]:
+        put("snap_trigger", 0, jal("ra", SNAP_ENTRIES["triggers"] - SNAP_TRIGGER_AT), "record as played")
+        put("snap_stick", 0, jal("ra", SNAP_ENTRIES["sticks"] - SNAP_STICK_AT), "")
     if s["poll_hid_1ms"]:
         put("poll_hid", 0, b"\x01", "DInput polling 5 ms -> 1 ms")
     if s["poll_switch_1ms"]:
@@ -1903,7 +2018,7 @@ def _writes(s, legacy=False, min_press=2):
         put("rainbow_hold", 0, addi("a2", "zero", hold), f"flowing rainbow {_speed_label(speed)}")
 
     if s["macros"]:
-        stub_at, _ = _macro_plan(s["macros"])
+        stub_at, _ = _macro_plan(s["macros"], _snap_of(s))
         put("macro_load", 0, jal("zero", stub_at - MACRO_HOOK), "built-in macros: " + BY_KEY["macros"].label(s["macros"]))
 
     return out
@@ -1942,7 +2057,7 @@ def apply(xcod, settings):
 
     for site, rel, new in _gap_writes(_led_layout(s)):
         put(site, rel, new, "")
-    for site, rel, new in _gap_writes(_macro_plan(s["macros"])[1]):
+    for site, rel, new in _gap_writes(_macro_plan(s["macros"], _snap_of(s))[1]):
         put(site, rel, new, "")
     eff = _effective(s)
     for i, slot in enumerate(LED_SLOTS):
@@ -1981,6 +2096,7 @@ def read(xcod):
     """Return the settings a stock or modded V2.21 XCOD holds."""
     r = {key: site.read(xcod) for key, site in SITES.items()}
     s = {"macro_passthrough": r["passthrough"] == addi("zero", "zero", 0),
+         "macro_exact": r["snap_trigger"].hex() != SITES["snap_trigger"].stock,
          "poll_hid_1ms": r["poll_hid"] == b"\x01",
          "poll_switch_1ms": r["poll_switch"] == b"\x01",
          "rumble_min": imm_i(r["rumble_start"])}
@@ -2049,7 +2165,7 @@ def _read_macros(r, s):
             macros[MACRO_KEYS[k]] = macro_steps(_gap_at(r, src, n))
             pos += 24
         macros = {k: macros[k] for k in MACRO_KEYS if k in macros}
-        want_at, layout = _macro_plan(_check(BY_KEY["macros"], macros))
+        want_at, layout = _macro_plan(_check(BY_KEY["macros"], macros), _snap_of(s))
         if want_at != stub_at or any(_gap_at(r, at, len(d)) != d for at, d in layout.items()):
             raise ValueError("not this tool's layout")
         s["macros"] = macros
@@ -2072,7 +2188,7 @@ def _read_leds(r, s):
     s["menu_colors"] = {}
     task, stock = r["ledtask"], bytes.fromhex(SITES["ledtask"].stock)
     base = {f"gap{k}": bytearray(size) for k, (_, size, _, _) in enumerate(GAPS)}   # the macros alone
-    for site, rel, new in _gap_writes(_macro_plan(s.get("macros") or {})[1]):
+    for site, rel, new in _gap_writes(_macro_plan(s.get("macros") or {}, _snap_of(s))[1]):
         base[site][rel:rel + len(new)] = new
     gaps_empty = all(bytes(base[k]) == r[k] for k in base)
     if task == stock:
