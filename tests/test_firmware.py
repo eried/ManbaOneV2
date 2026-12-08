@@ -442,6 +442,39 @@ class Macros(unittest.TestCase):
                 mods.macro_from_text(bad)
             self.assertIn(line, str(e.exception))
 
+    def test_the_macro_timing_program(self):
+        """macro_timing.py: from what a controller would send it finds the macro by its number of
+        steps, the ms a step lasts, and says what that means."""
+        import macro_timing
+
+        def play(steps, each, start=300, blip=False):
+            """A and B in turn, one reading per ms; ``blip``: both for a ms where they change."""
+            t = [0]
+
+            def held():
+                n, into = divmod(t[0] - start, each)
+                if t[0] < start or n >= steps:
+                    return set()
+                return {"A", "B"} if blip and n and into == 0 else {"A" if n % 2 == 0 else "B"}
+            return macro_timing.measure(*macro_timing.listen(held, lambda: t[0] / 1000,
+                                                             lambda: t.__setitem__(0, t[0] + 1)))
+        self.assertEqual(macro_timing.test_macros()["m3"][:2], [{"hold": ["a"], "ms": 200}, {"hold": ["b"], "ms": 200}])
+        for key, (steps, ms) in macro_timing.TESTS.items():
+            self.assertEqual(steps * ms, 2000)
+            r = play(steps, ms + 5)
+            self.assertEqual((r["macro"], r["sure"], r["steps"], r["measured_ms"], r["extra_ms"]),
+                             (key, True, steps, ms + 5, 5))
+        self.assertEqual(play(20, 100, blip=True)["measured_ms"], 100)
+        self.assertEqual(play(19, 101)["macro"], "m2")                    # a step missed: by the step length
+        self.assertFalse(play(19, 101)["sure"])
+        self.assertIsNone(macro_timing.listen(set, iter(range(100)).__next__, lambda: None, limit=20))
+        late = macro_timing.report({"m1": play(20, 105), "m2": play(40, 55)})
+        self.assertIn("every step lasts about +5.0 ms longer than written", " ".join(late))
+        self.assertIn("M1 played the tool's M2, M2 played the tool's M1", " ".join(late))
+        right = macro_timing.report({"m1": play(40, 50), "m2": play(20, 100)})
+        self.assertIn("No correction is needed", " ".join(right))
+        self.assertIn("each one played the macro the tool put on it", " ".join(right))
+
     def test_the_macros_folder(self):
         import tempfile
         import manba_modder
