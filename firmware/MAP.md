@@ -177,8 +177,9 @@ located by pattern, as in `tools/patches.py`.
 * A stock updater leaves the settings alone, so the name records and the pairing records stay [I].
 * Issue #106: Bluetooth stopped showing in the iOS and Android modes after a changed name and a
   factory reset; Switch mode kept working and stock did not fix it. The name is only those 13
-  copied bytes and mode 3 never reads it. The likely cause is the reset, not the name: the phone
-  has to forget the controller and pair again [I, not confirmed by the reporter].
+  copied bytes and mode 3 never reads it. The reporter removed the controller from the phone's
+  paired devices and it still does not show, so the cleared pairing records alone do not
+  explain it. The cause is not known.
 * SDP/HID records: 0x4d934-0x4e2ab (PnP 045E:02FD, 057E:2009, 1949:0402; "ZhiXu Tech.",
   "Microsoft Corporation", "Nintendo", "BTP-KP50A BFM").
 * "Nintendo Switch" (0x515cc) is compared by the BT code, probably to detect the host name [I].
