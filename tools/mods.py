@@ -558,28 +558,48 @@ def macro_ms(steps):
 MACRO_WORDS = {"a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT",
                "ls": "LS", "rs": "RS", "up": "dpad up", "down": "dpad down", "left": "dpad left",
                "right": "dpad right"}
-MACRO_HELP = ("A, B, X, Y, LB, RB, LT, RT, LS, RS, dpad up/down/left/right, left stick up, "
-              "right stick down-left, or wait")
+MACRO_HELP = ("A, B, X, Y, LB, RB, LT, RT, LS, RS, dpad up, dpad down-left, left stick up, "
+              "right stick down-right, or wait")
 
 
 def macro_text(steps):
-    """Steps as the text of a macro file: one step per line, what is held and then the ms."""
+    """Steps as the text of a macro file: one step per line, what is held and then the ms. The d-pad
+    reads like the sticks (dpad down-right); directions no d-pad can hold together stay apart."""
     lines = []
     for st in steps:
-        held = [MACRO_WORDS[b] for b in st["hold"]]
+        pad = [b for b in ("up", "down", "left", "right") if b in st["hold"]]
+        held = [MACRO_WORDS[b] for b in st["hold"] if b not in pad]
+        held += [f"dpad {'-'.join(pad)}"] if "-".join(pad) in MACRO_DIRS else [MACRO_WORDS[b] for b in pad]
         held += [f"{side} stick {st[key]}" for side, key in (("left", "left_stick"), ("right", "right_stick"))
                  if key in st]
         lines.append(f"{' + '.join(held) or 'wait'} {st['ms']}")
     return "".join(line + "\n" for line in lines)
 
 
+def _macro_way(words):
+    """'down right', 'down-right' or 'right-down' as 'down-right'; None when it is no direction."""
+    parts = words.replace("-", " ").split()
+    way = "-".join(p for p in ("up", "down", "left", "right") if p in parts)
+    return way if way in MACRO_DIRS and len(parts) == len(set(parts)) == len(way.split("-")) else None
+
+
+def _macro_guess(token):
+    """The nearest thing a macro can hold, as it is written, or None."""
+    import difflib
+    known = {v.lower(): v for k, v in MACRO_WORDS.items() if k not in ("up", "down", "left", "right")}
+    known["wait"] = "wait"
+    for what in ("dpad", "left stick", "right stick"):
+        known.update({f"{what} {way}": f"{what} {way}" for way in MACRO_DIRS})
+    near = difflib.get_close_matches(token, list(known), 1, 0.6)
+    return known[near[0]] if near else None
+
+
 def macro_from_text(text):
     """The checked steps of a macro file's text (none for an empty one). One step per line: what is
-    held, joined with +, then the ms. # starts a note. ModError names the line that is wrong."""
+    held, joined with +, then the ms. # starts a note. Loose spellings pass (leftstick down right,
+    d-pad up, 100ms). ModError names the line that is wrong, and the part of it in quotes."""
     import re
-    words = {v.lower(): k for k, v in MACRO_WORDS.items()}
-    for k in ("up", "down", "left", "right"):
-        words.update({k: k, f"d-pad {k}": k})
+    words = {v.lower(): k for k, v in MACRO_WORDS.items() if k not in ("up", "down", "left", "right")}
     steps = []
     for n, line in enumerate(text.splitlines(), 1):
         parts = line.split("#", 1)[0].lower().split()
@@ -587,22 +607,31 @@ def macro_from_text(text):
             continue
         if parts[-1] == "ms":
             parts.pop()
+        elif re.fullmatch(r"\d+ms", parts[-1]):
+            parts[-1] = parts[-1][:-2]
         if len(parts) < 2 or not parts[-1].isdigit():
             raise ModError(f"line {n}: write what is held and then the ms, like 'A 500' or 'wait 100'")
         st = {"hold": [], "ms": int(parts.pop())}
         what = " ".join(parts)
         for token in ([] if what in ("wait", "nothing", "-") else what.split("+")):
             token = " ".join(token.split())
-            stick = re.fullmatch(r"(left|right) stick (.+)", token)
+            if not token:
+                raise ModError(f"line {n}: a + needs something held on both sides")
+            stick = re.fullmatch(r"(left|right)[ -]?stick (.+)", token)
+            pad = _macro_way(re.fullmatch(r"(?:d[ -]?pad )?(.*)", token).group(1))
             if stick:
-                key, way = stick.group(1) + "_stick", stick.group(2).replace(" ", "-")
-                if way not in MACRO_DIRS or key in st:
+                key, way = stick.group(1) + "_stick", _macro_way(stick.group(2))
+                if way is None or key in st:
                     raise ModError(f"line {n}: '{token}': one direction per stick, of {', '.join(MACRO_DIRS)}")
                 st[key] = way
             elif token in words:
                 st["hold"].append(words[token])
+            elif pad:
+                st["hold"] += pad.split("-")
             else:
-                raise ModError(f"line {n}: '{token}' is not something a macro can hold. Use {MACRO_HELP}")
+                guess = _macro_guess(token)
+                raise ModError(f"line {n}: '{token}' is not something a macro can hold. "
+                               + (f"Did you mean '{guess}'?" if guess else f"Use {MACRO_HELP}"))
         steps.append(_macro_step(f"line {n}", st))
     if len(steps) > MACRO_MAX_STEPS:
         raise ModError(f"{len(steps)} steps: a macro holds {MACRO_MAX_STEPS}")

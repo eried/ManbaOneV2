@@ -331,9 +331,9 @@ def choose(root, title, text, options):
 MACRO_DIR = ROOT / "macros"                     # one text file per macro, next to the tool
 MACRO_RULES = """# One step per line: held, then ms
 # Buttons: A B X Y LB RB LT RT LS RS
-# dpad up, down, left or right
-# left stick up, right stick down-left
-# (8 directions, always full tilt)
+# dpad, left stick, right stick go
+# up, down, left, right or between,
+# like down-right. Sticks: full tilt
 # Hold several with +, pause with wait
 # Like:
 #   A + B 200
@@ -2141,6 +2141,8 @@ def run_gui():
         edit_title.grid(row=0, column=1, sticky="w", padx=(16, 0))
         text = tk.Text(body, height=6, width=20, wrap="none", font=("Consolas", 10), undo=True)
         text.grid(row=1, column=1, sticky="nsew", padx=(16, 0), pady=(4, 0))
+        text.tag_configure("badline", background="#ffe4e4")
+        text.tag_configure("bad", foreground="#c00000", underline=True)
         info = ttk.Label(parent, foreground="#555", wraplength=wrap, justify="left")
         info.grid(row=2, column=0, sticky="w", pady=(6, 0))
 
@@ -2258,8 +2260,24 @@ def run_gui():
             loading[0] = False
             status()
 
+        def mark():
+            """The line an error names gets a red background, and the part it names is underlined."""
+            import re
+            text.tag_remove("badline", "1.0", "end")
+            text.tag_remove("bad", "1.0", "end")
+            found = re.match(r"line (\d+): (?:'([^']*)')?", lib.get(cur[0], ("", None, ""))[2])
+            if not found:
+                return
+            n = found.group(1)
+            text.tag_add("badline", f"{n}.0", f"{n}.0 lineend +1c")
+            part = found.group(2) and re.search(r"\s*".join(map(re.escape, found.group(2).split())),
+                                                text.get(f"{n}.0", f"{n}.0 lineend"), re.I)
+            if part:
+                text.tag_add("bad", f"{n}.{part.start()}", f"{n}.{part.end()}")
+
         def status():
             name = cur[0]
+            mark()
             for b in ("rename", "delete"):
                 buttons_[b].state(["disabled"] if name is None else ["!disabled"])
             for key, (f, what, x) in slot_w.items():

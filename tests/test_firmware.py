@@ -414,6 +414,23 @@ class Macros(unittest.TestCase):
         loose = "# a note\n\n  a   500 ms  # jump\nWAIT 100\nlt+B + Up + Left Stick up left + right stick RIGHT 251\n"
         self.assertEqual(mods.macro_from_text(loose), steps)
         self.assertEqual(mods.macro_from_text("# nothing yet\n\n"), [])
+        for loose, tidy in (("X + leftstick down right 300", "X + left stick down-right 300"),
+                            ("x+Left-Stick right-down 300ms", "X + left stick down-right 300"),
+                            ("dpad up-right 100", "dpad up-right 100"), ("d-pad right up 100", "dpad up-right 100"),
+                            ("D pad down-left 100 ms", "dpad down-left 100"), ("up + left 100", "dpad up-left 100"),
+                            ("dpad up + dpad left 100", "dpad up-left 100"),
+                            ("dpad up + dpad down 100", "dpad up + dpad down 100"),     # no d-pad holds both
+                            ("A + dpad down + RT 50", "A + RT + dpad down 50")):
+            self.assertEqual(mods.macro_text(mods.macro_from_text(loose + "\n")), tidy + "\n", loose)
+        for bad, says in (("AA + d-pad down 100", "'aa' is not something a macro can hold. Did you mean 'A'?"),
+                          ("dpad upp 100", "Did you mean 'dpad up'?"), ("wiat 100", "Did you mean 'wait'?"),
+                          ("rigth stick up 50", "Did you mean 'right stick up'?"), ("jump 100", "Use A, B, X"),
+                          ("dpad up-down 100", "'dpad up-down' is not"), ("A + + B 100", "both sides"),
+                          ("dpad upp -1", "then the ms"), ("left stick north 5", "'left stick north': one direction")):
+            with self.assertRaises(mods.ModError) as e:
+                mods.macro_from_text("A 100\n" + bad + "\n")
+            self.assertIn("line 2: ", str(e.exception))
+            self.assertIn(says, str(e.exception))
         r = random.Random(4)
         for _ in range(40):
             for steps in random_macros(r).values():

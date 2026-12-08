@@ -19,7 +19,9 @@ python tools\manba_modder.py --list                            # settings keys
   M1 to M4 and it is built into the updater. A `.txt` dragged in from Explorer is copied to the
   folder. "Record..." records one from a connected controller:
   it starts at your first press and stops after 5 seconds without inputs, or on Stop.
-  Sticks are one of eight directions at full tilt, triggers fully pressed.
+  The d-pad and the sticks take one of eight directions (`dpad up-right`), sticks at full tilt,
+  triggers fully pressed. Loose spellings pass (`leftstick down right`, `100ms`); a wrong line is
+  marked in the editor, with a guess of what was meant.
   Save keeps the steps and which file is on each button; a file that is gone is made again on Load.
   In a release, `build` and `macros` each hold a file whose name says what goes there.
 
