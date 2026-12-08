@@ -234,8 +234,16 @@ located by pattern, as in `tools/patches.py`.
   read into `macro_tables`. The first-start defaults (0x10013326) erase the sector [C: emulator;
   the reload was seen with the settings check at 0x100131e2 forced to "set up", as the
   emulator's settings do not survive a restart].
-* Nothing known reads them back: the status frame carries only "a macro plays". Whether the
-  screen chip keeps its own copy (per Config?) is not known.
+* Nothing reads them back: the status frame carries only "a macro plays", and the main chip
+  has no other message to the screen (section 6). The tables are written by the loader, cmd 08,
+  the factory reset (0x10014fe6: the four length bytes cleared) and a PC command (0x1004cd9a:
+  0x56d70 copied to table byte 1 >> 5, the length from 0x119f6; 0x1004cd64 reads one back).
+* **The screen chip keeps its own list and sends it at start** [C: controller, 2026-12-08]. A
+  firmware with a built-in macro on all four buttons was flashed on a controller whose screen
+  listed a recorded macro on M1 only: M1 played the recorded macro (A, B, X, Y, a pause, X, A,
+  B, Y, X) and M2 played nothing. So after the loader the screen sent cmd 08 for a recorded
+  button and an empty one. **Built-in macros copied in by the loader do not survive on a real
+  controller.** The emulator's screen sends nothing at start, so they play there.
 * Built-in macros (the modder): the loader's last instruction, `0x1001353e`
   (`sb zero,-0x23(a5)`: no macro plays), jumps to code at the end of the last free gap. It does
   that store, copies each built-in table over its RAM table and jumps back to `0x10013542`.

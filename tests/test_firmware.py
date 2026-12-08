@@ -489,6 +489,15 @@ class Macros(unittest.TestCase):
         macro_timing.flash("y.exe", Seen, lambda prompt: next(answers), said.append,
                            lambda path: opened.append(path) or 8, lambda handle: None)
         self.assertEqual(opened, ["x.exe", "y.exe"])
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:                          # the log of the whole test
+            said = []
+            say, ask, note = macro_timing.logged(Path(d) / "log.txt", said.append, lambda prompt: "y")
+            say("one\ntwo")
+            self.assertEqual((ask("Open? "), said), ("y", ["one\ntwo"]))
+            note("[over]")
+            lines = [line[9:] for line in (Path(d) / "log.txt").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(lines, ["one", "two", "Open? [waiting for an answer]", "  [answered: 'y']", "[over]"])
         right = macro_timing.report({"m1": play(40, 50), "m2": play(40, 250)})
         self.assertIn("No correction is needed", " ".join(right))
         self.assertIn("each one played the macro the tool put on it", " ".join(right))

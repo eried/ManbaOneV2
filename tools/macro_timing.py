@@ -3,6 +3,7 @@
     python tools\\macro_timing.py             # the whole test, step by step
     python tools\\macro_timing.py build       # only write updater\\test_kit\\ManbaOne_V2.21_macro_timing_test.exe
     python tools\\macro_timing.py measure     # only measure (the test firmware is on the controller)
+    python tools\\macro_timing.py back        # only put a firmware back
     python tools\\macro_timing.py emulator    # the same measurement on the emulator
 
 The test firmware is stock except for four macros. Each presses A and B in turn:
@@ -36,6 +37,7 @@ TESTS = {"m1": (40, 50), "m2": (40, 250), "m3": (10, 1000), "m4": (4, 2500)}    
 OUT = ROOT / "updater" / "test_kit"
 UPDATER = OUT / "ManbaOne_V2.21_macro_timing_test.exe"
 RESULT = OUT / "macro_timing_result.json"
+LOG = OUT / "macro_timing_log.txt"                   # what the whole test said and was answered
 QUIET = 0.8                      # seconds with nothing held: the macro is over
 
 
@@ -177,7 +179,8 @@ def flash(path, watch, ask, say, start, wait):
     """Guide one flash: update mode, Enter, the updater opens, wait until it is closed. False when
     the user says no."""
     say("  1. Turn the controller off and unplug it.\n"
-        "  2. Hold the left stick down (LS) while you turn it on and plug in the USB cable.")
+        "  2. Click the left stick in (LS) and keep it in while you plug in the USB cable.\n"
+        "     If it comes up in normal mode it was not fully off, or LS was let go too early: try again.")
     if watch.mode == "update":
         say("  -> The controller is in update mode.")
     while True:
@@ -194,18 +197,19 @@ def flash(path, watch, ask, say, start, wait):
     return True
 
 
-def wait_for_pad(find, say):
-    """The first XInput controller, waiting until there is one."""
-    told = False
+def wait_for_pad(find, say, patience=8.0, clock=time.monotonic, wait=time.sleep):
+    """The first XInput controller, waiting until there is one. What to do is said only when it
+    has not come back by itself after ``patience`` seconds."""
+    start, told = clock(), False
     while True:
         pad = find()
         if pad is not None:
             say(f"  -> Found it: {pad.name}.")
             return pad
-        if not told:
-            say("  Looking for the controller...")
+        if not told and clock() - start >= patience:
+            say("  It has not come back. Unplug it, turn it on as usual and plug in the USB cable (Xbox mode).")
             told = True
-        time.sleep(0.5)
+        wait(0.5)
 
 
 def find_xinput():
@@ -231,6 +235,37 @@ def press_paddles(pad, say):
     return results
 
 
+def put_back(watch, ask, say, start, wait):
+    """Ask which updater puts a firmware back and guide that flash."""
+    say(f"  Type the path of your own updater, or press Enter alone for Back to stock\n"
+        f"  ({BACK_TO_STOCK.relative_to(ROOT)}), or type n to leave the test firmware on.")
+    while True:
+        answer = ask("  Updater: ").strip().strip('"')
+        if answer.lower() == "n":
+            return
+        path = Path(answer) if answer else BACK_TO_STOCK
+        if path.is_file() and path.suffix.lower() == ".exe":
+            flash(path, watch, ask, say, start, wait)
+            say("  Done. The controller restarts by itself.")
+            return
+        say(f"  {path} is not an updater .exe.")
+
+
+def back(ask=input, say=print, start=manba_modder.start_updater, wait=manba_modder.wait_for, ids=None):
+    """Only the last step: put a firmware back on a controller that has the test firmware."""
+    if ids is None:
+        import usb_watch
+        ids = usb_watch.present_ids
+    say("Macro timing test: put a firmware back")
+    watch = Watch(ids, say)
+    try:
+        put_back(watch, ask, say, start, wait)
+    except KeyboardInterrupt:
+        say("\nStopped.")
+    finally:
+        watch.stop = True
+
+
 def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_modder.wait_for, ids=None,
            find=find_xinput):
     """The whole test, step by step: flash the test updater, measure, and put a firmware back."""
@@ -247,8 +282,9 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
     try:
         say("Step 1 of 4: flash the test firmware")
         flash(UPDATER, watch, ask, say, start, wait)
-        say("\nStep 2 of 4: connect the controller normally\n"
-            "  Unplug it, turn it on as usual and plug in the USB cable (Xbox mode). Keep its menu closed.")
+        say("\nStep 2 of 4: the controller restarts\n"
+            "  It restarts by itself after the update. Leave it plugged in and keep its menu closed.\n"
+            "  Looking for the controller...")
         pad = wait_for_pad(find, say)
         watch.quiet = True
         say("\nStep 3 of 4: play the four macros (hands off the other buttons)")
@@ -261,19 +297,8 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
         else:
             say("  Nothing was measured.")
         watch.quiet = False
-        say("\nStep 4 of 4: put a firmware back\n"
-            f"  Type the path of your own updater, or press Enter alone for Back to stock\n"
-            f"  ({BACK_TO_STOCK.relative_to(ROOT)}), or type n to leave the test firmware on.")
-        while True:
-            answer = ask("  Updater: ").strip().strip('"')
-            if answer.lower() == "n":
-                break
-            path = Path(answer) if answer else BACK_TO_STOCK
-            if path.is_file() and path.suffix.lower() == ".exe":
-                flash(path, watch, ask, say, start, wait)
-                say("  Done. Unplug the controller and turn it on as usual.")
-                break
-            say(f"  {path} is not an updater .exe.")
+        say("\nStep 4 of 4: put a firmware back")
+        put_back(watch, ask, say, start, wait)
     except KeyboardInterrupt:
         say("\nStopped." + ("" if results else " The test firmware may be on the controller: flash your own "
                                                   "updater or Back to stock to undo it."))
@@ -282,15 +307,15 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
     return results
 
 
-def on_controller():
+def on_controller(say=print):
     """Only the measurement, for a controller that already has the test firmware."""
     pad = find_xinput()
     if pad is None:
         raise SystemExit("No controller found. Connect it by USB cable in Xbox (XInput) mode and start again.")
-    print("Macro timing test: the controller must have the test firmware (python tools\\macro_timing.py build).\n"
+    say("Macro timing test: the controller must have the test firmware (python tools\\macro_timing.py build).\n"
           "Keep its menu closed and your hands off the other buttons. Ctrl+C stops.\n")
     try:
-        return press_paddles(pad, print)
+        return press_paddles(pad, say)
     except KeyboardInterrupt:
         return {}
 
@@ -322,24 +347,55 @@ def on_emulator():
     return results
 
 
+def logged(path, say=print, ask=input):
+    """``say`` and ``ask`` that also write each line, question and answer to a file with the time,
+    so the test can be followed from somewhere else."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+
+    def note(text):
+        with open(path, "a", encoding="utf-8") as log:
+            log.write("".join(f"{time.strftime('%H:%M:%S')} {line}\n" for line in str(text).split("\n")))
+
+    def say_too(text):
+        say(text)
+        note(text)
+
+    def ask_too(prompt):
+        note(f"{prompt}[waiting for an answer]")
+        answer = ask(prompt)
+        note(f"  [answered: {answer!r}]")
+        return answer
+    return say_too, ask_too, note
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "build":
         print(f"Wrote {build().relative_to(ROOT)}: stock, plus the four test macros.")
         return
-    if what == "":
-        guided()
+    if what in ("", "back"):
+        say, ask, note = logged(LOG)
+        try:
+            (back if what else guided)(ask=ask, say=say)
+            note("[the test is over]")
+        except BaseException as error:               # also in the log: a window that closes takes it away
+            import traceback
+            note(f"[stopped: {error!r}]\n{traceback.format_exc()}")
+            raise
         return
     if what not in ("measure", "emulator"):
         raise SystemExit(__doc__)
-    results = on_emulator() if what == "emulator" else on_controller()
+    say = logged(LOG)[0] if what == "measure" else print
+    results = on_emulator() if what == "emulator" else on_controller(say)
     if not results:
-        raise SystemExit("Nothing was measured.")
-    print("\n".join(report(results)))
+        say("Nothing was measured.")
+        raise SystemExit(1)
+    say("\n".join(report(results)))
     if what == "measure":
         OUT.mkdir(parents=True, exist_ok=True)
         RESULT.write_text(json.dumps(results, indent=1))
-        print(f"\nSaved to {RESULT.relative_to(ROOT)}.")
+        say(f"\nSaved to {RESULT.relative_to(ROOT)}.")
 
 
 if __name__ == "__main__":
