@@ -12,12 +12,12 @@ The firmwares:
     3  Macro pass-through + Record as played    the PC gets it as the macro will replay it
 
 For each one the test opens the updater when you press Enter, waits until it is closed and finds
-the controller again. Then you record macros on M1 to M4 on the controller's screen, press Enter,
-and press each paddle in turn. Each replay is found in the recording by what is held and in which
-order, so it says whether the steps are the same, how fast the replay runs against the recording,
-how the step lengths differ and whether sticks and triggers were sent at the level the macro
-replays. A page per firmware shows each input recorded, replayed, and replayed stretched to the
-recorded length. The last step puts a firmware back. You click through the updaters yourself.
+the controller again. Then, one paddle at a time: you record a macro on the controller's screen,
+press Enter, play it a few times, press Enter. Each play is found in the recording by what is held
+and in which order, so it says whether the steps are the same, how fast the replay runs against
+the recording, how the step lengths differ, how much the plays differ from each other and
+whether sticks and triggers were sent at the level the macro replays. A page per firmware shows
+each input recorded, replayed, and replayed stretched to the recorded length. The last step puts a firmware back. You click through the updaters yourself.
 Logs and pages go to updater\\test_kit\\macro_record_test (pad_logger.py reads the logs).
 """
 
@@ -72,9 +72,9 @@ class Recorder:
         self.on_step, self.stick_step, self.t, self.done, self.thread = on_step, stick_step, 0.0, False, None
         self.on_state = on_state
         self.opts = options()
-        self.file = open(path, "w", encoding="utf-8", newline="\n")
+        self.file = open(path, "w", encoding="utf-8", newline="\n", buffering=1)    # each line is on disk at once
         self.write({"type": "header", "tool": "pad_logger", "version": 1, "backend": "XInputPad",
-                    "device": "macro_record_test", "rate": 1000, "note": note,
+                    "device": "macro_record_test", "rate": 1000, "note": note, "layout": "pairs",
                     "started": datetime.datetime.now().astimezone().isoformat(timespec="seconds")})
 
     def write(self, rec):
@@ -158,14 +158,13 @@ def held_levels(step):
 
 
 def find_run(whole, replay):
-    """The part of the recording that the replay replays, found by what is held and in which order
-    (pauses and lengths do not count, so a replay at another speed is found too):
-    ((first, end) into ``whole``, (first, end) into ``replay``, inputs that agree), or None.
-    Menu presses around the recording and presses by hand around the replay fall outside. Of two
-    parts that fit equally the later one wins: a macro recorded again replaces the earlier one."""
+    """The steps of the recording that ``replay`` plays (once or several times over), found by
+    what is held and in which order. Pauses and lengths do not count, so a replay at another
+    speed is found too, and menu presses around the macro fall outside:
+    ((first, end) into ``whole``, inputs that agree), or None. Of two parts that fit equally the
+    later one wins: a macro recorded again replaces the earlier one."""
     ka = [(n, s.key) for n, s in enumerate(whole) if s.key]
-    kb = [(n, s.key) for n, s in enumerate(replay) if s.key]
-    want = [k for _, k in kb]
+    want = [s.key for s in replay if s.key]
     best = None
     for i in range(len(ka)):
         have = [k for _, k in ka[i:i + len(want) + max(4, len(want) // 2)]]
@@ -176,11 +175,31 @@ def find_run(whole, replay):
         end_a, end_b = blocks[-1].a + blocks[-1].size, blocks[-1].b + blocks[-1].size
         score = same - 0.5 * (end_a - same) - 0.5 * (end_b - blocks[0].b - same)
         if best is None or (score, i) > best[:2]:
-            best = (score, i, i + end_a, blocks[0].b, end_b, same)
-    if best is None or best[5] < max(1, 0.5 * len(want)):
+            best = (score, i, i + end_a, same)
+    if best is None:
         return None
-    _, a0, a1, b0, b1, same = best
-    return (ka[a0][0], ka[a1 - 1][0] + 1), (kb[b0][0], kb[b1 - 1][0] + 1), same
+    _, a0, a1, same = best
+    return (ka[a0][0], ka[a1 - 1][0] + 1), same
+
+
+def find_plays(run, replay):
+    """Every play of ``run`` (steps of the recording) in ``replay``: a list of (first, end) into
+    ``replay``. A play has most of the run's inputs in their order; presses by hand between the
+    plays fall outside."""
+    macro = [s.key for s in run if s.key]
+    kb = [(n, s.key) for n, s in enumerate(replay) if s.key]
+    plays, j = [], 0
+    while j < len(kb):
+        have = [k for _, k in kb[j:j + len(macro) + max(2, len(macro) // 3)]]
+        blocks = [b for b in difflib.SequenceMatcher(None, macro, have, autojunk=False).get_matching_blocks() if b.size]
+        same = sum(b.size for b in blocks)
+        if blocks and blocks[0].b == 0 and same >= max(1, 0.6 * len(macro)):
+            end = j + blocks[-1].b + blocks[-1].size
+            plays.append((kb[j][0], kb[end - 1][0] + 1))
+            j = end
+        else:
+            j += 1
+    return plays
 
 
 def line_fit(pairs):
@@ -192,27 +211,8 @@ def line_fit(pairs):
     return k, my - k * mx
 
 
-def one_macro(a, whole_for, replay_take):
-    """One replay against the recording: (numbers, lines, picture data or None). ``a`` is the
-    recording take, ``whole_for(opts)`` its steps for thresholds, ``replay_take`` the take of the
-    replay."""
-    replay = steps_of(replay_take, options())
-    out = {"replayed": sum(1 for s in replay if s.key), "recorded": 0}
-    if not replay:
-        return out, ["    Nothing was replayed: no macro played."], None
-    listing = [f"      {s.length * 1000:7.1f} ms  {pad_logger.describe(s.key)}" for s in replay]
-    if not any(s.key for s in whole_for(options(0.2, 0.1))):
-        return out, ["    While you recorded, the PC got nothing (stock does that). The replay:"] + listing, None
-    found = [(find_run(whole_for(options(*k)), replay), k) for k in COARSE]
-    most = max((f[2] if f else 0) for f, _ in found)
-    if not most:
-        return out, ["    Nothing the PC got while you recorded looks like this replay. Did this paddle play "
-                     "a macro of this recording? The replay:"] + listing, None
-    fits = [k for f, k in found if f and f[2] == most]
-    opts = options(*fits[0])                         # COARSE has the usual thresholds first
-    whole = whole_for(opts)
-    (a0, a1), (b0, b1), _ = find_run(whole, replay)
-    ra, rb = whole[a0:a1], replay[b0:b1]
+def one_play(a, replay_take, ra, rb):
+    """One play ``rb`` against the recorded steps ``ra``: (numbers, lines of detail)."""
     span_a, span_b = ra[-1].end - ra[0].start, rb[-1].end - rb[0].start
     rows = pad_logger.match_steps(ra, rb)
     pairs = [(ra[i], rb[j]) for i, j in rows if i is not None and j is not None]
@@ -221,40 +221,81 @@ def one_macro(a, whole_for, replay_take):
     scale = span_b / span_a if span_a else 1.0
     k, c = line_fit([(sa.length * 1000, sb.length * 1000) for sa, sb in pairs])
     off = sorted(abs(sb.length - sa.length * scale) * 1000 for sa, sb in pairs)
-    out.update(recorded=sum(1 for s in ra if s.key), replayed=sum(1 for s in rb if s.key),
-               same=not only_a and not only_b, only_recording=len(only_a),
-               only_replay=len(only_b), scale=scale, k=k, c_ms=c, off_ms=off[len(off) // 2] if off else 0.0,
-               worst_ms=off[-1] if off else 0.0, from_s=ra[0].start - a.window[0], recorded_s=span_a, replayed_s=span_b)
-    lines = [f"    Replayed: {out['replayed']} inputs in {span_b:.2f} s. In the recording they are from "
-             f"{out['from_s']:.1f} s to {out['from_s'] + span_a:.1f} s ({span_a:.2f} s)."]
-    if b0 or b1 < len(replay):
-        lines.append(f"    {sum(1 for s in replay[:b0] + replay[b1:] if s.key)} input(s) around the replay are not "
-                     "in the recording and were left out (pressed by hand?).")
-    lines.append("    Steps: the same inputs in the same order." if out["same"] else
-                 "    Steps: DIFFERENT."
-                 + (f" Only while recording: {', '.join(f'{pad_logger.describe(s.key)} ({s.length * 1000:.0f} ms)' for s in only_a[:8])}."
-                    if only_a else "")
-                 + (f" Only in the replay: {', '.join(f'{pad_logger.describe(s.key)} ({s.length * 1000:.0f} ms)' for s in only_b[:8])}."
-                    if only_b else ""))
-    lines.append(f"    Speed: the replay takes {scale:.0%} of the recorded time"
-                 + (" (the same speed)." if abs(scale - 1) < 0.03 else
-                    f" ({1 / scale:.2f} x faster)." if scale < 1 else f" ({scale:.2f} x slower)."))
-    lines.append(f"    Step lengths: replayed = {k:.2f} x recorded {c:+.0f} ms. Allowing for the speed, a step is off "
-                 f"by {out['off_ms']:.0f} ms (median), {out['worst_ms']:.0f} ms at most.")
     differ = []
-    for n, (sa, sb) in enumerate(pairs, 1):
+    for sa, sb in pairs:
         la, lb = levels(a.states, sa.start, sa.end), levels(replay_take.states, sb.start, sb.end)
         differ += [(pad_logger.describe(sa.key), name, la[name], lb[name]) for name in held_levels(sa)
                    if abs(la[name] - lb[name]) > OFF]
-    out["levels_differ"] = len(differ)
+    out = dict(replayed=sum(1 for s in rb if s.key), same=not only_a and not only_b, only_recording=len(only_a),
+               only_replay=len(only_b), scale=scale, k=k, c_ms=c, off_ms=off[len(off) // 2] if off else 0.0,
+               worst_ms=off[-1] if off else 0.0, replayed_s=span_b, levels_differ=len(differ))
+    said = lambda steps: ", ".join(f"{pad_logger.describe(s.key)} ({s.length * 1000:.0f} ms)" for s in steps[:8])
+    lines = []
+    if only_a:
+        lines.append(f"      Only while recording: {said(only_a)}.")
+    if only_b:
+        lines.append(f"      Only in the replay: {said(only_b)}.")
+    lines.append(f"      Step lengths: replayed = {k:.2f} x recorded {c:+.0f} ms.")
     names = {"LT": "LT", "RT": "RT", "L": "left stick", "R": "right stick"}
     if differ:
-        lines.append(f"    Levels: {len(differ)} time(s) the PC got another level than the macro replays:")
-        lines += [f"      {step}: {names[name]} {x:.0%} while recording, {y:.0%} replayed" for step, name, x, y in differ[:8]]
+        lines.append(f"      Levels: {len(differ)} time(s) the PC got another level than the macro replays:")
+        lines += [f"        {step}: {names[name]} {x:.0%} while recording, {y:.0%} replayed" for step, name, x, y in differ[:8]]
         if len(differ) > 8:
-            lines.append(f"      and {len(differ) - 8} more.")
+            lines.append(f"        and {len(differ) - 8} more.")
     else:
-        lines.append("    Levels: sticks and triggers were sent at the level the macro replays.")
+        lines.append("      Levels: sticks and triggers were sent at the level the macro replays.")
+    lines.append("         recorded   replayed   ratio   input")
+    for i, j in rows:
+        sa, sb = (ra[i] if i is not None else None), (rb[j] if j is not None else None)
+        lines.append(f"        {f'{sa.length * 1000:7.0f} ms' if sa else '         -'} "
+                     f"{f'{sb.length * 1000:7.0f} ms' if sb else '         -'}  "
+                     f"{f'{sb.length / sa.length:5.2f}' if sa and sb and sa.length else '     -'}   "
+                     f"{pad_logger.describe((sa or sb).key)}")
+    return out, lines
+
+
+def one_macro(a, replay_take):
+    """The plays of one macro against its recording: (numbers, lines, picture data or None).
+    ``a`` is the take of the recording, ``replay_take`` the take with the plays."""
+    replay = steps_of(replay_take, options())
+    out = {"recorded": 0, "plays": []}
+    if not replay:
+        return out, ["    Nothing was replayed: no macro played."], None
+    listing = [f"      {s.length * 1000:7.1f} ms  {pad_logger.describe(s.key)}" for s in replay]
+    whole_for = lambda opts: pad_logger.segments(a.states, *a.window, opts)
+    if not any(s.key for s in whole_for(options(0.2, 0.1))):
+        return out, ["    While you recorded, the PC got nothing (stock does that). What was replayed:"] + listing, None
+    found = [(find_run(whole_for(options(*k)), replay), k) for k in COARSE]
+    most = max((f[1] if f else 0) for f, _ in found)
+    fits = [k for f, k in found if f and f[1] == most]
+    whole = whole_for(options(*fits[0])) if most else []      # COARSE has the usual thresholds first
+    ra = whole[slice(*find_run(whole, replay)[0])] if most else []
+    plays = find_plays(ra, replay) if ra else []
+    if not plays:
+        return out, ["    Nothing the PC got while you recorded looks like what was replayed. Did this paddle "
+                     "play the macro you just recorded? What was replayed:"] + listing, None
+    span_a = ra[-1].end - ra[0].start
+    out.update(recorded=sum(1 for s in ra if s.key), recorded_s=span_a, from_s=ra[0].start - a.window[0])
+    lines = [f"    Recorded: {out['recorded']} inputs in {span_a:.2f} s (from {out['from_s']:.1f} s of this recording)."]
+    detail = []
+    for n, (b0, b1) in enumerate(plays, 1):
+        numbers, text = one_play(a, replay_take, ra, replay[b0:b1])
+        out["plays"].append(numbers)
+        speed = ("the same speed" if abs(numbers["scale"] - 1) < 0.03 else
+                 f"{1 / numbers['scale']:.2f} x faster" if numbers["scale"] < 1 else f"{numbers['scale']:.2f} x slower")
+        lines.append(f"    Play {n}: {numbers['replayed_s']:.3f} s, {numbers['scale']:.0%} of the recorded time ({speed}). "
+                     + ("The same inputs in the same order" if numbers["same"] else
+                        f"DIFFERENT inputs ({numbers['only_recording']} only recorded, {numbers['only_replay']} only replayed)")
+                     + f"; allowing for the speed a step is off by {numbers['off_ms']:.0f} ms (median), "
+                       f"{numbers['worst_ms']:.0f} ms at most.")
+        detail = detail or text
+    spans = [p["replayed_s"] for p in out["plays"]]
+    out["spread_ms"] = (max(spans) - min(spans)) * 1000
+    if len(plays) > 1:
+        lines.append(f"    The {len(plays)} plays are within {out['spread_ms']:.0f} ms of each other in length.")
+    left = sum(1 for n, s in enumerate(replay) if s.key and not any(b0 <= n < b1 for b0, b1 in plays))
+    if left:
+        lines.append(f"    {left} input(s) between the plays are not in the recording and were left out (pressed by hand?).")
     if len(fits) < len(COARSE):
         sticks, triggers = sorted({d for d, _ in fits}), sorted({g for _, g in fits})
         lines.append("    The PC's view fits the replay best when "
@@ -262,31 +303,27 @@ def one_macro(a, whole_for, replay_take):
                          len(sticks) < 5 and f"a stick counts as tilted from {sticks[0]:.0%} to {sticks[-1]:.0%}",
                          len(triggers) < 4 and f"a trigger as pressed from {triggers[0]:.0%} to {triggers[-1]:.0%}") if p)
                      + ": about where the screen draws the line.")
-    lines.append("       recorded   replayed   ratio   input")
-    for i, j in rows:
-        sa, sb = (ra[i] if i is not None else None), (rb[j] if j is not None else None)
-        lines.append(f"      {f'{sa.length * 1000:7.0f} ms' if sa else '         -'} "
-                     f"{f'{sb.length * 1000:7.0f} ms' if sb else '         -'}  "
-                     f"{f'{sb.length / sa.length:5.2f}' if sa and sb and sa.length else '     -'}   "
-                     f"{pad_logger.describe((sa or sb).key)}")
-    return out, lines, (ra, rb, scale)
+    lines += ["    Play 1, step by step:"] + detail
+    b0, b1 = plays[0]
+    return out, lines, (ra, replay[b0:b1], out["plays"][0]["scale"])
 
 
 def compare(log):
-    """Compare what the PC got while recording (the log up to mark 1) with each replay (from one
-    mark to the next: M1, M2...). Numbers per paddle, the lines of the report, and the pictures."""
-    a = pad_logger.Take(f"{log}@:m1", options())
-    cache = {}
-
-    def whole_for(opts):
-        key = (opts.deadzone, opts.trigger)
-        if key not in cache:
-            cache[key] = pad_logger.segments(a.states, *a.window, opts)
-        return cache[key]
+    """Compare each macro's recording with its plays. A log in pairs has a mark after each
+    recording and a mark after its plays; an older log has one recording up to mark 1 and one
+    play between each two marks after it. Numbers per paddle, the lines of the report, and the
+    pictures."""
+    header, _, marks, _ = pad_logger.load_log(log)
+    spans = []                                       # (recording, plays) as take specs
+    if header.get("layout") == "pairs":
+        for n in range(1, len(marks), 2):
+            spans.append((f"{log}@{f'm{n - 1}' if n > 1 else ''}:m{n}", f"{log}@m{n}:m{n + 1}"))
+    else:
+        spans = [(f"{log}@:m1", f"{log}@m{n}:m{n + 1}") for n in range(1, len(marks))]
     results, lines, pictures = {}, [], {}
-    for n in range(1, len(a.marks)):
-        paddle = PADDLES[n - 1] if n <= len(PADDLES) else f"replay {n}"
-        results[paddle], text, picture = one_macro(a, whole_for, pad_logger.Take(f"{log}@m{n}:m{n + 1}", options()))
+    for n, (recording, plays) in enumerate(spans):
+        paddle = PADDLES[n] if n < len(PADDLES) else f"macro {n + 1}"
+        results[paddle], text, picture = one_macro(pad_logger.Take(recording, options()), pad_logger.Take(plays, options()))
         lines += [f"  {paddle}:"] + text
         if picture:
             pictures[paddle] = picture
@@ -364,14 +401,19 @@ Times start at the first input of each.</p>
 
 def overview(results):
     """The firmwares and their macros side by side, as lines of text."""
-    lines = ["", f"{'Firmware':<40}{'':<5}{'PC while recording':<20}{'replay':<11}{'same steps':<12}{'speed':<18}levels differ"]
+    lines = ["", f"{'Firmware':<40}{'':<5}{'recorded':<12}{'plays':<7}{'same inputs':<13}{'speed':<20}"
+                 f"{'plays within':<14}levels differ"]
     for key, title, _ in FIRMWARES:
         for n, (paddle, r) in enumerate((results.get(key) or {}).items()):
-            got = f"{r['recorded']} inputs" if r["recorded"] else "nothing"
-            lines.append(f"{title if not n else '':<40}{paddle:<5}{got:<20}{str(r['replayed']) + ' inputs':<11}"
-                         + (f"{'yes' if r['same'] else 'NO':<12}{format(r['scale'], '.0%') + ' of the time':<18}"
-                            f"{str(r['levels_differ']) + ' time(s)' if r['levels_differ'] else 'no'}"
-                            if "same" in r else "-           -                 -"))
+            plays = r["plays"]
+            line = f"{title if not n else '':<40}{paddle:<5}{(str(r['recorded']) + ' inputs') if r['recorded'] else 'nothing':<12}"
+            if plays:
+                speeds = [p["scale"] for p in plays]
+                differ = max(p["levels_differ"] for p in plays)
+                line += (f"{len(plays):<7}{'yes' if all(p['same'] for p in plays) else 'NO':<13}"
+                         f"{format(sum(speeds) / len(speeds), '.0%') + ' of the time':<20}"
+                         f"{format(r['spread_ms'], '.0f') + ' ms':<14}{str(differ) + ' time(s)' if differ else 'no'}")
+            lines.append(line.rstrip())
     return lines
 
 
@@ -389,18 +431,18 @@ def now_line(state):
             f"  R {state.get('rx', 0):+5.0%} {state.get('ry', 0):+5.0%}")
 
 
-SCRIPT = ("  Record these on the controller, one macro per paddle. Count the seconds in your head:\n"
-          "    M1  slow buttons: A, B, X, Y, each held 1 second, 1 second apart.\n"
-          "    M2  long holds:   A held 3 seconds, wait 2 seconds, B held 3 seconds.\n"
-          "    M3  sticks:       left stick right 1 s, up 1 s, halfway left 1 s; right stick down 1 s.\n"
-          "    M4  triggers:     LT fully 1 s, RT fully 1 s, LT halfway 1 s, RT halfway 1 s, both 1 s.\n"
-          "  Fewer is fine: a paddle you skip is skipped below. Any macro works, these are easy to read.")
+SCRIPT = {"M1": "slow buttons: A, B, X, Y, each held 1 second, 1 second apart",
+          "M2": "long holds: A held 3 seconds, wait 2 seconds, B held 3 seconds",
+          "M3": "sticks: left stick right 1 s, up 1 s, halfway left 1 s; right stick down 1 s",
+          "M4": "triggers: LT fully 1 s, RT fully 1 s, LT halfway 1 s, RT halfway 1 s, both 1 s"}
+PLAYS = 3                                        # how many times a macro is asked to be played
 
 
 def one(key, title, pad, ask, say, live=None):
-    """Record and replay on the firmware that is on the controller now: the numbers of ``compare``.
-    ``live``: also keep one line on the console with what the PC gets right now."""
-    log = OUT / f"{key}.jsonl"
+    """On the firmware that is on the controller now: record a macro, play it several times, then
+    the next paddle. The numbers of ``compare``. ``live``: also keep one line on the console with
+    what the PC gets right now."""
+    log = OUT / f"{key}_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"      # a new log each run: none is written over
     live = sys.stdout.isatty() if live is None else live
     shown, drawn, width = [0], [0.0], 100
 
@@ -413,7 +455,7 @@ def one(key, title, pad, ask, say, live=None):
         say(text)
 
     def on_step(t, step):
-        if shown[0] < 600:                           # each change, so there is a list of what reached the PC
+        if shown[0] < 1500:                          # each change, so there is a list of what reached the PC
             shown[0] += 1
             tell(f"      {t:8.3f}  {pad_logger.describe(step)}")
 
@@ -424,31 +466,39 @@ def one(key, title, pad, ask, say, live=None):
     rec = Recorder(log, note=title, on_step=on_step, on_state=on_state)
     rec.start(pad)
     try:
-        tell(SCRIPT + "\n"
-             "  Below: every change the PC gets, and on the last line what it gets right now.\n"
-             "  Press Enter here when the macros are saved and the menu is closed.")
-        ask("")
-        rec.mark()
+        tell("  One macro at a time: record it on the controller, then play it. Below you see every\n"
+             "  change the PC gets, and on the last line what it gets right now.")
         for paddle in PADDLES:
-            tell(f"  Press {paddle} once, wait until its macro has finished, then press Enter here.\n"
-                 f"  (No macro on {paddle}: just press Enter.)")
+            tell(f"\n  {paddle}: record a macro on {paddle} (menu, record, save, close the menu).\n"
+                 f"  Easy to read: {SCRIPT[paddle]}. Count the seconds in your head; any macro works.\n"
+                 f"  Press Enter here when it is saved and the menu is closed. (No more macros: type n, then Enter.)")
+            if ask("").strip().lower() == "n":
+                break
+            rec.mark()
+            tell(f"  Now press {paddle} {PLAYS} times. Each time wait until the macro has finished.\n"
+                 f"  Press Enter here after the last one.")
             ask("")
             rec.mark()
     finally:
         rec.stop()
         wipe()
-    return show(key, title, say, live)
+    return show(log, title, say, live)
 
 
-def show(key, title, say, open_page=False):
-    """Compare the log of one firmware, say it and write its page."""
-    log = OUT / f"{key}.jsonl"
+def latest(key):
+    """The newest log of a firmware, or None."""
+    logs = sorted(OUT.glob(f"{key}_*.jsonl")) or sorted(OUT.glob(f"{key}.jsonl"))
+    return logs[-1] if logs else None
+
+
+def show(log, title, say, open_page=False):
+    """Compare one log, say it and write its page."""
     results, lines, pictures = compare(log)
     say("\n".join([f"\n  Result for {title}:"] + lines))
     out = log.with_suffix(".html")
     out.write_text(page(title, results, lines, pictures), encoding="utf-8")
     say(f"  The pictures are in {out.name}.")
-    if open_page and pictures:
+    if open_page and pictures:               # in the browser
         import os
         os.startfile(out)
     return results
@@ -496,7 +546,7 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
 
 
 def report(say=print):
-    results = {key: show(key, title, say) for key, title, _ in FIRMWARES if (OUT / f"{key}.jsonl").is_file()}
+    results = {key: show(latest(key), title, say) for key, title, _ in FIRMWARES if latest(key)}
     say("\n".join(overview(results)) if results else "No logs yet: run the test first.")
     return results
 
