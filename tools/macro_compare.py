@@ -6,6 +6,10 @@ which order, so menu presses stay out and a replay at another speed is found too
 macro_record_test.py and by the tool's "Macro timing test" window. Needs only pad_logger.
 
 A log is pad_logger's, in pairs: a mark after each recording and a mark after its plays.
+
+The tool's window works in sets instead: each set is one capture (what was pressed while the
+macro was recorded, or one replay) noted in the log as a "set" line, and ``compare_sets`` lines
+every set up against a reference set: the same inputs, the delay of each, the speed.
 """
 
 import datetime
@@ -23,14 +27,16 @@ OFF = 0.08                                       # a level this far from the rep
 class Recorder:
     """Logs every change the controller sends, in pad_logger's format. ``mark()`` notes a moment."""
 
-    def __init__(self, path, note="", on_step=None, on_state=None, stick_step=0.01):
+    def __init__(self, path, note="", on_step=None, on_state=None, stick_step=0.01, layout="pairs"):
         self.lock, self.marks, self.last, self.key = threading.Lock(), 0, None, None
         self.on_step, self.stick_step, self.t, self.done, self.thread = on_step, stick_step, 0.0, False, None
         self.on_state = on_state
         self.opts = options()
+        # sets: an input is a change at loose thresholds, so a stick at rest that trembles is none
+        self.loose_opts, self.loose, self.moved, self.armed, self.open = options(0.2, 0.1), None, 0.0, False, None
         self.file = open(path, "w", encoding="utf-8", newline="\n", buffering=1)    # each line is on disk at once
         self.write({"type": "header", "tool": "pad_logger", "version": 1, "backend": "XInputPad",
-                    "device": "macro_record_test", "rate": 1000, "note": note, "layout": "pairs",
+                    "device": "macro_record_test", "rate": 1000, "note": note, "layout": layout,
                     "started": datetime.datetime.now().astimezone().isoformat(timespec="seconds")})
 
     def write(self, rec):
@@ -46,6 +52,13 @@ class Recorder:
                 or any(abs(state.get(a, 0) - last.get(a, 0)) >= self.stick_step for a in pad_logger.AXES)):
             self.write({"t": round(t, 6), **state})
             self.last = state
+            loose = pad_logger.step_key(state, self.loose_opts)
+            if loose != self.loose:
+                if self.loose is not None:
+                    self.moved = t
+                    if self.armed:                   # the set starts with this input
+                        self.armed, self.open = False, round(t, 6)
+                self.loose = loose
             key = pad_logger.step_key(state, self.opts)
             if key != self.key and self.on_step and (key or self.key is not None):
                 self.on_step(t, key)
@@ -66,6 +79,21 @@ class Recorder:
         self.marks += 1
         self.write({"type": "mark", "t": round(self.t, 6), "n": self.marks})
         return self.marks
+
+    def arm(self, on=True):
+        """The next input starts a set (``open`` is then its start)."""
+        self.armed = on
+
+    def close_set(self, name):
+        """End the set being recorded: {"name", "from", "to"}, also noted in the log."""
+        rec = {"type": "set", "name": name, "from": self.open, "to": round(self.t, 6)}
+        self.open = None
+        self.write(rec)
+        return rec
+
+    def note(self, kind, start):
+        """Note about the set that starts at ``start``: "drop" (leave it out) or "reference"."""
+        self.write({"type": kind, "from": start})
 
     def stop(self):
         self.done = True
@@ -192,8 +220,10 @@ def line_fit(pairs):
     return k, my - k * mx
 
 
-def one_play(a, replay_take, ra, rb):
-    """One play ``rb`` against the recorded steps ``ra``: (numbers, lines of detail)."""
+def play_numbers(a, replay_take, ra, rb):
+    """One play ``rb`` against the recorded steps ``ra``: the numbers, the matched rows (indexes
+    into each, None where a step has no partner), the steps only in one, and the levels that
+    differ as (input, which, level recorded, level replayed)."""
     span_a, span_b = ra[-1].end - ra[0].start, rb[-1].end - rb[0].start
     rows = pad_logger.match_steps(ra, rb)
     pairs = [(ra[i], rb[j]) for i, j in rows if i is not None and j is not None]
@@ -210,6 +240,17 @@ def one_play(a, replay_take, ra, rb):
     out = dict(replayed=sum(1 for s in rb if s.key), same=not only_a and not only_b, only_recording=len(only_a),
                only_replay=len(only_b), scale=scale, k=k, c_ms=c, off_ms=off[len(off) // 2] if off else 0.0,
                worst_ms=off[-1] if off else 0.0, replayed_s=span_b, levels_differ=len(differ))
+    return out, rows, only_a, only_b, differ
+
+
+LEVEL_NAMES = {"LT": "LT", "RT": "RT", "L": "left stick", "R": "right stick"}
+
+
+def one_play(a, replay_take, ra, rb):
+    """One play ``rb`` against the recorded steps ``ra``: (numbers, lines of detail)."""
+    out, rows, only_a, only_b, differ = play_numbers(a, replay_take, ra, rb)
+    k, c = out["k"], out["c_ms"]
+    names = LEVEL_NAMES
     said = lambda steps: ", ".join(f"{pad_logger.describe(s.key)} ({s.length * 1000:.0f} ms)" for s in steps[:8])
     lines = []
     if only_a:
@@ -217,7 +258,6 @@ def one_play(a, replay_take, ra, rb):
     if only_b:
         lines.append(f"      Only in the replay: {said(only_b)}.")
     lines.append(f"      Step lengths: replayed = {k:.2f} x recorded {c:+.0f} ms.")
-    names = {"LT": "LT", "RT": "RT", "L": "left stick", "R": "right stick"}
     if differ:
         lines.append(f"      Levels: {len(differ)} time(s) the PC got another level than the macro replays:")
         lines += [f"        {step}: {names[name]} {x:.0%} while recording, {y:.0%} replayed" for step, name, x, y in differ[:8]]
@@ -235,17 +275,11 @@ def one_play(a, replay_take, ra, rb):
     return out, lines
 
 
-def one_macro(a, replay_take):
-    """The plays of one macro against its recording: (numbers, lines, picture data or None).
-    ``a`` is the take of the recording, ``replay_take`` the take with the plays."""
-    replay = steps_of(replay_take, options())
-    out = {"recorded": 0, "plays": []}
-    if not replay:
-        return out, ["    Nothing was replayed: no macro played."], None
-    listing = [f"      {s.length * 1000:7.1f} ms  {pad_logger.describe(s.key)}" for s in replay]
+def locate(a, replay):
+    """Where take ``a`` holds what the steps ``replay`` play: (those steps of ``a``, the plays as
+    (first, end) into ``replay``, the stick and trigger thresholds at which ``a`` fits best).
+    No steps and no plays when nothing fits."""
     whole_for = lambda opts: pad_logger.segments(a.states, *a.window, opts)
-    if not any(s.key for s in whole_for(options(0.2, 0.1))):
-        return out, ["    While you recorded, the PC got nothing (stock does that). What was replayed:"] + listing, None
     plays = split_plays(replay)                      # by themselves, when they repeat
     sample = replay[slice(*plays[0])] if plays else replay
     found = [(find_run(whole_for(options(*k)), sample), k) for k in COARSE]
@@ -254,6 +288,20 @@ def one_macro(a, replay_take):
     whole = whole_for(options(*fits[0])) if most else []      # COARSE has the usual thresholds first
     ra = whole[slice(*find_run(whole, sample)[0])] if most else []
     plays = (plays or find_plays(ra, replay)) if ra else []
+    return ra, plays, fits
+
+
+def one_macro(a, replay_take):
+    """The plays of one macro against its recording: (numbers, lines, picture data or None).
+    ``a`` is the take of the recording, ``replay_take`` the take with the plays."""
+    replay = steps_of(replay_take, options())
+    out = {"recorded": 0, "plays": []}
+    if not replay:
+        return out, ["    Nothing was replayed: no macro played."], None
+    listing = [f"      {s.length * 1000:7.1f} ms  {pad_logger.describe(s.key)}" for s in replay]
+    if not any(s.key for s in pad_logger.segments(a.states, *a.window, options(0.2, 0.1))):
+        return out, ["    While you recorded, the PC got nothing (stock does that). What was replayed:"] + listing, None
+    ra, plays, fits = locate(a, replay)
     if not plays:
         return out, ["    Nothing the PC got while you recorded looks like what was replayed. Did this paddle "
                      "play the macro you just recorded? What was replayed:"] + listing, None
@@ -346,6 +394,21 @@ def timeline(ra, rb, scale):
     return "".join(parts) + "</svg>"
 
 
+STYLE = f""":root{{color-scheme:light dark;--bg:#fff;--fg:#1d1d1d;--muted:#666;--rule:#e3e3e3}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#191919;--fg:#efefef;--muted:#9c9c9c;--rule:#333}}}}
+body{{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif;max-width:1040px;margin:24px auto;padding:0 16px}}
+h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:16px;margin:28px 0 4px}} .muted{{color:var(--muted)}}
+.legend span{{display:inline-flex;align-items:center;gap:6px;margin-right:18px}}
+.legend i{{width:16px;height:8px;border-radius:2px;display:inline-block}}
+svg{{width:100%;height:auto;margin:8px 0}} svg text{{fill:currentColor;font-size:12px}}
+.grid{{stroke:var(--rule)}} .tick{{fill:var(--muted)!important}} .zero{{stroke:var(--muted)}}
+svg text.sub{{fill:var(--muted);font-size:9px}}
+rect.rec{{fill:{BLUE}}} rect.rep{{fill:{ORANGE}}} rect.fit{{fill:{ORANGE};fill-opacity:.3;stroke:{ORANGE};stroke-width:1}}
+polyline.delay{{fill:none;stroke:{ORANGE};stroke-width:2}} circle.delay{{fill:{ORANGE};stroke:var(--bg);stroke-width:2}}
+pre{{font:12px/1.45 ui-monospace,Consolas,monospace;overflow-x:auto;border-top:1px solid var(--rule);padding-top:8px}}
+"""
+
+
 def page(title, results, lines, pictures):
     """The report of one firmware as an HTML page."""
     body = []
@@ -361,23 +424,240 @@ def page(title, results, lines, pictures):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Macro recording test: {html.escape(title)}</title>
 <style>
-:root{{color-scheme:light dark;--bg:#fff;--fg:#1d1d1d;--muted:#666;--rule:#e3e3e3}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#191919;--fg:#efefef;--muted:#9c9c9c;--rule:#333}}}}
-body{{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif;max-width:1040px;margin:24px auto;padding:0 16px}}
-h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:16px;margin:28px 0 4px}} .muted{{color:var(--muted)}}
-.legend span{{display:inline-flex;align-items:center;gap:6px;margin-right:18px}}
-.legend i{{width:16px;height:8px;border-radius:2px;display:inline-block}}
-svg{{width:100%;height:auto;margin:8px 0}} svg text{{fill:currentColor;font-size:12px}}
-.grid{{stroke:var(--rule)}} .tick{{fill:var(--muted)!important}}
-rect.rec{{fill:{BLUE}}} rect.rep{{fill:{ORANGE}}} rect.fit{{fill:{ORANGE};fill-opacity:.3;stroke:{ORANGE};stroke-width:1}}
-pre{{font:12px/1.45 ui-monospace,Consolas,monospace;overflow-x:auto;border-top:1px solid var(--rule);padding-top:8px}}
-</style></head><body>
+{STYLE}</style></head><body>
 <h1>Macro recording test: {html.escape(title)}</h1>
 <p class="muted">What the PC got while the macro was recorded on the controller, against what the paddle replays.
 Times start at the first input of each.</p>
 <p class="legend"><span><i style="background:{BLUE}"></i>recorded (what the PC got)</span>
 <span><i style="background:{ORANGE}"></i>replayed</span>
 <span><i style="background:{ORANGE};opacity:.35;outline:1px solid {ORANGE}"></i>replayed, stretched to the recorded length</span></p>
+{"".join(body)}
+</body></html>
+"""
+
+
+# ----------------------------------------------------------------------------- sets
+
+def load_sets(log):
+    """The sets noted in a log, without the dropped ones, and which one is the reference (the
+    first unless another was chosen): ([{"name", "from", "to"}], index)."""
+    sets, ref = [], None
+    with open(log, encoding="utf-8") as f:
+        for line in f:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            kind = rec.get("type") if isinstance(rec, dict) else None
+            if kind == "set":
+                sets.append(rec)
+            elif kind == "drop":
+                sets = [s for s in sets if s["from"] != rec["from"]]
+            elif kind == "reference":
+                ref = rec["from"]
+    return sets, next((n for n, s in enumerate(sets) if s["from"] == ref), 0)
+
+
+def same_macro(ref, other):
+    """The steps of two sets that are the same macro: (the reference's, the other's, how many
+    plays the other set holds), or None. Either set may hold more than the macro (menu presses
+    while it is recorded on the controller, presses by hand): the macro is found in it by what is
+    held and in which order, so both ways round are tried and the better fit wins."""
+    sa, sb = steps_of(ref, options()), steps_of(other, options())
+    if not sa or not sb:
+        return None
+    tries = []
+    ra, plays, _ = locate(ref, sb)                   # the other set inside the reference
+    if plays:
+        tries.append((ra, sb[slice(*plays[0])], len(plays)))
+    rb, plays, _ = locate(other, sa)                 # the reference inside the other set
+    if plays:
+        tries.append((sa[slice(*plays[0])], rb, 1))
+    misses = lambda t: sum(1 for i, j in pad_logger.match_steps(t[0], t[1])
+                           if (i is None and t[1][j].key) or (j is None and t[0][i].key))
+    return min(tries, key=misses) if tries else None
+
+
+def one_set(ref, other, ra, rb, ref_name):
+    """The steps ``rb`` of a set against the reference's ``ra``, lined up at the first step both
+    have: (numbers, lines, points of the delay chart as (reference time, delay in ms, input))."""
+    out, rows, only_a, only_b, differ = play_numbers(ref, other, ra, rb)
+    both = [(ra[i], rb[j]) for i, j in rows if i is not None and j is not None]
+    oa, ob = (both[0][0].start, both[0][1].start) if both else (ra[0].start, rb[0].start)
+    points = [(sa.start - oa, ((sb.start - ob) - (sa.start - oa)) * 1000, pad_logger.describe(sa.key)) for sa, sb in both]
+    worst = max((d for _, d, _ in points), key=abs, default=0.0)
+    span_a, scale = ra[-1].end - ra[0].start, out["scale"]
+    out.update(reference_s=span_a, delay_ms=worst, delay_end_ms=points[-1][1] if points else 0.0,
+               origin=ob - (oa - ra[0].start))       # where the reference's first step falls in this set
+    speed = ("the same speed" if abs(scale - 1) < 0.03 else
+             f"{1 / scale:.2f} x faster" if scale < 1 else f"{scale:.2f} x slower")
+    said = lambda steps: ", ".join(f"{pad_logger.describe(s.key)} ({s.length * 1000:.0f} ms)" for s in steps[:8])
+    lines = [("The same inputs in the same order" if out["same"] else
+              f"DIFFERENT inputs: {len(only_a)} only in {ref_name}, {len(only_b)} only in this set")
+             + f" ({out['replayed']} inputs here)."]
+    if only_a:
+        lines.append(f"  Only in {ref_name}: {said(only_a)}.")
+    if only_b:
+        lines.append(f"  Only in this set: {said(only_b)}.")
+    lines.append(f"Length: {out['replayed_s']:.3f} s against {span_a:.3f} s, {scale:.0%} of {ref_name} ({speed}).")
+    lines.append(f"Delay: a step starts up to {abs(worst):.0f} ms {'later' if worst > 0 else 'earlier'} than in {ref_name}"
+                 f" ({out['delay_end_ms']:+.0f} ms at the last one).")
+    lines.append(f"  Allowing for the speed, a step's length is off by {out['off_ms']:.0f} ms (median), "
+                 f"{out['worst_ms']:.0f} ms at most.")
+    lines.append(f"Step lengths: this set = {out['k']:.2f} x {ref_name} {out['c_ms']:+.0f} ms.")
+    if differ:
+        lines.append(f"Levels: {len(differ)} time(s) a stick or trigger was at another level than in {ref_name}:")
+        lines += [f"  {step}: {LEVEL_NAMES[name]} {x:.0%} in {ref_name}, {y:.0%} here" for step, name, x, y in differ[:8]]
+        if len(differ) > 8:
+            lines.append(f"  and {len(differ) - 8} more.")
+    lines.append(f"  {ref_name + ' at':>11}    here at      delay   held there   held here   input")
+    for i, j in rows:
+        sa, sb = (ra[i] if i is not None else None), (rb[j] if j is not None else None)
+        lines.append(f"  {f'{sa.start - oa:9.3f} s' if sa else '-':>11} {f'{sb.start - ob:8.3f} s' if sb else '-':>10} "
+                     f"{f'{((sb.start - ob) - (sa.start - oa)) * 1000:+7.0f} ms' if sa and sb else '-':>10} "
+                     f"{f'{sa.length * 1000:7.0f} ms' if sa else '-':>12} {f'{sb.length * 1000:7.0f} ms' if sb else '-':>11}   "
+                     f"{pad_logger.describe((sa or sb).key)}")
+    return out, lines, points
+
+
+def compare_sets(log):
+    """Line every set of a log up against its reference set: (report, lines). The report has the
+    reference's title, per other set {"n", "title", "numbers" (None when nothing fits), "lines",
+    "points"}, and the rows of the picture with every set on one time axis."""
+    _, states, _, _ = pad_logger.load_log(log)
+    sets, ref_n = load_sets(log)
+    take = lambda s: SimpleNamespace(states=states, window=(s["from"], s["to"]))
+    title = lambda n: f"Set {n + 1}" + (f" ({sets[n]['name']})" if sets[n].get("name") else "")
+    report = {"reference": None, "sets": [], "tracks": [], "spread_ms": None}
+    if len(sets) < 2:
+        return report, ["  Record two sets or more: there is nothing to compare yet."]
+    ref, ref_name = take(sets[ref_n]), f"set {ref_n + 1}"
+    ref_steps = steps_of(ref, options())
+    report["reference"] = title(ref_n)
+    if not ref_steps:
+        return report, [f"  {title(ref_n)} is the reference and the PC got nothing in it. Without Macro pass-through "
+                        "nothing is sent while the controller's menu is open: use a replay as the reference."]
+    lines = [f"  {title(ref_n)} is the reference: {sum(1 for s in ref_steps if s.key)} inputs in "
+             f"{ref_steps[-1].end - ref_steps[0].start:.2f} s."]
+    for n, s in enumerate(sets):
+        if n == ref_n:
+            continue
+        other = take(s)
+        entry = {"n": n + 1, "title": title(n), "numbers": None, "lines": [], "points": []}
+        steps = steps_of(other, options())
+        found = same_macro(ref, other)
+        if not steps:
+            entry["lines"] = ["The PC got nothing in this set."]
+        elif found is None:
+            entry["lines"] = ([f"Nothing in this set looks like {ref_name}. What it holds:"]
+                              + [f"  {x.length * 1000:7.1f} ms  {pad_logger.describe(x.key)}" for x in steps])
+        else:
+            ra, rb, plays = found
+            entry["numbers"], entry["lines"], entry["points"] = one_set(ref, other, ra, rb, ref_name)
+            if plays > 1:
+                entry["lines"].insert(0, f"This set holds {plays} plays and the first is compared: record one play in a set.")
+            if not report["tracks"]:
+                report["tracks"].append((ref_n + 1, ra, 0.0, True))
+            report["tracks"].append((n + 1, rb, rb[0].start - entry["numbers"]["origin"], False))
+        report["sets"].append(entry)
+        lines += [f"  {title(n)} against {ref_name}:"] + ["    " + x for x in entry["lines"]]
+    spans = [e["numbers"]["replayed_s"] for e in report["sets"] if e["numbers"]]
+    if len(spans) > 1:
+        report["spread_ms"] = (max(spans) - min(spans)) * 1000
+        lines.insert(1, f"  The {len(spans)} other sets are within {report['spread_ms']:.0f} ms of each other in length.")
+    return report, lines
+
+
+def _time_axis(total, start=0.0):
+    """The step between the time ticks of an axis from ``start`` to ``total`` seconds."""
+    return next((s for s in (0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60) if (total - start) / s <= 12), 120)
+
+
+def tracks(rows):
+    """An SVG of the sets on one time axis: per input a row of bars for each set, in real time, so
+    a set that plays faster ends earlier. ``rows``: (set number, steps, when its first step
+    starts against the reference's, is it the reference)."""
+    lanes = []                                       # in the order they are first held
+    for _, steps, _, _ in rows:
+        for s in steps:
+            lanes += [label for label in s.key if label not in lanes]
+    start = min(0.0, min(at for _, _, at, _ in rows))
+    total = max(max(at + steps[-1].end - steps[0].start for _, steps, at, _ in rows), start + 0.001)
+    left, width, sub, top = 110, 1000, 11, 22
+    lane = sub * len(rows) + 9
+    x = lambda t: left + (t - start) / (total - start) * (width - left - 16)
+    height = top + lane * len(lanes) + 30
+    parts = [f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Each input over time, one row per set">']
+    tick, t = _time_axis(total, start), 0.0
+    while t <= total + 1e-9:
+        parts.append(f'<line class="grid" x1="{x(t):.1f}" x2="{x(t):.1f}" y1="{top - 6}" y2="{height - 24}"/>'
+                     f'<text class="tick" x="{x(t):.1f}" y="{height - 8}" text-anchor="middle">{t:g} s</text>')
+        t += tick
+    for n, label in enumerate(lanes):
+        y = top + n * lane
+        parts.append(f'<text x="{left - 26}" y="{y + (lane - 9) / 2 + 4:.1f}" text-anchor="end">{html.escape(label)}</text>')
+        for k, (number, steps, at, is_ref) in enumerate(rows):
+            parts.append(f'<text class="sub" x="{left - 8}" y="{y + k * sub + 8}" text-anchor="end">{number}</text>')
+            for s in steps:
+                if label in s.key:
+                    a0, a1 = at + s.start - steps[0].start, at + s.end - steps[0].start
+                    tip = f"Set {number}, {label}: {s.length * 1000:.0f} ms from {a0:.3f} s"
+                    parts.append(f'<rect class="{"rec" if is_ref else "rep"}" x="{x(a0):.1f}" y="{y + k * sub}" '
+                                 f'width="{max(x(a1) - x(a0), 1.5):.1f}" height="8" rx="2"><title>{html.escape(tip)}</title></rect>')
+    return "".join(parts) + "</svg>"
+
+
+def delay_chart(points):
+    """An SVG of one set: how much later (above the line) or earlier (below) each of its steps
+    starts than in the reference, over the reference's time. '' with fewer than two points."""
+    if len(points) < 2:
+        return ""
+    left, width, height, top, bottom = 110, 1000, 170, 14, 30
+    total = max(max(t for t, _, _ in points), 0.001)
+    lo, hi = min(0.0, min(d for _, d, _ in points)), max(0.0, max(d for _, d, _ in points))
+    if hi - lo < 10:
+        lo, hi = lo - 5, hi + 5
+    step = next((s for s in (2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000) if (hi - lo) / s <= 5), 20000)
+    lo, hi = math.floor(lo / step) * step, math.ceil(hi / step) * step
+    x = lambda t: left + t / total * (width - left - 16)
+    y = lambda d: top + (hi - d) / (hi - lo) * (height - top - bottom)
+    parts = [f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="The delay of each step against the reference">']
+    for v in range(lo, hi + 1, step):
+        parts.append(f'<line class="{"grid" if v else "zero"}" x1="{left}" x2="{width - 16}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
+                     f'<text class="tick" x="{left - 8}" y="{y(v) + 4:.1f}" text-anchor="end">{v:+d} ms</text>')
+    tick, t = _time_axis(total), 0.0
+    while t <= total + 1e-9:
+        parts.append(f'<text class="tick" x="{x(t):.1f}" y="{height - 8}" text-anchor="middle">{t:g} s</text>')
+        t += tick
+    parts.append('<polyline class="delay" points="' + " ".join(f"{x(t):.1f},{y(d):.1f}" for t, d, _ in points) + '"/>')
+    for t, d, label in points:
+        tip = f"{label}: {d:+.0f} ms, at {t:.3f} s of the reference"
+        parts.append(f'<circle class="delay" cx="{x(t):.1f}" cy="{y(d):.1f}" r="4"><title>{html.escape(tip)}</title></circle>')
+    return "".join(parts) + "</svg>"
+
+
+def sets_page(title, report, lines):
+    """The comparison of the sets as an HTML page."""
+    body = [f"<pre>{html.escape(chr(10).join(x[2:] for x in lines if not x.startswith('    ') and not x.rstrip().endswith(':')))}</pre>"]
+    if report["tracks"]:
+        body.append("<h2>Every set on one time axis</h2>"
+                    '<p class="muted">Real time, lined up at the first input. The small number is the set.</p>'
+                    + tracks(report["tracks"]))
+    for entry in report["sets"]:
+        chart = delay_chart(entry["points"])
+        body.append(f"<h2>{html.escape(entry['title'])} against the reference</h2>"
+                    + ('<p class="muted">How much later (up) or earlier (down) each step starts than in the reference. '
+                       "A straight slope is another speed; a jump is one step that differs.</p>" + chart if chart else "")
+                    + f"<pre>{html.escape(chr(10).join(entry['lines']))}</pre>")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)}</title>
+<style>
+{STYLE}</style></head><body>
+<h1>{html.escape(title)}</h1>
+<p class="muted">What the PC got in each set, against the reference: {html.escape(report["reference"] or "none")}.</p>
+<p class="legend"><span><i style="background:{BLUE}"></i>the reference</span>
+<span><i style="background:{ORANGE}"></i>the other sets</span></p>
 {"".join(body)}
 </body></html>
 """

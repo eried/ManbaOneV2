@@ -522,6 +522,98 @@ class Macros(unittest.TestCase):
         self.assertIn("No correction is needed", " ".join(right))
         self.assertIn("each one played the macro the tool put on it", " ".join(right))
 
+    def test_the_macro_timing_sets(self):
+        """macro_compare.compare_sets: a set starts with its first input; every set is lined up
+        against the reference set, whichever of the two holds more than the macro; it tells the
+        delay of each step, the speed and the steps that are missing; a dropped set stays out and
+        another set can be the reference."""
+        import tempfile
+        import macro_compare as mc
+        NONE = {"b": [], "lx": 0, "ly": 0, "rx": 0, "ry": 0, "lt": 0, "rt": 0}
+        ONE = [({"b": ["A"]}, 200), ({}, 100), ({"b": ["B"], "lt": 0.6}, 300), ({}, 100),
+               ({"lx": 0.7}, 250), ({}, 150), ({"rt": 1.0}, 200), ({}, 100), ({"b": ["X"], "ry": 1.0}, 120)]
+        PRESSED = ([({"b": ["Down"]}, 80), ({}, 200), ({"b": ["Start"]}, 90), ({}, 400)] + ONE
+                   + [({}, 500), ({"b": ["Start"]}, 70)])
+        FULL = {"lt": 1.0, "rt": 1.0, "lx": 1.0}
+        at = lambda speed, extra=0, macro=ONE: [({k: FULL.get(k, v) for k, v in s.items()}, ms * speed + extra)
+                                                for s, ms in macro]
+
+        def log(path, *sets, drop=(), reference=None):
+            rec, t = mc.Recorder(path, layout="sets"), [0]
+
+            def hold(state, ms):
+                for _ in range(round(ms)):
+                    rec.feed(t[0] / 1000, dict(NONE, **state))
+                    t[0] += 1
+            kept = []
+            for name, steps in sets:
+                hold({}, 700)
+                rec.arm()
+                hold({"lx": 0.05}, 50)                                  # a stick at rest is no input
+                self.assertTrue(rec.armed and rec.open is None)
+                for state, ms in steps:
+                    hold(state, ms)
+                hold({}, 900)
+                self.assertFalse(rec.armed)
+                kept.append(rec.close_set(name))
+            for n in drop:
+                rec.note("drop", kept[n]["from"])
+            if reference is not None:
+                rec.note("reference", kept[reference]["from"])
+            rec.stop()
+            return path
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            lost = [s for s in at(0.66, -14) if s[0].get("b") != ["B"]]
+            path = log(d / "a.jsonl", ("What I pressed", PRESSED), ("Replay 1", at(0.66, -14)), ("Replay 2", at(0.66, -13)),
+                       ("Replay 3", lost), ("Replay 4", [({"b": ["Y"]}, 100)]))
+            sets, ref = mc.load_sets(path)
+            self.assertEqual((len(sets), ref, sets[0]["from"], sets[0]["name"]), (5, 0, 0.75, "What I pressed"))
+            report, lines = mc.compare_sets(path)
+            text = " ".join(lines)
+            self.assertEqual((report["reference"], [e["n"] for e in report["sets"]]), ("Set 1 (What I pressed)", [2, 3, 4, 5]))
+            one, two, three, four = (e["numbers"] for e in report["sets"])
+            self.assertEqual((one["same"], two["same"], three["same"], four), (True, True, False, None))
+            self.assertTrue(abs(one["scale"] - 0.577) < 0.01 and abs(one["k"] - 0.66) < 0.01 and abs(one["c_ms"] + 14) < 1.5, one)
+            self.assertTrue(abs(one["delay_ms"] + 588) < 8 and one["delay_ms"] == one["delay_end_ms"], one)
+            points = report["sets"][0]["points"]                         # a point per step both have
+            self.assertEqual((len(points), points[0][:2], points[2][2]), (9, (0.0, 0.0), "B + LT"))
+            self.assertTrue(abs(points[2][0] - 0.3) < 0.002 and abs(points[2][1] + 130) < 4, points[2])
+            self.assertEqual((three["only_recording"], three["only_replay"]), (1, 0))
+            self.assertIn("Set 2 (Replay 1) against set 1:     The same inputs in the same order (5 inputs here).", text)
+            self.assertIn("58% of set 1 (1.73 x faster)", text)
+            self.assertIn("Only in set 1: B + LT (300 ms).", text)
+            self.assertIn("B + LT: LT 60% in set 1, 100% here", text)
+            self.assertIn("Nothing in this set looks like set 1.", text)
+            self.assertIn("The 3 other sets are within", text)
+            self.assertEqual([r[0] for r in report["tracks"]], [1, 2, 3, 4])
+            html = mc.sets_page("Macro timing test", report, lines)
+            self.assertEqual((html.count("<svg"), html.count("<h2>")), (4, 5))    # every set, and a delay chart each
+            # replays alone: the same speed, a few ms apart
+            report, lines = mc.compare_sets(log(d / "b.jsonl", ("Replay 1", at(1)), ("Replay 2", at(1, 2)), ("Replay 3", at(1))))
+            two, three = (e["numbers"] for e in report["sets"])
+            self.assertTrue(two["same"] and abs(two["scale"] - 1) < 0.02 and 10 < two["delay_ms"] < 20, two)
+            self.assertTrue(three["same"] and abs(three["delay_ms"]) < 2, three)
+            self.assertIn("(the same speed)", " ".join(lines))
+            self.assertTrue(12 < report["spread_ms"] < 24, report["spread_ms"])
+            # the reference is a replay and a later set holds the menu presses too
+            report, _ = mc.compare_sets(log(d / "c.jsonl", ("Replay 1", at(0.5)), ("What I pressed", PRESSED)))
+            got = report["sets"][0]["numbers"]
+            self.assertTrue(got["same"] and abs(got["scale"] - 2) < 0.02 and got["replayed"] == 5, got)
+            # a dropped set stays out, and another set is the reference
+            path = log(d / "d.jsonl", ("What I pressed", PRESSED), ("Replay 1", lost), ("Replay 2", at(0.66)),
+                       ("Replay 3", at(0.66, 1)), drop=(1,), reference=2)
+            sets, ref = mc.load_sets(path)
+            self.assertEqual(([s["name"] for s in sets], ref), (["What I pressed", "Replay 2", "Replay 3"], 1))
+            report, _ = mc.compare_sets(path)
+            self.assertEqual((report["reference"], [e["title"] for e in report["sets"]]),
+                             ("Set 2 (Replay 2)", ["Set 1 (What I pressed)", "Set 3 (Replay 3)"]))
+            self.assertTrue(all(e["numbers"]["same"] for e in report["sets"]))
+            report, lines = mc.compare_sets(log(d / "e.jsonl", ("Replay 1", at(1))))
+            self.assertEqual((report["sets"], report["tracks"]), ([], []))
+            self.assertIn("nothing to compare yet", " ".join(lines))
+
     def test_the_macro_record_test(self):
         """macro_record_test.py: each play of a macro is found in its recording by what is held and
         in which order, whatever its speed; menu presses and presses by hand stay out; it tells
