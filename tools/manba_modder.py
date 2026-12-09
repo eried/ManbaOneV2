@@ -836,9 +836,9 @@ def accept_files(win, handler):
         return False
 
 
-TIMING_HELP = ("Capture what the controller sends in sets and line them up: what you press while you record a "
-               "macro (needs Macro pass-through on the controller) against its replays, or replays against each "
-               "other. It shows the delay of every input, the speed and the inputs that differ.")
+TIMING_HELP = ("Capture what the controller sends in sets and line them up: a baseline first (presses by hand, a "
+               "macro while it is recorded, or a replay), then as many comparisons as you like. It shows how long "
+               "every input and every pause lasts in each set, when each input starts, and what differs.")
 
 
 def first_xinput():
@@ -849,11 +849,12 @@ def first_xinput():
 
 
 def timing_window(root, folder=None, find=first_xinput, show=None):
-    """The "Macro timing test" window. What the PC gets is captured in sets: Record waits for the
-    first input, a banner shows when it records, Stop ends the set. Compare lines every set up
-    against the reference set (the first unless another is chosen) and tells the delay of each
-    input, the speed and what differs (macro_compare.compare_sets). The log and a page with every
-    set on one time axis go to ``folder``; ``show(path)`` opens the page."""
+    """The "Macro timing test" window. What the PC gets is captured in sets: the first is the
+    baseline, the others are compared with it. Record waits for the first input, a status line
+    says when it records, Stop ends the set. Compare lines every set up against the baseline (the
+    first unless another is chosen), step by step: how long each input and pause lasts, when each
+    input starts, the speed and what differs (macro_compare.compare_sets). The log and the report
+    page go to ``folder``; ``show(path)`` opens the page."""
     import queue
     import time
     import tkinter as tk
@@ -875,44 +876,58 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     win.transient(root)
     f = ttk.Frame(win, padding=12)
     f.pack(fill="both", expand=True)
-    mode, hands = tk.StringVar(value="pressed"), tk.BooleanVar(value=False)
+    hands = tk.BooleanVar(value=False)
     events = queue.Queue()                           # from the logging thread: Tk is touched only here
-    state = {"rec": None, "log": None, "sets": [], "ref": 0, "count": 0, "replays": 0, "name": "", "shown": None,
-             "text": "intro", "timer": None}
+    state = {"rec": None, "log": None, "sets": [], "ref": 0, "count": 0, "shown": None, "text": "intro", "timer": None}
     QUIET = 3.0                                      # seconds without input that end a set by itself
-
-    ttk.Radiobutton(f, text="The controller has Macro pass-through: compare what I press with its replays",
-                    variable=mode, value="pressed", command=lambda: update()).pack(anchor="w")
-    ttk.Radiobutton(f, text="It has not: compare replays with each other",
-                    variable=mode, value="replays", command=lambda: update()).pack(anchor="w")
-    banner = tk.Label(f, font=("Segoe UI", 13, "bold"), anchor="w", padx=12, pady=8)
-    banner.pack(fill="x", pady=(10, 6))
-    guide = ttk.Label(f, justify="left")
-    guide.pack(anchor="w")
     face = tkfont.nametofont("TkDefaultFont")
+    bold = face.copy()
+    bold.configure(weight="bold")
     unit = face.measure("0")                         # sizes follow the font, so the screen's scaling too
+
+    steps = ttk.Frame(f)                             # where the test is: 1 baseline, 2 comparisons, 3 compare
+    steps.pack(anchor="w")
+    stage = []
+    for n, title in enumerate(("1  Baseline", "2  Comparisons", "3  Compare")):
+        if n:
+            ttk.Label(steps, text="  ›  ", foreground="#8a8a8a").pack(side="left")
+        stage.append(ttk.Label(steps, text=title))
+        stage[-1].pack(side="left")
+    status = ttk.Frame(f)
+    status.pack(anchor="w", pady=(8, 2))
+    dot = tk.Label(status, text="●", font=(face.actual("family"), face.actual("size") + 3))
+    dot.pack(side="left")
+    said = ttk.Label(status, font=bold)
+    said.pack(side="left", padx=(6, 0))
+    lines = ttk.Frame(f, height=2 * face.metrics("linespace") + 8)    # two lines, so nothing moves when it wraps
+    lines.pack(fill="x")
+    lines.pack_propagate(False)
+    guide = ttk.Label(lines, justify="left", anchor="nw")
+    guide.pack(fill="both", expand=True)
     ttk.Style(win).configure("Sets.Treeview", rowheight=face.metrics("linespace") + 6)
     tree = ttk.Treeview(f, columns=("set", "what", "length", "inputs", "result"), show="headings", height=5,
                         selectmode="browse", style="Sets.Treeview")
-    for column, title, width, anchor in (("set", "Set", 5, "center"), ("what", "What", 20, "w"),
+    for column, title, width, anchor in (("set", "Set", 5, "center"), ("what", "What", 14, "w"),
                                          ("length", "Length", 10, "e"), ("inputs", "Inputs", 9, "e"),
-                                         ("result", "Against the reference", 60, "w")):
+                                         ("result", "Against the baseline", 66, "w")):
         tree.heading(column, text=title, anchor=anchor)
         tree.column(column, width=width * unit, anchor=anchor, stretch=column == "result")
     tree.pack(fill="x", pady=(8, 4))
     box = ttk.Frame(f)
     box.pack(fill="both", expand=True, pady=(4, 4))
-    text = tk.Text(box, width=100, height=14, wrap="none", font=("Consolas", 9), state="disabled")
+    text = tk.Text(box, width=104, height=16, wrap="none", font=("Consolas", 9), state="disabled")
     bar = ttk.Scrollbar(box, orient="vertical", command=text.yview)
-    text.configure(yscrollcommand=bar.set)
+    across = ttk.Scrollbar(f, orient="horizontal", command=text.xview)
+    text.configure(yscrollcommand=bar.set, xscrollcommand=across.set)
     text.pack(side="left", fill="both", expand=True)
     bar.pack(side="right", fill="y")
+    across.pack(fill="x")
     win.update_idletasks()
     guide.configure(wraplength=text.winfo_reqwidth())        # as wide as the list below it
     now = ttk.Label(f, font=("Consolas", 9))
     now.pack(anchor="w")
-    ttk.Checkbutton(f, text=f"Hands on the controller: a replay ends by itself {QUIET:g} s after its last input, and the "
-                    "next set waits for your first input", variable=hands).pack(anchor="w", pady=(6, 0))
+    ttk.Checkbutton(f, text=f"Hands on the controller: after the baseline, a set ends by itself {QUIET:g} s after its last "
+                    "input and the next one waits for your first input", variable=hands).pack(anchor="w", pady=(6, 0))
     row = ttk.Frame(f)
     row.pack(fill="x", pady=(8, 0))
 
@@ -928,82 +943,83 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
         rec = state["rec"]
         return "recording" if rec.open is not None else "armed" if rec.armed else "idle"
 
-    def next_name():
-        return "What I pressed" if mode.get() == "pressed" and not state["sets"] else f"Replay {state['replays'] + 1}"
-
     def begin():
         """A new test: a new log, no sets."""
         if state["rec"] is not None:
             state["rec"].stop()
         folder.mkdir(parents=True, exist_ok=True)
-        state.update(log=folder / f"take_{time.strftime('%Y%m%d_%H%M%S')}.jsonl", sets=[], ref=0, replays=0, shown=None, text="intro")
+        state.update(log=folder / f"take_{time.strftime('%Y%m%d_%H%M%S')}.jsonl", sets=[], ref=0, shown=None, text="intro")
         state["rec"] = macro_compare.Recorder(state["log"], note="Macro timing test", layout="sets",
                                               on_step=lambda t, key: events.put(("step", t, key)),
                                               on_state=lambda t, s: events.put(("state", s)))
         state["rec"].start(pad)
-        write("While a set is recorded, every change the PC gets is listed here.", clear=True)
+        write("While a set is recorded, every change the PC gets is listed here.\n"
+              "After Compare, the report is here and in the browser.", clear=True)
         fill()
         update()
 
     def fill():
         tree.delete(*tree.get_children())
         for n, s in enumerate(state["sets"]):
-            tree.insert("", "end", iid=str(n), values=(n + 1, s["name"], f"{s['length']:.2f} s", s["inputs"],
-                                                       "the reference" if n == state["ref"] else s.get("result", "")))
+            base = n == state["ref"]
+            tree.insert("", "end", iid=str(n), values=(n + 1, "Baseline" if base else "Comparison", f"{s['length']:.2f} s",
+                                                       s["inputs"], "  " + s.get("result", "")))
 
     def update():
-        """The banner, the guide and the buttons for where the test is."""
+        """The steps, the status line, the guide and the buttons for where the test is."""
         now_phase, n = phase(), len(state["sets"]) + 1
         rec = state["rec"]
+        what = "the baseline" if n == 1 else f"set {n} (a comparison)"
         if now_phase == "idle":
-            state["name"] = next_name()
-            banner.configure(text=f"Not recording.  Next: set {n} ({state['name']})", bg="#e4e4e4", fg="#333333")
+            dot.configure(fg="#9a9a9a")
+            said.configure(text=f"Not recording. Next: {what}.")
         elif now_phase == "armed":
-            banner.configure(text=f"Ready: set {n} ({state['name']}) starts with your first input", bg="#f2c037", fg="#222222")
+            dot.configure(fg="#d99a00")
+            said.configure(text=f"Waiting: {what} starts with your first input.")
         else:
-            dot = "\u25cf" if int(time.perf_counter() * 2) % 2 else "\u25cb"
-            banner.configure(text=f"{dot} RECORDING set {n} ({state['name']})    {rec.t - rec.open:5.1f} s    "
-                             f"{state['count']} inputs", bg="#c62828", fg="#ffffff")
-        shown = (now_phase, n, state["name"], hands.get(), bool(tree.selection()))
+            dot.configure(fg="#c62828" if int(time.perf_counter() * 2) % 2 else "#e8a3a3")
+            said.configure(text=f"Recording {what}:  {rec.t - rec.open:.1f} s,  {state['count']} inputs")
+        shown = (now_phase, n, hands.get(), bool(tree.selection()), state["text"])
         if shown != state["shown"]:
             state["shown"] = shown
-            pressed = state["name"] == "What I pressed"
-            do = ("on the controller open the menu, record a macro on a back button, save it and close the menu. "
-                  "Long holds and pauses show the timing best." if pressed else
-                  "press the back button with the macro once and wait until it has finished.")
-            end = (f"The set ends by itself {QUIET:g} s after the last input." if hands.get() and not pressed else
+            at = 2 if state["text"] == "report" and now_phase == "idle" else 0 if n == 1 else 1
+            for k, label in enumerate(stage):
+                label.configure(font=bold if k == at else face, foreground="" if k == at else "#8a8a8a")
+            do = ("do on the controller what the other sets will be compared with: press the inputs by hand, record a "
+                  "macro on a back button, or play a macro. Long holds and pauses show the timing best." if n == 1 else
+                  "play the macro once (or repeat the inputs) and wait until it has finished.")
+            end = (f"The set ends by itself {QUIET:g} s after the last input." if hands.get() and n > 1 else
                    "Then click Stop.")
-            more = " Or click Compare." if len(state["sets"]) > 1 else ""
+            more = " Or click Compare." if n > 2 else ""
             guide.configure(text={
-                "idle": f"Prepare for set {n}, {'what you press' if pressed else 'a replay'}: click Record, then {do} "
-                        + ("Set 1 is the reference the other sets are compared with." if n == 1 else
-                           "Record as many replays as you like, then click Compare."),
+                "idle": f"Click Record, then {do} "
+                        + ("" if n == 1 else "Record as many sets as you like, then click Compare."),
                 "armed": f"Nothing is recorded yet. Go ahead: {do}{more}",
-                "recording": f"Recording. {do[0].upper() + do[1:]} {end}",
+                "recording": f"{do[0].upper() + do[1:]} {end}",
             }[now_phase])
-            main.configure(text={"idle": f"Record set {n}", "armed": "Cancel", "recording": "Stop"}[now_phase])
+            main.configure(text={"idle": "Record baseline" if n == 1 else f"Record set {n}", "armed": "Cancel",
+                                 "recording": "Stop"}[now_phase])
             idle = now_phase == "idle"
-            compare.configure(state="normal" if now_phase != "recording" and len(state["sets"]) > 1 else "disabled")
+            compare.configure(state="normal" if now_phase != "recording" and n > 2 else "disabled")
             for button in (drop, refer):
                 button.configure(state="normal" if idle and tree.selection() else "disabled")
             again.configure(state="normal" if idle and state["sets"] else "disabled")
 
     def stop_set():
         rec = state["rec"]
-        s = rec.close_set(state["name"])
+        s = rec.close_set("")
         s.update(inputs=state["count"], length=max(rec.moved - s["from"], 0.0))
-        state["replays"] += s["name"].startswith("Replay")
         state["sets"].append(s)
-        write(f"--- set {len(state['sets'])} saved: {s['name']}, {s['inputs']} inputs in {s['length']:.2f} s ---")
+        write(f"--- set {len(state['sets'])} saved: {s['inputs']} inputs in {s['length']:.2f} s ---")
         fill()
         if hands.get():
             arm()
         update()
 
     def arm():
-        state.update(count=0, name=next_name())
-        write(f"--- set {len(state['sets']) + 1} ({state['name']}): waiting for the first input ---",
-              clear=state["text"] != "log")          # over the introduction or the last comparison
+        state["count"] = 0
+        write(f"--- set {len(state['sets']) + 1}: waiting for the first input ---",
+              clear=state["text"] != "log")          # over the introduction or the last report
         state["text"] = "log"
         state["rec"].arm()
 
@@ -1032,7 +1048,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
         fill()
         update()
 
-    def set_reference():
+    def set_baseline():
         n = selected()
         if n is None:
             return
@@ -1051,12 +1067,15 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
         page.write_text(macro_compare.sets_page("Macro timing test", report, lines), encoding="utf-8")
         write("\n".join(lines) + f"\n\nSaved: {page}", clear=True)
         text.see("1.0")
+        if report["baseline"]:                       # the part of it the other sets play
+            state["sets"][state["ref"]]["result"] = (f"compared: {report['baseline']['inputs']} inputs in "
+                                                     f"{report['baseline']['seconds']:.2f} s")
         for entry in report["sets"]:
             numbers = entry["numbers"]
             state["sets"][entry["n"] - 1]["result"] = (
                 "nothing alike" if numbers is None else
                 f"{'the same inputs' if numbers['same'] else 'OTHER inputs'}, {numbers['scale']:.0%} of the length, "
-                f"up to {numbers['delay_ms']:+.0f} ms")
+                f"a step starts up to {abs(numbers['delay_ms']):.0f} ms {'later' if numbers['delay_ms'] > 0 else 'earlier'}")
         fill()
         update()
         if report["tracks"]:
@@ -1071,12 +1090,12 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
                 event = events.get_nowait()
                 if event[0] == "step" and rec.open is not None and event[1] >= rec.open - 1e-5:
                     state["count"] += bool(event[2])
-                    write(f"  {max(event[1] - rec.open, 0.0):8.3f}  {pad_logger.describe(event[2])}")
+                    write(f"  {max(event[1] - rec.open, 0.0):8.3f}  {macro_compare.plain(event[2])}")
                 elif event[0] == "state":
                     now.configure(text=macro_compare.now_line(event[1]).strip())
         except queue.Empty:
             pass
-        if (rec.open is not None and hands.get() and state["name"] != "What I pressed" and not rec.loose
+        if (rec.open is not None and hands.get() and state["sets"] and not rec.loose
                 and rec.t - max(rec.moved, rec.open) > QUIET):
             stop_set()
         update()
@@ -1095,7 +1114,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     compare.pack(side="left", padx=(6, 0))
     drop = ttk.Button(row, text="Delete set", command=drop_set, width=12)
     drop.pack(side="left", padx=(18, 0))
-    refer = ttk.Button(row, text="Use as reference", command=set_reference, width=17)
+    refer = ttk.Button(row, text="Use as baseline", command=set_baseline, width=16)
     refer.pack(side="left", padx=(6, 0))
     again = ttk.Button(row, text="New test", command=lambda: begin(), width=10)
     again.pack(side="left", padx=(6, 0))

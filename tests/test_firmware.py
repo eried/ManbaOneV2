@@ -589,7 +589,26 @@ class Macros(unittest.TestCase):
             self.assertIn("The 3 other sets are within", text)
             self.assertEqual([r[0] for r in report["tracks"]], [1, 2, 3, 4])
             html = mc.sets_page("Macro timing test", report, lines)
-            self.assertEqual((html.count("<svg"), html.count("<h2>")), (4, 5))    # every set, and a delay chart each
+            self.assertEqual((html.count("<svg"), html.count("<h2>"), html.count("<table")), (4, 7, 3))
+            # every step and pause of every set lined up with the baseline's, in the report and on the page
+            self.assertEqual(report["baseline"], {"n": 1, "inputs": 5, "seconds": report["baseline"]["seconds"]})
+            table = report["table"]
+            self.assertEqual((table["ref"], [n for n, _ in table["sets"]], len(table["rows"])), (1, [2, 3, 4], 9))
+            held = lambda row, n: round(row["cells"][n].length * 1000) if n in row["cells"] else None
+            self.assertEqual([(mc.plain(r["key"]), round(r["step"].length * 1000), held(r, 2), held(r, 4)) for r in table["rows"][:4]],
+                             [("A", 200, 118, 118), ("(nothing)", 100, 52, None), ("B + LT", 300, 184, None),
+                              ("(nothing)", 100, 52, 104)])
+            self.assertEqual(mc.plain(("X", "R:U", "L:DL")), "X + right stick up + left stick down-left")
+            self.assertIn("     2  B + LT                         300      184 (-116)       185 (-115)         -", lines)
+            self.assertIn("        pause                          100       52 (-48)         53 (-47)       none", lines)
+            self.assertIn("     5  X + right stick up            1400      812 (-588)       820 (-580)       628 (-772)", lines)
+            self.assertIn('<td class="miss">missing</td>', html)
+            extra = at(0.66, -14)
+            extra[4:4] = [({"b": ["Y"]}, 40), ({}, 30)]                   # a step the baseline lacks gets its own row
+            report, lines = mc.compare_sets(log(d / "x.jsonl", ("", ONE), ("", extra), ("", extra)))
+            row = next(r for r in report["table"]["rows"] if r["key"] == ("Y",))
+            self.assertEqual((row["step"], sorted(row["cells"])), (None, [2, 3]))
+            self.assertIn("     +  Y                                -       40 (extra)       40 (extra)", lines)
             # replays alone: the same speed, a few ms apart
             report, lines = mc.compare_sets(log(d / "b.jsonl", ("Replay 1", at(1)), ("Replay 2", at(1, 2)), ("Replay 3", at(1))))
             two, three = (e["numbers"] for e in report["sets"])

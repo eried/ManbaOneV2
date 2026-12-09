@@ -7,9 +7,10 @@ macro_record_test.py and by the tool's "Macro timing test" window. Needs only pa
 
 A log is pad_logger's, in pairs: a mark after each recording and a mark after its plays.
 
-The tool's window works in sets instead: each set is one capture (what was pressed while the
-macro was recorded, or one replay) noted in the log as a "set" line, and ``compare_sets`` lines
-every set up against a reference set: the same inputs, the delay of each, the speed.
+The tool's window works in sets instead: each set is one capture (presses by hand, what was
+pressed while a macro was recorded, or a replay) noted in the log as a "set" line, and
+``compare_sets`` lines every set up against the baseline set, step by step: how long each input
+and each pause lasts in every set, when each input starts, the speed.
 """
 
 import datetime
@@ -92,7 +93,8 @@ class Recorder:
         return rec
 
     def note(self, kind, start):
-        """Note about the set that starts at ``start``: "drop" (leave it out) or "reference"."""
+        """Note about the set that starts at ``start``: "drop" (leave it out) or "reference" (it is
+        the baseline the others are compared with)."""
         self.write({"type": kind, "from": start})
 
     def stop(self):
@@ -406,6 +408,14 @@ svg text.sub{{fill:var(--muted);font-size:9px}}
 rect.rec{{fill:{BLUE}}} rect.rep{{fill:{ORANGE}}} rect.fit{{fill:{ORANGE};fill-opacity:.3;stroke:{ORANGE};stroke-width:1}}
 polyline.delay{{fill:none;stroke:{ORANGE};stroke-width:2}} circle.delay{{fill:{ORANGE};stroke:var(--bg);stroke-width:2}}
 pre{{font:12px/1.45 ui-monospace,Consolas,monospace;overflow-x:auto;border-top:1px solid var(--rule);padding-top:8px}}
+.scroll{{overflow-x:auto}} table{{border-collapse:collapse;margin:8px 0;font-variant-numeric:tabular-nums}}
+th,td{{padding:3px 22px 3px 0;text-align:right;border-bottom:1px solid var(--rule);white-space:nowrap}}
+th:nth-child(-n+2),td:nth-child(-n+2),th:last-child,td:last-child{{text-align:left}}
+table.steps th:last-child,table.steps td:last-child{{text-align:right}}
+th{{font-weight:600}} th small,td small{{color:var(--muted);font-weight:400;margin-left:4px}}
+td small{{display:inline-block;min-width:3.2em;text-align:right}}
+tr.pause td{{color:var(--muted)}} tr.sum td{{font-weight:600;border-bottom:0}} td.miss{{color:#c62828;font-weight:600}}
+@media (prefers-color-scheme:dark){{td.miss{{color:#ff8a80}}}}
 """
 
 
@@ -484,7 +494,7 @@ def one_set(ref, other, ra, rb, ref_name):
     out, rows, only_a, only_b, differ = play_numbers(ref, other, ra, rb)
     both = [(ra[i], rb[j]) for i, j in rows if i is not None and j is not None]
     oa, ob = (both[0][0].start, both[0][1].start) if both else (ra[0].start, rb[0].start)
-    points = [(sa.start - oa, ((sb.start - ob) - (sa.start - oa)) * 1000, pad_logger.describe(sa.key)) for sa, sb in both]
+    points = [(sa.start - oa, ((sb.start - ob) - (sa.start - oa)) * 1000, plain(sa.key)) for sa, sb in both]
     worst = max((d for _, d, _ in points), key=abs, default=0.0)
     span_a, scale = ra[-1].end - ra[0].start, out["scale"]
     out.update(reference_s=span_a, delay_ms=worst, delay_end_ms=points[-1][1] if points else 0.0,
@@ -510,61 +520,182 @@ def one_set(ref, other, ra, rb, ref_name):
         lines += [f"  {step}: {LEVEL_NAMES[name]} {x:.0%} in {ref_name}, {y:.0%} here" for step, name, x, y in differ[:8]]
         if len(differ) > 8:
             lines.append(f"  and {len(differ) - 8} more.")
-    lines.append(f"  {ref_name + ' at':>11}    here at      delay   held there   held here   input")
-    for i, j in rows:
-        sa, sb = (ra[i] if i is not None else None), (rb[j] if j is not None else None)
-        lines.append(f"  {f'{sa.start - oa:9.3f} s' if sa else '-':>11} {f'{sb.start - ob:8.3f} s' if sb else '-':>10} "
-                     f"{f'{((sb.start - ob) - (sa.start - oa)) * 1000:+7.0f} ms' if sa and sb else '-':>10} "
-                     f"{f'{sa.length * 1000:7.0f} ms' if sa else '-':>12} {f'{sb.length * 1000:7.0f} ms' if sb else '-':>11}   "
-                     f"{pad_logger.describe((sa or sb).key)}")
     return out, lines, points
 
 
+def lined_up(master, others):
+    """Every set's steps against the baseline's ``master`` steps, row by row:
+    [{"key", "step": the baseline's step or None, "cells": {set number: its step}}], pauses too.
+    ``others``: (set number, steps). A step the baseline lacks gets a row of its own after the
+    baseline step before it; sets that have the same extra step share the row."""
+    cells, extra = [{} for _ in master], {}
+    for n, steps in others:
+        at = -1
+        for i, j in pad_logger.match_steps(master, steps):
+            if i is not None:
+                at = i
+                if j is not None:
+                    cells[i][n] = steps[j]
+            else:
+                rows = extra.setdefault(at, [])
+                row = next((r for r in rows if r["key"] == steps[j].key and n not in r["cells"]), None)
+                if row is None:
+                    rows.append(row := {"key": steps[j].key, "step": None, "cells": {}})
+                row["cells"][n] = steps[j]
+    rows = list(extra.get(-1, []))
+    for i, step in enumerate(master):
+        rows += [{"key": step.key, "step": step, "cells": cells[i]}] + extra.get(i, [])
+    return rows
+
+
+WAYS = {"U": "up", "D": "down", "L": "left", "R": "right"}
+
+
+def plain(key):
+    """What a step holds, in words: ("B", "L:UR") is "B + left stick up-right"."""
+    stick = lambda label: (f"{'left' if label[0] == 'L' else 'right'} stick " + "-".join(WAYS.get(c, c) for c in label[2:])
+                           if label[1:2] == ":" else label)
+    return " + ".join(stick(label) for label in key) if key else "(nothing)"
+
+
+def _table_rows(table):
+    """The rows of the lined-up table with what to call them: (number of the input or '', its
+    name or 'pause', the baseline's step or None, {set number: step})."""
+    out, count = [], 0
+    for row in table["rows"]:
+        count += bool(row["key"] and row["step"])    # the baseline's inputs are numbered
+        out.append(("" if not row["key"] else str(count) if row["step"] else "+", plain(row["key"]) if row["key"] else "pause",
+                    row["step"], row["cells"]))
+    return out
+
+
+def table_lines(table):
+    """The lined-up table as text: how long every input and pause lasts in each set, and when each
+    input starts, both with the difference from the baseline in brackets."""
+    ref, origin = table["ref"], dict(table["sets"])
+    others, rows = list(origin), _table_rows(table)
+    head = (f"    {'#':>2}  {'input':<26}{f'set {ref}':>8}" + "".join(f"{f'set {n}':>9}{'':8}" for n in others)).rstrip()
+    cell = lambda value, note="": f"{value:>9} {note:<7}"
+    out = ["", f"  How long each input and each pause lasts, in ms (in brackets: against set {ref}):", head]
+    for number, label, step, cells in rows:
+        line = f"    {number:>2}  {label[:25]:<26}{f'{step.length * 1000:.0f}' if step else '-':>8}"
+        for n in others:
+            s = cells.get(n)
+            line += (cell("-" if step is None or step.key else "none") if s is None else
+                     cell(f"{s.length * 1000:.0f}", f"({(s.length - step.length) * 1000:+.0f})" if step else "(extra)"))
+        out.append(line.rstrip())
+    out.append((f"    {'':>2}  {'the whole of it':<26}{table['span'] * 1000:>8.0f}"
+                + "".join(cell(f"{table['spans'][n] * 1000:.0f}", f"({table['spans'][n] / table['span']:.0%})")
+                          for n in others)).rstrip())
+    out += ["", f"  When each input starts, in ms after the first (in brackets: later + or earlier - than in set {ref}):", head]
+    for number, label, step, cells in rows:
+        if not number:
+            continue
+        at = (step.start - table["origin"]) * 1000 if step else None
+        line = f"    {number:>2}  {label[:25]:<26}{f'{at:.0f}' if step else '-':>8}"
+        for n in others:
+            s = cells.get(n)
+            here = (s.start - origin[n]) * 1000 if s else None
+            line += cell("-") if s is None else cell(f"{here:.0f}", f"({here - at:+.0f})" if step else "(extra)")
+        out.append(line.rstrip())
+    return out + [""]
+
+
+def table_html(table, starts=False):
+    """The lined-up table as an HTML table: the lengths of every input and pause, or (``starts``)
+    when each input starts."""
+    ref, origin = table["ref"], dict(table["sets"])
+    others = list(origin)
+    small = lambda text: f" <small>{html.escape(text)}</small>"
+    out = ['<div class="scroll"><table class="steps"><tr><th>#</th><th>Input</th>', f"<th>Set {ref}<small> baseline</small></th>",
+           "".join(f"<th>Set {n}</th>" for n in others), "</tr>"]
+    for number, label, step, cells in _table_rows(table):
+        if starts and not number:
+            continue
+        at = (step.start - table["origin"]) * 1000 if step else None
+        base = "-" if step is None else f"{at:.0f}" if starts else f"{step.length * 1000:.0f}"
+        out.append(f'<tr{"" if number else " class=pause"}><td>{number}</td><td>{html.escape(label)}</td><td>{base}</td>')
+        for n in others:
+            s = cells.get(n)
+            if s is None:
+                out.append("<td></td>" if step is None else '<td class="miss">missing</td>' if step.key else "<td>none</td>")
+            elif starts:
+                here = (s.start - origin[n]) * 1000
+                out.append(f"<td>{here:.0f}{small(f'{here - at:+.0f}' if step else 'extra')}</td>")
+            else:
+                out.append(f"<td>{s.length * 1000:.0f}"
+                           f"{small(f'{(s.length - step.length) * 1000:+.0f}' if step else 'extra')}</td>")
+        out.append("</tr>")
+    if not starts:
+        span, spans = table["span"], table["spans"]
+        out.append(f'<tr class="sum"><td></td><td>The whole of it</td><td>{span * 1000:.0f}</td>'
+                   + "".join(f"<td>{spans[n] * 1000:.0f}{small(format(spans[n] / span, '.0%'))}</td>" for n in others)
+                   + "</tr>")
+    return "".join(out) + "</table></div>"
+
+
 def compare_sets(log):
-    """Line every set of a log up against its reference set: (report, lines). The report has the
-    reference's title, per other set {"n", "title", "numbers" (None when nothing fits), "lines",
-    "points"}, and the rows of the picture with every set on one time axis."""
+    """Line every set of a log up against its baseline set: (report, lines). The report has the
+    baseline's title ("reference") and numbers ("baseline"), per other set {"n", "title",
+    "numbers" (None when nothing fits), "lines", "points"}, the rows of the picture with every
+    set on one time axis ("tracks") and the steps of all sets lined up ("table")."""
     _, states, _, _ = pad_logger.load_log(log)
     sets, ref_n = load_sets(log)
     take = lambda s: SimpleNamespace(states=states, window=(s["from"], s["to"]))
     title = lambda n: f"Set {n + 1}" + (f" ({sets[n]['name']})" if sets[n].get("name") else "")
-    report = {"reference": None, "sets": [], "tracks": [], "spread_ms": None}
+    report = {"reference": None, "baseline": None, "sets": [], "tracks": [], "spread_ms": None, "table": None}
     if len(sets) < 2:
-        return report, ["  Record two sets or more: there is nothing to compare yet."]
+        return report, ["  Record a baseline and one more set: there is nothing to compare yet."]
     ref, ref_name = take(sets[ref_n]), f"set {ref_n + 1}"
-    ref_steps = steps_of(ref, options())
     report["reference"] = title(ref_n)
-    if not ref_steps:
-        return report, [f"  {title(ref_n)} is the reference and the PC got nothing in it. Without Macro pass-through "
-                        "nothing is sent while the controller's menu is open: use a replay as the reference."]
-    lines = [f"  {title(ref_n)} is the reference: {sum(1 for s in ref_steps if s.key)} inputs in "
-             f"{ref_steps[-1].end - ref_steps[0].start:.2f} s."]
+    if not steps_of(ref, options()):
+        return report, [f"  {title(ref_n)} is the baseline and the PC got nothing in it. Without Macro pass-through "
+                        "nothing is sent while the controller's menu is open: use another set as the baseline."]
+    found = {n: same_macro(ref, take(s)) for n, s in enumerate(sets) if n != ref_n}
+    # the baseline's part that the sets play: the one most sets agree on, the longest of those
+    runs = [f[0] for f in found.values() if f]
+    span = lambda run: (round(run[0].start, 3), round(run[-1].end, 3))
+    master = max(runs, key=lambda run: (sum(span(r) == span(run) for r in runs), len(run)), default=None)
+    fitted = []
     for n, s in enumerate(sets):
         if n == ref_n:
             continue
         other = take(s)
         entry = {"n": n + 1, "title": title(n), "numbers": None, "lines": [], "points": []}
         steps = steps_of(other, options())
-        found = same_macro(ref, other)
         if not steps:
             entry["lines"] = ["The PC got nothing in this set."]
-        elif found is None:
+        elif found[n] is None:
             entry["lines"] = ([f"Nothing in this set looks like {ref_name}. What it holds:"]
                               + [f"  {x.length * 1000:7.1f} ms  {pad_logger.describe(x.key)}" for x in steps])
         else:
-            ra, rb, plays = found
-            entry["numbers"], entry["lines"], entry["points"] = one_set(ref, other, ra, rb, ref_name)
+            _, rb, plays = found[n]
+            entry["numbers"], entry["lines"], entry["points"] = one_set(ref, other, master, rb, ref_name)
             if plays > 1:
                 entry["lines"].insert(0, f"This set holds {plays} plays and the first is compared: record one play in a set.")
-            if not report["tracks"]:
-                report["tracks"].append((ref_n + 1, ra, 0.0, True))
-            report["tracks"].append((n + 1, rb, rb[0].start - entry["numbers"]["origin"], False))
+            fitted.append((n + 1, rb, entry["numbers"]["origin"]))
         report["sets"].append(entry)
-        lines += [f"  {title(n)} against {ref_name}:"] + ["    " + x for x in entry["lines"]]
+    lines = []
+    if master:
+        length = master[-1].end - master[0].start
+        report["baseline"] = {"n": ref_n + 1, "inputs": sum(1 for s in master if s.key), "seconds": length}
+        report["tracks"] = [(ref_n + 1, master, 0.0, True)] + [(n, rb, rb[0].start - at, False) for n, rb, at in fitted]
+        report["table"] = {"ref": ref_n + 1, "origin": master[0].start, "span": length,
+                           "sets": [(n, at) for n, _, at in fitted],
+                           "spans": {n: rb[-1].end - rb[0].start for n, rb, _ in fitted},
+                           "rows": lined_up(master, [(n, rb) for n, rb, _ in fitted])}
+        lines.append(f"  {title(ref_n)} is the baseline: {report['baseline']['inputs']} inputs in {length:.2f} s.")
+    else:
+        lines.append(f"  {title(ref_n)} is the baseline. No other set holds the same inputs.")
     spans = [e["numbers"]["replayed_s"] for e in report["sets"] if e["numbers"]]
     if len(spans) > 1:
         report["spread_ms"] = (max(spans) - min(spans)) * 1000
-        lines.insert(1, f"  The {len(spans)} other sets are within {report['spread_ms']:.0f} ms of each other in length.")
+        lines.append(f"  The {len(spans)} other sets are within {report['spread_ms']:.0f} ms of each other in length.")
+    report["head"] = [x[2:] for x in lines]
+    if report["table"]:
+        lines += table_lines(report["table"])
+    for entry in report["sets"]:
+        lines += [f"  {entry['title']} against {ref_name}:"] + ["    " + x for x in entry["lines"]]
     return report, lines
 
 
@@ -583,7 +714,7 @@ def tracks(rows):
             lanes += [label for label in s.key if label not in lanes]
     start = min(0.0, min(at for _, _, at, _ in rows))
     total = max(max(at + steps[-1].end - steps[0].start for _, steps, at, _ in rows), start + 0.001)
-    left, width, sub, top = 110, 1000, 11, 22
+    left, width, sub, top = 150, 1000, 11, 22
     lane = sub * len(rows) + 9
     x = lambda t: left + (t - start) / (total - start) * (width - left - 16)
     height = top + lane * len(lanes) + 30
@@ -595,13 +726,13 @@ def tracks(rows):
         t += tick
     for n, label in enumerate(lanes):
         y = top + n * lane
-        parts.append(f'<text x="{left - 26}" y="{y + (lane - 9) / 2 + 4:.1f}" text-anchor="end">{html.escape(label)}</text>')
+        parts.append(f'<text x="{left - 26}" y="{y + (lane - 9) / 2 + 4:.1f}" text-anchor="end">{html.escape(plain((label,)))}</text>')
         for k, (number, steps, at, is_ref) in enumerate(rows):
             parts.append(f'<text class="sub" x="{left - 8}" y="{y + k * sub + 8}" text-anchor="end">{number}</text>')
             for s in steps:
                 if label in s.key:
                     a0, a1 = at + s.start - steps[0].start, at + s.end - steps[0].start
-                    tip = f"Set {number}, {label}: {s.length * 1000:.0f} ms from {a0:.3f} s"
+                    tip = f"Set {number}, {plain((label,))}: {s.length * 1000:.0f} ms from {a0:.3f} s"
                     parts.append(f'<rect class="{"rec" if is_ref else "rep"}" x="{x(a0):.1f}" y="{y + k * sub}" '
                                  f'width="{max(x(a1) - x(a0), 1.5):.1f}" height="8" rx="2"><title>{html.escape(tip)}</title></rect>')
     return "".join(parts) + "</svg>"
@@ -636,17 +767,51 @@ def delay_chart(points):
     return "".join(parts) + "</svg>"
 
 
+def summary_html(report):
+    """One row per set: its inputs, its length and how it compares with the baseline."""
+    base = report["baseline"]
+    out = ['<div class="scroll"><table><tr><th>Set</th><th>Inputs</th><th>Length</th><th>Of the baseline</th>'
+           "<th>Largest delay</th><th>Step lengths</th><th>Against the baseline</th></tr>"]
+    if base:
+        out.append(f"<tr><td>{html.escape(report['reference'])}</td><td>{base['inputs']}</td>"
+                   f"<td>{base['seconds']:.3f} s</td><td></td><td></td><td></td><td>the baseline</td></tr>")
+    for entry in report["sets"]:
+        x = entry["numbers"]
+        if x is None:
+            out.append(f'<tr><td>{html.escape(entry["title"])}</td><td></td><td></td><td></td><td></td><td></td>'
+                       '<td class="miss">nothing alike</td></tr>')
+            continue
+        differ = x["only_recording"] + x["only_replay"]
+        out.append(f"<tr><td>{html.escape(entry['title'])}</td><td>{x['replayed']}</td><td>{x['replayed_s']:.3f} s</td>"
+                   f"<td>{x['scale']:.0%}</td><td>{x['delay_ms']:+.0f} ms</td><td>{x['k']:.2f} x {x['c_ms']:+.0f} ms</td>"
+                   + ("<td>the same inputs</td>" if x["same"] else f'<td class="miss">{differ} input(s) differ</td>') + "</tr>")
+    return "".join(out) + "</table></div>"
+
+
 def sets_page(title, report, lines):
     """The comparison of the sets as an HTML page."""
-    body = [f"<pre>{html.escape(chr(10).join(x[2:] for x in lines if not x.startswith('    ') and not x.rstrip().endswith(':')))}</pre>"]
+    body = []
+    if report.get("head"):
+        body.append("".join(f"<p>{html.escape(x)}</p>" for x in report["head"]) + summary_html(report))
+    else:
+        body.append(f"<pre>{html.escape(chr(10).join(x[2:] for x in lines))}</pre>")
+    if report["table"]:
+        body.append("<h2>How long each input and each pause lasts</h2>"
+                    '<p class="muted">In ms, every set lined up with the baseline step by step. The small number is the '
+                    "difference from the baseline.</p>" + table_html(report["table"])
+                    + "<h2>When each input starts</h2>"
+                    '<p class="muted">In ms after the first input. The small number is how much later (+) or earlier (-) '
+                    "than in the baseline.</p>" + table_html(report["table"], starts=True))
     if report["tracks"]:
         body.append("<h2>Every set on one time axis</h2>"
                     '<p class="muted">Real time, lined up at the first input. The small number is the set.</p>'
+                    '<p class="legend"><span><i style="background:' + BLUE + '"></i>the baseline</span>'
+                    '<span><i style="background:' + ORANGE + '"></i>the other sets</span></p>'
                     + tracks(report["tracks"]))
     for entry in report["sets"]:
         chart = delay_chart(entry["points"])
-        body.append(f"<h2>{html.escape(entry['title'])} against the reference</h2>"
-                    + ('<p class="muted">How much later (up) or earlier (down) each step starts than in the reference. '
+        body.append(f"<h2>{html.escape(entry['title'])} against the baseline</h2>"
+                    + ('<p class="muted">How much later (up) or earlier (down) each step starts than in the baseline. '
                        "A straight slope is another speed; a jump is one step that differs.</p>" + chart if chart else "")
                     + f"<pre>{html.escape(chr(10).join(entry['lines']))}</pre>")
     return f"""<!doctype html>
@@ -655,9 +820,6 @@ def sets_page(title, report, lines):
 <style>
 {STYLE}</style></head><body>
 <h1>{html.escape(title)}</h1>
-<p class="muted">What the PC got in each set, against the reference: {html.escape(report["reference"] or "none")}.</p>
-<p class="legend"><span><i style="background:{BLUE}"></i>the reference</span>
-<span><i style="background:{ORANGE}"></i>the other sets</span></p>
 {"".join(body)}
 </body></html>
 """
