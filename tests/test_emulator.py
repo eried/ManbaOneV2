@@ -341,11 +341,13 @@ class ModdedFirmware(unittest.TestCase):
         for got, want in zip((starts[2] - starts[1], starts[3] - starts[2], starts[4] - starts[3]), (300, 100, 200)):
             self.assertTrue(want <= got <= want + 8, (got, want))        # each step about 5 ms longer
         self.assertIsNone(e.crashed)
-        # recorded on the screen: M1 lasts until power off, M2 (not built in) stays
+        # recorded on the screen: M1 keeps its built-in macro, M2 (not built in) takes the recorded one
         for frame in ([0, 7, 0, 0, 0x88, 0x80, 0, 40, 0], [1, 7, 0, 0, 0x88, 0x40, 0, 40, 0]):
             e.send_screen(0x08, bytes(frame))
             e.run_ms(500)
-        self.assertEqual(e.m.read(tables[0], 8).hex(), "0700008880002800")
+        self.assertEqual(e.m.read(tables[0], 18), mods.macro_table(s["macros"]["m1"]))
+        self.assertEqual(e.m.read(tables[1], 8).hex(), "0700008840002800")
+        self.assertIsNone(e.crashed)
         again = boot(bytes(e.flash.data))
         self.assertEqual(again.m.read(tables[0], 18), mods.macro_table(s["macros"]["m1"]))
         self.assertEqual(again.m.read(tables[1], 8).hex(), "0700008840002800")
@@ -419,6 +421,51 @@ class ModdedFirmware(unittest.TestCase):
             self.assertLessEqual(abs(got - want), 12, (gaps(played), gaps(pressed)))
         self.assertIsNone(e.crashed)
 
+    def test_built_in_macros_survive_the_screens_own_list(self):
+        """The controller's screen sends its own macro list at every start (seen on a controller:
+        it replaced the built-in macros). A button with a built-in macro keeps playing it after
+        the screen sends a macro for every button, an empty one for every button, and after a
+        factory reset; a button without one plays what the screen sent."""
+        import core
+        import mods
+        from manba import Manba
+        screen = mods.macro_table(mods.macro_from_text("Y 100\nwait 50\nY 100\n"))
+
+        def played(e, paddle):
+            e.press(paddle)
+            seen = set()
+            for t in range(450):
+                if t == 30:
+                    e.release(paddle)
+                e.run_ms(1)
+                seen |= e.xinput()["buttons"]
+            e.run_ms(150)
+            return "".join(sorted(seen)) or "-"
+
+        def run(built):
+            macros = {k: mods.macro_from_text(v) for k, v in built.items()}
+            y, _ = mods.apply(core.load_xcod(), dict(mods.stock_settings(), macros=macros))
+            e = Manba(xcod=y)
+            e.boot()
+            e.run_ms(300)
+            e.usb_connect("xinput")
+            e.run_ms(300)
+            out = [[played(e, p) for p in ("m1", "m2", "m3", "m4")]]
+            for sent in (screen, bytes([2, 0, 0])):               # a macro for every button, then an empty one
+                for k in range(4):
+                    e.send_screen(0x08, bytes([k]) + sent)
+                    e.run_ms(20)
+                out.append([played(e, p) for p in ("m1", "m2", "m3", "m4")])
+            e.send_screen(0xFF)
+            e.run_ms(50)
+            out.append([played(e, p) for p in ("m1", "m2", "m3", "m4")])
+            self.assertIsNone(e.crashed)
+            return out
+        # the tool's M1 and M3 are the first and third table: the emulator's paddles m2 and m4 play them
+        self.assertEqual(run({"m1": "A 100\nwait 50\nA 100\n", "m3": "X 100\nwait 50\nX 100\n"}),
+                         [["-", "a", "-", "x"], ["y", "a", "y", "x"], ["-", "a", "-", "x"], ["-", "a", "-", "x"]])
+        self.assertEqual(run({}), [["-"] * 4, ["y"] * 4, ["-"] * 4, ["-"] * 4])     # stock: the screen's list rules
+
     def test_macro_replay_speed_plays_every_step_longer(self):
         """"Macro replay speed": every step of a macro, the first one too, lasts 97/64 of its
         length plus the units picked; without it the steps last as written."""
@@ -426,21 +473,27 @@ class ModdedFirmware(unittest.TestCase):
         import mods
         from manba import Manba
         text = "A 200\nwait 100\nB 1000\nwait 50\nX + left stick up 25\nwait 500\nLT 5\n"
+        steps = mods.macro_from_text(text)
 
-        def lengths(**settings):
-            macros = {k: mods.macro_from_text(text) for k in mods.MACRO_KEYS}
-            y, _ = mods.apply(core.load_xcod(), dict(mods.stock_settings(), macros=macros, **settings))
-            self.assertEqual(mods.read(y)["macro_stretch"], settings.get("macro_stretch", 0))
+        def lengths(paddle="m1", **settings):
+            """The step lengths of the macro as the screen sent it (the emulator's paddles m1 and
+            m3), or as built in (m2 and m4, the first and third table)."""
+            s = dict(mods.stock_settings(), macros={"m1": steps, "m3": steps}, **settings)
+            y, _ = mods.apply(core.load_xcod(), s)
+            self.assertEqual(mods.read(y), s)
             e = Manba(xcod=y)
             e.boot()
             e.run_ms(300)
             e.usb_connect("xinput")
+            for k in (1, 3):
+                e.send_screen(0x08, bytes([k]) + mods.macro_table(steps))
+                e.run_ms(20)
             e.run_ms(400)
-            e.press("m1")
+            e.press(paddle)
             seen, last, since = [], None, 0
             for t in range(4500):
                 if t == 30:
-                    e.release("m1")
+                    e.release(paddle)
                 e.run_ms(1)
                 x = e.xinput()
                 now = (tuple(sorted(x["buttons"])), x["lt"] > 100, abs(x["ly"]) > 20000)
@@ -456,6 +509,8 @@ class ModdedFirmware(unittest.TestCase):
         for (_, written), (_, played) in zip(stock, slow):
             units = (written - 5) // 5
             self.assertEqual(played, (units + (units >> 1) + (units >> 6) + 5 + 1) * 5)
+        for paddle in ("m3", "m2", "m4"):             # the other recorded one, and both built-in ones: as written
+            self.assertEqual(lengths(paddle, macro_stretch=5), slow if paddle == "m3" else stock, paddle)
 
     def test_every_input_of_a_macro_plays_on_its_paddle(self):
         """Four macros made as text, one per button, that together hold every button, every d-pad

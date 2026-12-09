@@ -388,10 +388,11 @@ class Macros(unittest.TestCase):
         s = dict(mods.stock_settings(), macros={"m3": [{"hold": ["x"], "ms": 300}, {"hold": [], "ms": 50}]})
         y, _ = mods.apply(XCOD, s)
         differ = [k for k in range(len(XCOD)) if XCOD[k] != y[k]]
-        hook = mods.MACRO_HOOK - 0x10000000
+        hooks = [at - 0x10000000 for at in (mods.MACRO_HOOK, mods.MACRO_CMD08_AT, mods.MACRO_PC_AT, mods.MACRO_RESET_AT)]
         last = mods.GAPS[-1]
-        self.assertTrue(all(hook <= k < hook + 4 or last[0] - 0x10000000 <= k < last[0] + last[1] - 0x10000000
+        self.assertTrue(all(any(h <= k < h + 4 for h in hooks) or last[0] - 0x10000000 <= k < last[0] + last[1] - 0x10000000
                             for k in differ), [hex(k) for k in differ[:8]])
+        self.assertEqual(len([k for k in differ if any(h <= k < h + 4 for h in hooks)]), 16)   # four jumps
         self.assertEqual(mods.read(mods.apply(XCOD, mods.stock_settings())[0])["macros"], {})
 
     def test_foreign_macro_bytes_are_refused(self):
@@ -784,7 +785,7 @@ class Macros(unittest.TestCase):
     def test_the_light_show_and_full_macros_share_the_space(self):
         full = [{"hold": ["a"], "ms": 5}] * mods.MACRO_MAX_STEPS
         s = dict(mods.stock_settings(), macros={k: full for k in mods.MACRO_KEYS})
-        self.assertEqual(mods.macro_used(s), 4 * 203 + 36 + 4 * 24)
+        self.assertEqual(mods.macro_used(s), 4 * 203 + mods.MACRO_STUB_LEN + 4 * 24)
         for name, (_, make) in light_fx.THEMES.items():
             t = dict(s)
             for slot, anim in zip(mods.LED_SLOTS, make()):

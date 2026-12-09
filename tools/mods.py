@@ -296,6 +296,11 @@ SITES = {
     # 0x1001353e: sb zero,-0x23(a5), the last thing the settings loader does (it has just read the
     # four macro tables from flash 0x7b000 into RAM); built-in macros jump out from here
     "macro_load": Site("425ab25a225b925b025cf24c624dd24d", "a38e07fc", "130181048280a685"),
+    # a macro table has been written: by the screen's cmd 08 (0x10014c2c), by the PC command
+    # (0x1004cdf4), or cleared by the factory reset (0x10014ff8). Built-in macros are put back there.
+    "macro_cmd08": Site("63cad7004567", "8347b7f3", "93e70701a30df7f2f5b9"),
+    "macro_pc": Site("e700a3254567", "8347b7f3", "93e70701a30df7f285bb"),
+    "macro_reset": Site("a387076ec567", "a38e07fc", "c567a38d075e"),
     # USB string descriptors and the Android-mode Bluetooth name
     "name_xinput_maker": Site("", _usb_string("Manba One").hex(), "040309041a0330003000"),
     "name_xinput_product": Site("10033100310038003700410038003900", _usb_string("Controller").hex(),
@@ -516,9 +521,10 @@ MODS = [
     Mod("menu_colors", "Light Show", "Menu colors",
         "The color each menu color shows as, e.g. {\"red\": \"#8000ff\"}.", "remap", {}),
     Mod("macros", "Macros", "Built-in macros",
-        "Macros for the back buttons M1 to M4, made on the PC. A button set here starts with its "
-        "macro every time the controller is switched on; one recorded on the screen for that button "
-        "lasts until power off. Buttons left empty keep what the controller recorded.", "macros", {}),
+        "Macros for the back buttons M1 to M4, made on the PC. A button set here always plays its "
+        "macro: one recorded on the controller for that button is listed on its screen but does not "
+        "play. The controller's screen cannot show the ones made here. Buttons left empty keep what "
+        "the controller recorded.", "macros", {}),
 ]
 for _m in MODS:
     if _m.kind == "anim":
@@ -671,21 +677,39 @@ def macro_from_text(text):
     return steps
 
 
+MACRO_STUB_LEN = 68            # of the stub, without its 24 bytes per table
+MACRO_KEEP, MACRO_RESET = 12, 24   # entries in the stub, from its start
+MACRO_CMD08_AT, MACRO_PC_AT, MACRO_RESET_AT = 0x10014C2C, 0x1004CDF4, 0x10014FF8   # the sites of those names
+
+
 def _macro_stub(at, tables):
-    """Code at ``at``: the instruction the hook replaced, a copy of each (button, address, length)
-    table into RAM, and back to the loader's return."""
-    out = sb("zero", -0x23, "a5")                  # the replaced instruction: no macro is playing
-    copy = 8 + 24 * len(tables)                    # the copy loop, after the jump back
+    """Code at ``at`` that copies each (button, address, length) table into RAM, with three ways in,
+    each doing the instruction its hook replaced:
+
+    * at + 0, from the loader (MACRO_HOOK): tables read from flash, about to return. Jumps back.
+    * at + MACRO_KEEP, called (jal ra) where the screen's cmd 08 and the PC command have stored a
+      table: the controller's screen sends its own macro list at every start, which would
+      otherwise replace the built-in ones [seen on a controller].
+    * at + MACRO_RESET, called where the factory reset has cleared the tables.
+
+    Uses a0-a3, t0 and t1. The loader has restored its registers and uses t1 itself for its far
+    calls; the command handlers saved ra and set a0-a5 again before they read them."""
+    way_in = (sb("zero", -0x23, "a5") + jal("t1", 36 - 4) + jal("zero", MACRO_HOOK + 4 - (at + 8))
+              + jal("t1", 36 - 12) + bytes.fromhex(SITES["macro_cmd08"].stock) + jalr("zero", "ra", 0)
+              + bytes.fromhex(SITES["macro_reset"].stock) + jal("t1", 36 - 28) + jalr("zero", "ra", 0))
+    out = b""
+    copy = 24 * len(tables) + 4                    # the copy loop, after the return of this part
     for k, src, n in tables:
         d_hi, d_lo = _hi_lo(MACRO_TABLES + k * MACRO_TABLE_LEN)
         s_hi, s_lo = _hi_lo(src)
         out += (lui("a0", d_hi) + addi("a0", "a0", d_lo) + lui("a1", s_hi) + addi("a1", "a1", s_lo)
                 + addi("a2", "zero", n))
         out += jal("t0", copy - len(out))
-    out += jal("zero", MACRO_HOOK + 4 - (at + len(out)))
+    out += jalr("zero", "t1", 0)
     out += (lbu("a3", 0, "a1") + sb("a3", 0, "a0") + addi("a1", "a1", 1) + addi("a0", "a0", 1)
-            + addi("a2", "a2", -1) + bne("a2", "zero", -20) + _i(0x67, 0, "zero", "t0", 0))
-    return out
+            + addi("a2", "a2", -1) + bne("a2", "zero", -20) + jalr("zero", "t0", 0))
+    assert len(way_in) == 36 and len(way_in + out) == MACRO_STUB_LEN + 24 * len(tables)
+    return way_in + out
 
 
 def _macro_plan(macros, snap=None):
@@ -706,7 +730,7 @@ def _macro_plan(macros, snap=None):
                 f[1] -= size
                 return f[1]
         raise ModError("the macros don't fit in the free space")
-    stub_at = take(36 + 24 * len(macros))          # first: code needs an even address
+    stub_at = take(MACRO_STUB_LEN + 24 * len(macros))          # first: code needs an even address
     out, tables = dict(fixed), []
     for key, steps in macros.items():
         data = macro_table(steps)
@@ -1221,7 +1245,8 @@ def _snap_of(s):
     if s.get("macro_exact"):
         out[SNAP_AT] = _snap_code(SNAP_AT)
     if s.get("macro_stretch"):
-        out[STRETCH_AT] = _stretch_code(STRETCH_AT, s["macro_stretch"])
+        built_in = sum(1 << MACRO_KEYS.index(k) for k in s.get("macros") or {})
+        out[STRETCH_AT] = _stretch_code(STRETCH_AT, s["macro_stretch"], built_in)
     return out or None
 
 
@@ -2074,6 +2099,9 @@ def _writes(s, legacy=False, min_press=2):
     if s["macros"]:
         stub_at, _ = _macro_plan(s["macros"], _snap_of(s))
         put("macro_load", 0, jal("zero", stub_at - MACRO_HOOK), "built-in macros: " + BY_KEY["macros"].label(s["macros"]))
+        put("macro_cmd08", 0, jal("ra", stub_at + MACRO_KEEP - MACRO_CMD08_AT), "")
+        put("macro_pc", 0, jal("ra", stub_at + MACRO_KEEP - MACRO_PC_AT), "")
+        put("macro_reset", 0, jal("ra", stub_at + MACRO_RESET - MACRO_RESET_AT), "")
 
     return out
 
@@ -2210,7 +2238,10 @@ def _read_macros(r, s):
             raise ValueError("not a jump")
         off = (w >> 31) << 20 | (w >> 12 & 0xFF) << 12 | (w >> 20 & 1) << 11 | (w >> 21 & 0x3FF) << 1
         stub_at = MACRO_HOOK + off - (1 << 21 if off >> 20 else 0)
-        pos, macros = stub_at + 4, {}
+        if r["macro_cmd08"].hex() == SITES["macro_cmd08"].stock:
+            raise ModError("this updater has built-in macros of an earlier version, which the controller's "
+                           "screen replaces at every start; rebuild it with this version")
+        pos, macros = stub_at + 36, {}
         while _gap_at(r, pos, 4)[0] & 0x7F == 0x37:   # lui a0: one more table
             dst = (imm_u(_gap_at(r, pos, 4)) << 12) + imm_i(_gap_at(r, pos + 4, 4))
             src = (imm_u(_gap_at(r, pos + 8, 4)) << 12) + imm_i(_gap_at(r, pos + 12, 4)) & 0xFFFFFFFF
@@ -2221,11 +2252,13 @@ def _read_macros(r, s):
             macros[MACRO_KEYS[k]] = macro_steps(_gap_at(r, src, n))
             pos += 24
         macros = {k: macros[k] for k in MACRO_KEYS if k in macros}
-        want_at, layout = _macro_plan(_check(BY_KEY["macros"], macros), _snap_of(s))
+        want_at, layout = _macro_plan(_check(BY_KEY["macros"], macros), _snap_of(dict(s, macros=macros)))
         if want_at != stub_at or any(_gap_at(r, at, len(d)) != d for at, d in layout.items()):
             raise ValueError("not this tool's layout")
         s["macros"] = macros
-    except (ModError, ValueError, IndexError, AssertionError, KeyError):
+    except ModError:
+        raise
+    except (ValueError, IndexError, AssertionError, KeyError):
         raise ModError("the macro changes are not made by this tool") from None
 
 

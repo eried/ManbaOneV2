@@ -247,7 +247,12 @@ located by pattern, as in `tools/patches.py`.
 * Built-in macros (the modder): the loader's last instruction, `0x1001353e`
   (`sb zero,-0x23(a5)`: no macro plays), jumps to code at the end of the last free gap. It does
   that store, copies each built-in table over its RAM table and jumps back to `0x10013542`.
-  Registers a0-a3 and t0 only (the loader has restored the rest and is about to return). The
+  The same copy is called (`jal ra`) where a table has just been written: after cmd 08's copy
+  (`0x10014c2c`), after the PC command's (`0x1004cdf4`) and after the factory reset cleared them
+  (`0x10014ff8`), each in place of one instruction that the code then runs. So a button with a
+  built-in macro always plays it, whatever the screen sends [C: emulator; not flashed].
+  Registers a0-a3, t0 and t1 (the loader has restored the rest and uses t1 itself for far calls;
+  the handlers saved ra and set a0-a5 again before reading them). The
   tables follow the code downward, in `0x1002c098` first, then the gaps before it; the LED
   data keeps the front of those gaps. Flash `0x7b000` is not touched, so a macro recorded on
   the screen comes back for a button that has none built in [C: emulator].
