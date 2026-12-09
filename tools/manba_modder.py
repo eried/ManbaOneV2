@@ -968,7 +968,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     f.pack(fill="both", expand=True)
     events = queue.Queue()                           # from the logging thread: Tk is touched only here
     state = {"rec": None, "log": None, "sets": [], "ref": 0, "seq": [], "live": None, "shown": None,
-             "compared": False, "timer": None}
+             "compared": False, "timer": None, "told": "", "gone": False}
     face = tkfont.nametofont("TkDefaultFont")
     bold = face.copy()
     bold.configure(weight="bold")
@@ -1054,12 +1054,15 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             seq, empty = state["seq"], "Waiting for your first input."
         elif sets:
             n = len(sets) - 1 if selected() is None else selected()
-            head = f"Set {n + 1} ({role(n)}): {sets[n]['inputs']} inputs in {sets[n]['length']:.2f} s"
-            seq, empty = sets[n]["seq"], "The PC got no input in this set."
+            head = (f"Set {n + 1} ({role(n)}): {sets[n]['inputs']} inputs in {sets[n]['length']:.2f} s"
+                    + ("  (the controller was not connected for part of it)" if sets[n]["gone"] else ""))
+            seq, empty = sets[n]["seq"], ""
+            if state["told"] and selected() is None:
+                head, seq, empty = "", [], state["told"]
         else:
             head, seq = "", []
-            empty = ("Nothing recorded yet. A set is drawn here as it comes in: each input, how long it is held, "
-                     "and the pauses between.")
+            empty = state["told"] or ("Nothing recorded yet. A set is drawn here as it comes in: each input, how long "
+                                      "it is held, and the pauses between.")
         state["live"] = draw_inputs(canvas, seq, face, head, empty)
         if now_phase != "idle":
             canvas.yview_moveto(1.0)
@@ -1118,7 +1121,9 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             guide.configure(text={
                 "idle": f"Click Record, then {do} "
                         + ("" if n == 1 else "Record as many sets as you like, then click Compare."),
-                "armed": f"Nothing is recorded yet. Go ahead: {do} Then click Stop.",
+                "armed": ("Nothing is recorded yet: it starts with the first input the PC gets. While the controller's "
+                          "menu is open the PC gets inputs only with Macro pass-through; without it, play a macro."
+                          if n == 1 else f"Nothing is recorded yet. Go ahead: {do} Then click Stop."),
                 "recording": f"{do[0].upper() + do[1:]} Then click Stop.",
             }[now_phase])
             main.configure(text={"idle": "Record baseline" if n == 1 else f"Record set {n}", "armed": "Cancel",
@@ -1137,16 +1142,20 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             seq.pop()
         while seq and not seq[0][0]:
             seq.pop(0)
-        s.update(seq=seq, inputs=sum(1 for step in seq if step[0]),
-                 length=(seq[-1][2] - seq[0][1]) if seq else 0.0)
+        if not seq:                                  # a stick that moved a little: nothing to compare
+            rec.note("drop", s["from"])
+            state["told"] = "No input came in, so that set was not kept."
+            return
+        s.update(seq=seq, inputs=sum(1 for step in seq if step[0]), length=seq[-1][2] - seq[0][1], gone=state["gone"])
         state["sets"].append(s)
         fill()
 
     def step():
         """The one button: Record, then Cancel while it waits, then Stop."""
         now_phase = phase()
+        state["told"] = ""
         if now_phase == "idle":
-            state.update(seq=[], compared=False)
+            state.update(seq=[], compared=False, gone=False)
             tree.selection_set(())
             tabs.select(drawn)
             state["rec"].arm()
@@ -1218,6 +1227,8 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
                     fresh = True
                 elif event[0] == "state":
                     now.configure(text=macro_compare.now_line(event[1]).strip())
+                    if rec.open is not None and event[1].get("lost"):
+                        state["gone"] = True
         except queue.Empty:
             pass
         if fresh:
