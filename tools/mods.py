@@ -13,8 +13,9 @@ hidden). Addresses are V2.21 run-time addresses; see firmware/MAP.md.
 from dataclasses import dataclass, field
 
 # ----------------------------------------------------------------------------- RISC-V encoders
-REG = {"zero": 0, "ra": 1, "sp": 2, "t0": 5, "t1": 6, "s0": 8, "s1": 9, "a0": 10, "a1": 11,
-       "a2": 12, "a3": 13, "a4": 14, "a5": 15, "a6": 16, "a7": 17, "s2": 18, "s7": 23}
+REG = {"zero": 0, "ra": 1, "sp": 2, "t0": 5, "t1": 6, "t2": 7, "s0": 8, "s1": 9, "a0": 10, "a1": 11,
+       "a2": 12, "a3": 13, "a4": 14, "a5": 15, "a6": 16, "a7": 17, "s2": 18, "s3": 19, "s4": 20,
+       "s5": 21, "s6": 22, "s7": 23, "s8": 24, "s9": 25, "s10": 26, "s11": 27}
 
 
 def _u32(v):
@@ -245,6 +246,9 @@ SITES = {
     # input_process: the triggers are read (LT stored, RT in a0) / the mapped sticks are final
     "snap_trigger": Site("89451545efe06fc6", "03478400", "a304a400"),
     "snap_stick": Site("23139901", "83d78d05", "a1832302f400"),
+    # macro_play: the length of a step is stored, for the next step (0x10015da2) and the first (0x10015f90)
+    "macro_dur_next": Site("83c73747a206d58f", "2390f900", "8946631dd602"),
+    "macro_dur_first": Site("b386ec00d18f", "2390f600", "4243b2482248"),
     # bInterval of the HID and Switch Pro IN endpoints
     "poll_hid": Site("070581034000", "05", "0705010340000a"),
     "poll_switch": Site("070581034000", "08", "07050103400008"),
@@ -405,6 +409,8 @@ def _turbo_label(f):
     return f"{ratio:.3g}x {'faster' if f < 10 else 'slower'}"
 
 
+STRETCH = [0, 3, 4, 5, 6, 7, 8]       # 0: stock; else the units of 5 ms added to a step played 1.5 x as long
+
 MODS = [
     Mod("macro_passthrough", "Buttons", "Macro pass-through",
         "Buttons and sticks keep reaching the PC or console while the screen menu is open, so a macro "
@@ -415,6 +421,13 @@ MODS = [
         "38%, fully pressed past half, like a macro plays them. With Macro pass-through the game "
         "gets exactly what the macro will replay. The menu's own stick and trigger pages show "
         "them that way too.", "bool", False),
+    Mod("macro_stretch", "Buttons", "Macro replay speed",
+        "A macro recorded on the controller replays faster than it was pressed: the screen stores each "
+        "step at about two thirds of its length, and about 15 ms short (measured on a controller). "
+        "\"As recorded\" plays every step 1.5 times as long plus the time picked. "
+        "Steps shorter than about 50 ms may not be stored at all, and nothing brings those back.",
+        "choice", 0, choices=STRETCH,
+        labels=["a third faster"] + [f"as recorded: 1.5 x + {n * 5} ms a step" for n in STRETCH[1:]]),
     Mod("turbo_factor", "Buttons", "Turbo speed",
         "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
@@ -682,8 +695,8 @@ def _macro_plan(macros, snap=None):
     room = [[a, a + size] for a, size, _, _ in reversed(GAPS[MACRO_GAPS:])]
     fixed = {}
     if snap:
-        room[0][1] = SNAP_AT
-        fixed[SNAP_AT] = snap
+        room[0][1] = min(snap)
+        fixed.update(snap)
     if not macros:
         return None, fixed
 
@@ -1169,9 +1182,47 @@ SNAP_ENTRIES = {}
 _snap_code(SNAP_AT, SNAP_ENTRIES)
 
 
+STRETCH_NEXT_AT, STRETCH_FIRST_AT = 0x10015DA2, 0x10015F90     # sites "macro_dur_next" and "macro_dur_first"
+
+
+def _stretch_code(at, extra, builtin=0):
+    """Code at ``at`` for "Macro replay speed": two routines called from macro_play (0x10015b6e) in
+    place of the instruction that stores the length of a step, which they do before they return.
+    The length a5, in units of 5 ms, becomes a5 x 97 / 64 + ``extra`` (1.516 x: the screen stores
+    0.66 of the real length). ``builtin``: a mask of back buttons whose macro is left as it is,
+    bit 0 for the first table.
+
+    * Next step, at STRETCH_NEXT_AT: the button's bit is in s10, the store is sh a5, 0(s3); a3 is
+      free (set right after).
+    * First step, at STRETCH_FIRST_AT: the button's bit is in s8, the store is sh a5, 0(a3); a2 is
+      free (the loop sets it again).
+    ra is free in macro_play: it was saved at entry and a call was made just before each site."""
+    def longer(tmp, bit, done):
+        return [andi(tmp, bit, builtin), ("b", "bne", tmp, "zero", done),
+                srli(tmp, "a5", 1), add("a5", "a5", tmp),             # x 1.5
+                srli(tmp, tmp, 5), add("a5", "a5", tmp),              # + 1/64
+                addi("a5", "a5", extra)]
+    return _asm(longer("a3", "s10", "n_done") + [
+        "n_done:", bytes.fromhex(SITES["macro_dur_next"].stock), jalr("zero", "ra", 0)]
+        + longer("a2", "s8", "f_done") + [
+        "f_done:", bytes.fromhex(SITES["macro_dur_first"].stock), jalr("zero", "ra", 0)], at)
+
+
+STRETCH_LEN = len(_stretch_code(0x10000000, 0))
+STRETCH_AT = SNAP_AT - STRETCH_LEN                     # in front of "Record as played"
+STRETCH_ENTRIES = {"next": STRETCH_AT, "first": STRETCH_AT + STRETCH_LEN // 2}
+STRETCH_EXTRA_AT = STRETCH_AT + 6 * 4                  # the addi of the first routine: it holds ``extra``
+
+
 def _snap_of(s):
-    """The code of "Record as played" when ``s`` has it, else None."""
-    return _snap_code(SNAP_AT) if s.get("macro_exact") else None
+    """The code at the end of the free space that ``s`` needs, for "Record as played" and "Macro
+    replay speed": {address: code}, or None."""
+    out = {}
+    if s.get("macro_exact"):
+        out[SNAP_AT] = _snap_code(SNAP_AT)
+    if s.get("macro_stretch"):
+        out[STRETCH_AT] = _stretch_code(STRETCH_AT, s["macro_stretch"])
+    return out or None
 
 
 def _engine_v1():
@@ -1927,6 +1978,9 @@ def _writes(s, legacy=False, min_press=2):
     if s["macro_exact"]:
         put("snap_trigger", 0, jal("ra", SNAP_ENTRIES["triggers"] - SNAP_TRIGGER_AT), "record as played")
         put("snap_stick", 0, jal("ra", SNAP_ENTRIES["sticks"] - SNAP_STICK_AT), "")
+    if s["macro_stretch"]:
+        put("macro_dur_next", 0, jal("ra", STRETCH_ENTRIES["next"] - STRETCH_NEXT_AT), "macro replay speed")
+        put("macro_dur_first", 0, jal("ra", STRETCH_ENTRIES["first"] - STRETCH_FIRST_AT), "")
     if s["poll_hid_1ms"]:
         put("poll_hid", 0, b"\x01", "DInput polling 5 ms -> 1 ms")
     if s["poll_switch_1ms"]:
@@ -2097,6 +2151,8 @@ def read(xcod):
     r = {key: site.read(xcod) for key, site in SITES.items()}
     s = {"macro_passthrough": r["passthrough"] == addi("zero", "zero", 0),
          "macro_exact": r["snap_trigger"].hex() != SITES["snap_trigger"].stock,
+         "macro_stretch": 0 if r["macro_dur_next"].hex() == SITES["macro_dur_next"].stock else imm_i(
+             r[f"gap{len(GAPS) - 1}"][STRETCH_EXTRA_AT - GAPS[-1][0]:][:4]),
          "poll_hid_1ms": r["poll_hid"] == b"\x01",
          "poll_switch_1ms": r["poll_switch"] == b"\x01",
          "rumble_min": imm_i(r["rumble_start"])}

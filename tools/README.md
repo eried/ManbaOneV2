@@ -90,6 +90,8 @@ All read only:
   It tells the speed, the steps and the stick and trigger levels that differ, and writes a page
   per firmware with each input recorded, replayed, and replayed stretched to the recorded length.
   `report` compares again from the logs in `updater\test_kit\macro_record_test`.
+  A fourth firmware adds "Macro replay speed". `turbo` logs a turbo button and says what its
+  pace means for the main chip's clock.
 * `test_kit.py`: builds one updater per thing to test, runs each in the emulator, and writes them
   with a checklist to `updater\test_kit` (not committed). Flashing is by hand.
 * `serial_listen.py`: reads the screen link with a 3.3 V USB-serial adapter

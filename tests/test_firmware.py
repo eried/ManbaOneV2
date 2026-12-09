@@ -599,7 +599,8 @@ class Macros(unittest.TestCase):
             self.assertIn("nothing", table)
             self.assertIn("50% of the time", table)
         self.assertEqual([s for _, _, s in rt.FIRMWARES],
-                         [{}, {"macro_passthrough": True}, {"macro_passthrough": True, "macro_exact": True}])
+                         [{}, {"macro_passthrough": True}, {"macro_passthrough": True, "macro_exact": True},
+                          {"macro_passthrough": True, "macro_exact": True, "macro_stretch": 5}])
         # the turbo check: the pace of a pulsing button against a tick of 1 ms and of 0.67 ms
         pulses = lambda period: [(n * period / 2000, dict(NONE, b=["A"] if n % 2 == 0 else [])) for n in range(60)]
         slow, fast = rt.turbo_rates(pulses(80)), rt.turbo_rates(pulses(160 / 3))

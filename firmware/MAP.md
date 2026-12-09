@@ -252,6 +252,19 @@ located by pattern, as in `tools/patches.py`.
   data keeps the front of those gaps. Flash `0x7b000` is not touched, so a macro recorded on
   the screen comes back for a button that has none built in [C: emulator].
 * `macro_playing` bitmask 0x10fdd (also reported to the screen in buttons byte 3, bit 4).
+* Per back button, in `macro_play`: step number `0x11ab4` (bytes), steps in the macro `0x11ad8`
+  (bytes), time into the step `0x11aa8` and its length `0x11a98` (16 bits each, units of 5 ms). The
+  time counts up in `screen_link_tick` (0x149dc), once per status frame. The length is stored at
+  0x10015f90 for the first step and at 0x10015da2 for each next one (the two hooks of "Macro
+  replay speed"); a step ends when the time is above the length.
+* Pressing the playing button again changes nothing, another back button stops the macro and
+  starts its own, and a macro goes on after the button is let go [C: emulator].
+* **A recorded macro replays faster than it was pressed** [C: controller, 2026-12-09, pass-through
+  and Record as played, four macros of 5 to 21 s, three plays each]: the same inputs in the same
+  order, each play within 3 ms of the others, every step at 0.66 of its recorded length less
+  about 14 ms. Replayed steps of 20 and 25 ms are common, so the player's unit is 5 ms as in the
+  emulator: the screen stores the steps short. Steps under about 50 ms were sometimes not
+  stored at all (stick diagonals of 7 to 48 ms, a 16 ms press).
 * Duration: 5 ms per unit plus about 5 ms per step (50 units gave 255 ms, 100 gave 505 ms,
   200 gave 1005 ms; an earlier reading of 4.8 ms per unit was wrong) [C in the emulator, not timed
   on the controller].

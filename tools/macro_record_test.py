@@ -11,6 +11,7 @@ The firmwares:
     1  Stock                                    nothing reaches the PC while the menu is open
     2  Macro pass-through                       the PC gets what you press while you record
     3  Macro pass-through + Record as played    the PC gets it as the macro will replay it
+    4  The same + Macro replay speed            every step replays 1.5 x as long + 25 ms: as recorded
 
 For each one the test opens the updater when you press Enter, waits until it is closed and finds
 the controller again. Then, one paddle at a time: you record a macro on the controller's screen,
@@ -44,6 +45,8 @@ FIRMWARES = [
     ("stock", "Stock", {}),
     ("passthrough", "Macro pass-through", {"macro_passthrough": True}),
     ("as_played", "Macro pass-through + Record as played", {"macro_passthrough": True, "macro_exact": True}),
+    ("as_recorded", "Pass-through + Record as played + replay as recorded",
+     {"macro_passthrough": True, "macro_exact": True, "macro_stretch": 5}),
 ]
 OUT = ROOT / "updater" / "test_kit" / "macro_record_test"
 LOG = OUT / "log.txt"                            # what the whole test said and was answered
@@ -547,8 +550,8 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
     for n, (_, title, _) in enumerate(FIRMWARES, 1):
         say(f"  {n}  {title}")
     while True:
-        answer = ask("Which ones, in which order? (Enter = all three, or for example: 2 3) ").split()
-        if all(a in ("1", "2", "3") for a in answer):
+        answer = ask("Which ones, in which order? (Enter = all of them, or for example: 3 4) ").split()
+        if all(a.isdigit() and 1 <= int(a) <= len(FIRMWARES) for a in answer):
             break
     chosen = [FIRMWARES[int(a) - 1] for a in answer] or FIRMWARES
     build()

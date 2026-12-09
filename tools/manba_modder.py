@@ -519,6 +519,8 @@ def suggested_name(settings, limit=6):
         tags.append("passthru")
     if d.get("macro_exact"):
         tags.append("asplayed")
+    if d.get("macro_stretch"):
+        tags.append(f"macrotime{d['macro_stretch'] * 5}")
     if "turbo_factor" in d:
         f = d["turbo_factor"]
         tags.append(f"turbo{10 / f:.2g}x" if f < 10 else f"turbo-slow{f / 10:.2g}x")

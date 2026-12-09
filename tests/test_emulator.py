@@ -419,6 +419,44 @@ class ModdedFirmware(unittest.TestCase):
             self.assertLessEqual(abs(got - want), 12, (gaps(played), gaps(pressed)))
         self.assertIsNone(e.crashed)
 
+    def test_macro_replay_speed_plays_every_step_longer(self):
+        """"Macro replay speed": every step of a macro, the first one too, lasts 97/64 of its
+        length plus the units picked; without it the steps last as written."""
+        import core
+        import mods
+        from manba import Manba
+        text = "A 200\nwait 100\nB 1000\nwait 50\nX + left stick up 25\nwait 500\nLT 5\n"
+
+        def lengths(**settings):
+            macros = {k: mods.macro_from_text(text) for k in mods.MACRO_KEYS}
+            y, _ = mods.apply(core.load_xcod(), dict(mods.stock_settings(), macros=macros, **settings))
+            self.assertEqual(mods.read(y)["macro_stretch"], settings.get("macro_stretch", 0))
+            e = Manba(xcod=y)
+            e.boot()
+            e.run_ms(300)
+            e.usb_connect("xinput")
+            e.run_ms(400)
+            e.press("m1")
+            seen, last, since = [], None, 0
+            for t in range(4500):
+                if t == 30:
+                    e.release("m1")
+                e.run_ms(1)
+                x = e.xinput()
+                now = (tuple(sorted(x["buttons"])), x["lt"] > 100, abs(x["ly"]) > 20000)
+                if now != last:
+                    if last is not None:
+                        seen.append((last, t - since))
+                    last, since = now, t
+            self.assertIsNone(e.crashed)
+            return seen
+        stock, slow = lengths(), lengths(macro_stretch=5)
+        self.assertEqual([ms for _, ms in stock], [205, 105, 1005, 55, 30, 505, 10])       # as written, + 5 ms
+        self.assertEqual([held for held, _ in stock], [held for held, _ in slow])
+        for (_, written), (_, played) in zip(stock, slow):
+            units = (written - 5) // 5
+            self.assertEqual(played, (units + (units >> 1) + (units >> 6) + 5 + 1) * 5)
+
     def test_every_input_of_a_macro_plays_on_its_paddle(self):
         """Four macros made as text, one per button, that together hold every button, every d-pad
         direction, both triggers and the eight directions of both sticks, alone and in chords: each
