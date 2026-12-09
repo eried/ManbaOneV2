@@ -19,13 +19,14 @@ python tools\manba_modder.py --list                            # settings keys
   recorded on the controller replays every step at 0.66 of its length less about 14 ms; this plays
   each step 97/64 as long plus the ms picked) and "Macro toggle" (a second press of the playing
   button stops its macro, a held button plays it once). "Macro timing test..." opens a window that
-  captures what the PC gets in sets: Record waits for the first input, a status line says when it
-  records, Stop ends the set (or, after the first, the set ends by itself 3 s after the last
-  input). Set 1 is the baseline (presses by hand, a macro while it is recorded, or a replay) and
-  the other sets are compared with it; any set can be made the baseline. Compare lines every set
-  up step by step (`macro_compare.py`): how long each input and each pause lasts in every set,
-  when each input starts, the speed, the levels, and a page with those tables, every set on one
-  time axis and a delay chart per set.
+  captures what the PC gets in sets, each started and ended by a click: Record waits for the first
+  input, a status line says when it records, Stop ends the set. The set is drawn as it comes in:
+  an icon per input with how long it is held, arrows with the pauses between. Set 1 is the
+  baseline (presses by hand, a macro while it is recorded, or a replay) and the other sets are
+  compared with it; any set can be made the baseline. Compare lines every set up step by step
+  (`macro_compare.py`): how long each input and each pause lasts in every set, when each input
+  starts, the speed, the levels, and a page with those tables, every set on one time axis and a
+  delay chart per set.
 * Macros tab, **hidden** (`SHOW_MACROS` in `manba_modder.py`) until its macros are seen to play on
   a controller. The controller's screen sends its own macro list at every start, which replaced
   the built-in macros; the firmware now puts them back each time a table is written, so a button

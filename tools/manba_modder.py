@@ -839,6 +839,8 @@ def accept_files(win, handler):
 TIMING_HELP = ("Capture what the controller sends in sets and line them up: a baseline first (presses by hand, a "
                "macro while it is recorded, or a replay), then as many comparisons as you like. It shows how long "
                "every input and every pause lasts in each set, when each input starts, and what differs.")
+PAD_COLORS = {"A": "#3d9b35", "B": "#cf3a31", "X": "#2f6fd0", "Y": "#d9a400"}
+PAD_WAYS = {"U": (0, -1), "D": (0, 1), "L": (-1, 0), "R": (1, 0)}
 
 
 def first_xinput():
@@ -848,13 +850,102 @@ def first_xinput():
     return pad_logger.XInputPad(pads[0]) if pads else None
 
 
+def input_width(label, size, font):
+    """How wide ``draw_input`` draws the input ``label``."""
+    round_one = label in PAD_COLORS or label in ("Up", "Down", "Left", "Right") or label[1:2] == ":"
+    return size if round_one else max(size, font.measure(label) + round(size * 0.7))
+
+
+def draw_input(canvas, label, x, y, size, font):
+    """One held input as an icon with its top left at (x, y): a colored disc for A B X Y, a d-pad
+    with one arm lit, a stick with an arrow where it points ("L:UR"), a key for the rest."""
+    r = size / 2
+    cx, cy = x + r, y + r
+    if label in PAD_COLORS:
+        canvas.create_oval(x, y, x + size, y + size, fill=PAD_COLORS[label], outline="")
+        canvas.create_text(cx, cy, text=label, fill="#ffffff", font=font)
+    elif label in ("Up", "Down", "Left", "Right"):
+        arm = size / 3
+        canvas.create_rectangle(x + arm, y, x + 2 * arm, y + size, fill="#c4c4c4", outline="")
+        canvas.create_rectangle(x, y + arm, x + size, y + 2 * arm, fill="#c4c4c4", outline="")
+        dx, dy = PAD_WAYS[label[0]]
+        ax, ay = cx + dx * arm, cy + dy * arm
+        canvas.create_rectangle(ax - arm / 2, ay - arm / 2, ax + arm / 2, ay + arm / 2, fill="#1f1f1f", outline="")
+    elif label[1:2] == ":":
+        dx, dy = (sum(PAD_WAYS[c][k] for c in label[2:] if c in PAD_WAYS) for k in (0, 1))
+        far = (dx * dx + dy * dy) ** 0.5 or 1.0
+        dx, dy = dx / far, dy / far
+        canvas.create_oval(x, y, x + size, y + size, fill="#ececec", outline="#8a8a8a")
+        canvas.create_line(cx - dx * r * 0.1, cy - dy * r * 0.1, cx + dx * r * 0.9, cy + dy * r * 0.9, fill="#1f1f1f",
+                           width=max(2, round(size / 9)), arrow="last",
+                           arrowshape=(size * 0.3, size * 0.34, size * 0.14))
+        canvas.create_text(cx - dx * r * 0.52, cy - dy * r * 0.52, text=label[0], fill="#555555", font=font)
+    else:
+        w = input_width(label, size, font)
+        canvas.create_oval(x, y, x + size, y + size, fill="#4a4a4a", outline="")
+        canvas.create_oval(x + w - size, y, x + w, y + size, fill="#4a4a4a", outline="")
+        canvas.create_rectangle(x + r, y, x + w - r, y + size, fill="#4a4a4a", outline="")
+        canvas.create_text(x + w / 2, cy, text=label, fill="#ffffff", font=font)
+
+
+def draw_inputs(canvas, seq, font, head="", empty=""):
+    """The inputs of a set on ``canvas``, left to right in rows: each step as icons with how long
+    it was held under them, and between two steps an arrow with the pause under it. ``seq``:
+    (what is held, start, end) in order, a pause as a step that holds nothing, end None for a
+    step still held. Returns (the text item of the step still held, its start), or None."""
+    canvas.delete("all")
+    width = max(canvas.winfo_width(), 320)
+    line = font.metrics("linespace")
+    size, pad = round(line * 1.8), 14
+    gap, arrow, row = size // 5, round(size * 1.7), size + line + 24
+    x, y, live = pad, pad, None
+    if head:
+        canvas.create_text(pad, y, anchor="nw", text=head, font=font, fill="#555555")
+        y += line + 12
+    steps = list(seq)
+    while steps and not steps[0][0]:                 # a set starts and ends with an input
+        steps.pop(0)
+    while steps and not steps[-1][0]:
+        steps.pop()
+    if not steps and empty:
+        canvas.create_text(pad, y, anchor="nw", text=empty, font=font, fill="#8a8a8a", width=width - 2 * pad)
+    items = []                                       # an arrow between two inputs, with or without a pause
+    for n, step in enumerate(steps):
+        if n and step[0] and steps[n - 1][0]:
+            items.append(((), None, None))
+        items.append(step)
+    for key, start, end in items:
+        said = "" if start is None else "0 ms" if end is None else f"{(end - start) * 1000:.0f} ms"
+        icons = sum(input_width(k, size, font) for k in key) + gap * (len(key) - 1)
+        w = (max(icons, font.measure("0000 ms" if end is None else said)) if key else
+             max(arrow, font.measure(said) + gap) if said else arrow * 0.6)
+        if x > pad and x + w > width - pad:
+            x, y = pad, y + row
+        if key:
+            at = x + (w - icons) / 2
+            for k in key:
+                draw_input(canvas, k, at, y, size, font)
+                at += input_width(k, size, font) + gap
+            item = canvas.create_text(x + w / 2, y + size + 5, anchor="n", text=said, font=font, fill="#1f1f1f")
+            if end is None:
+                live = (item, start)
+        else:
+            canvas.create_line(x + 2, y + size / 2, x + w - 2, y + size / 2, fill="#8a8a8a", width=2, arrow="last")
+            canvas.create_text(x + w / 2, y + size + 5, anchor="n", text=said, font=font, fill="#8a8a8a")
+        x += w + gap
+    canvas.configure(scrollregion=(0, 0, width, y + row))
+    return live
+
+
 def timing_window(root, folder=None, find=first_xinput, show=None):
     """The "Macro timing test" window. What the PC gets is captured in sets: the first is the
-    baseline, the others are compared with it. Record waits for the first input, a status line
-    says when it records, Stop ends the set. Compare lines every set up against the baseline (the
-    first unless another is chosen), step by step: how long each input and pause lasts, when each
-    input starts, the speed and what differs (macro_compare.compare_sets). The log and the report
-    page go to ``folder``; ``show(path)`` opens the page."""
+    baseline, the others are compared with it. Every step is a click: Record waits for the first
+    input, a status line says when it records, Stop ends the set. The set is drawn as it comes in:
+    each input as an icon with how long it is held, arrows with the pauses between. Compare lines
+    every set up against the baseline (the first unless another is chosen), step by step: how long
+    each input and pause lasts, when each input starts, the speed and what differs
+    (macro_compare.compare_sets). The log and the report page go to ``folder``; ``show(path)``
+    opens the page."""
     import queue
     import time
     import tkinter as tk
@@ -862,7 +953,6 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     from tkinter import font as tkfont
     from tkinter import messagebox, ttk
     import macro_compare
-    import pad_logger
     pad = find()
     if pad is None:
         messagebox.showinfo("Macro timing test", "No controller found.\n\nConnect it by USB cable in Xbox (XInput) "
@@ -876,10 +966,9 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     win.transient(root)
     f = ttk.Frame(win, padding=12)
     f.pack(fill="both", expand=True)
-    hands = tk.BooleanVar(value=False)
     events = queue.Queue()                           # from the logging thread: Tk is touched only here
-    state = {"rec": None, "log": None, "sets": [], "ref": 0, "count": 0, "shown": None, "text": "intro", "timer": None}
-    QUIET = 3.0                                      # seconds without input that end a set by itself
+    state = {"rec": None, "log": None, "sets": [], "ref": 0, "seq": [], "live": None, "shown": None,
+             "compared": False, "timer": None}
     face = tkfont.nametofont("TkDefaultFont")
     bold = face.copy()
     bold.configure(weight="bold")
@@ -913,57 +1002,94 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
         tree.heading(column, text=title, anchor=anchor)
         tree.column(column, width=width * unit, anchor=anchor, stretch=column == "result")
     tree.pack(fill="x", pady=(8, 4))
-    box = ttk.Frame(f)
-    box.pack(fill="both", expand=True, pady=(4, 4))
-    text = tk.Text(box, width=104, height=16, wrap="none", font=("Consolas", 9), state="disabled")
-    bar = ttk.Scrollbar(box, orient="vertical", command=text.yview)
-    across = ttk.Scrollbar(f, orient="horizontal", command=text.xview)
+    tabs = ttk.Notebook(f)
+    tabs.pack(fill="both", expand=True, pady=(4, 4))
+    drawn = ttk.Frame(tabs)
+    canvas = tk.Canvas(drawn, background="#ffffff", highlightthickness=0)
+    down = ttk.Scrollbar(drawn, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=down.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    down.pack(side="right", fill="y")
+    written = ttk.Frame(tabs)
+    text = tk.Text(written, width=104, height=16, wrap="none", font=("Consolas", 9), state="disabled")
+    bar = ttk.Scrollbar(written, orient="vertical", command=text.yview)
+    across = ttk.Scrollbar(written, orient="horizontal", command=text.xview)
     text.configure(yscrollcommand=bar.set, xscrollcommand=across.set)
+    across.pack(side="bottom", fill="x")
     text.pack(side="left", fill="both", expand=True)
     bar.pack(side="right", fill="y")
-    across.pack(fill="x")
+    tabs.add(drawn, text="  Inputs  ")
+    tabs.add(written, text="  Report  ")
     win.update_idletasks()
     guide.configure(wraplength=text.winfo_reqwidth())        # as wide as the list below it
     now = ttk.Label(f, font=("Consolas", 9))
     now.pack(anchor="w")
-    ttk.Checkbutton(f, text=f"Hands on the controller: after the baseline, a set ends by itself {QUIET:g} s after its last "
-                    "input and the next one waits for your first input", variable=hands).pack(anchor="w", pady=(6, 0))
     row = ttk.Frame(f)
     row.pack(fill="x", pady=(8, 0))
 
-    def write(line, clear=False):
+    def write(report):
         text.configure(state="normal")
-        if clear:
-            text.delete("1.0", "end")
-        text.insert("end", line + "\n")
-        text.see("end")
+        text.delete("1.0", "end")
+        text.insert("end", report + "\n")
         text.configure(state="disabled")
 
     def phase():
         rec = state["rec"]
         return "recording" if rec.open is not None else "armed" if rec.armed else "idle"
 
+    def selected():
+        return int(tree.selection()[0]) if tree.selection() else None
+
+    def role(n):
+        return "baseline" if n == state["ref"] else "comparison"
+
+    def view():
+        """Draw the set that is recorded, else the selected one, else the last."""
+        if state["rec"] is None:
+            return
+        now_phase, sets = phase(), state["sets"]
+        if now_phase != "idle":
+            n = len(sets)
+            head = f"Set {n + 1} ({'baseline' if not sets else 'comparison'})"
+            seq, empty = state["seq"], "Waiting for your first input."
+        elif sets:
+            n = len(sets) - 1 if selected() is None else selected()
+            head = f"Set {n + 1} ({role(n)}): {sets[n]['inputs']} inputs in {sets[n]['length']:.2f} s"
+            seq, empty = sets[n]["seq"], "The PC got no input in this set."
+        else:
+            head, seq = "", []
+            empty = ("Nothing recorded yet. A set is drawn here as it comes in: each input, how long it is held, "
+                     "and the pauses between.")
+        state["live"] = draw_inputs(canvas, seq, face, head, empty)
+        if now_phase != "idle":
+            canvas.yview_moveto(1.0)
+
     def begin():
         """A new test: a new log, no sets."""
         if state["rec"] is not None:
             state["rec"].stop()
         folder.mkdir(parents=True, exist_ok=True)
-        state.update(log=folder / f"take_{time.strftime('%Y%m%d_%H%M%S')}.jsonl", sets=[], ref=0, shown=None, text="intro")
+        state.update(log=folder / f"take_{time.strftime('%Y%m%d_%H%M%S')}.jsonl", sets=[], ref=0, seq=[], shown=None,
+                     compared=False)
         state["rec"] = macro_compare.Recorder(state["log"], note="Macro timing test", layout="sets",
                                               on_step=lambda t, key: events.put(("step", t, key)),
                                               on_state=lambda t, s: events.put(("state", s)))
         state["rec"].start(pad)
-        write("While a set is recorded, every change the PC gets is listed here.\n"
-              "After Compare, the report is here and in the browser.", clear=True)
+        write("Record a baseline and one set more, then click Compare: the report is here and in the browser.")
+        tabs.select(drawn)
         fill()
         update()
+        view()
 
-    def fill():
+    def fill(keep=False):
+        """The list of sets again; ``keep`` the selection when the sets are the same ones."""
+        was = selected() if keep else None
         tree.delete(*tree.get_children())
         for n, s in enumerate(state["sets"]):
-            base = n == state["ref"]
-            tree.insert("", "end", iid=str(n), values=(n + 1, "Baseline" if base else "Comparison", f"{s['length']:.2f} s",
-                                                       s["inputs"], "  " + s.get("result", "")))
+            tree.insert("", "end", iid=str(n), values=(n + 1, role(n).capitalize(), f"{s['length']:.2f} s", s["inputs"],
+                                                       "  " + s.get("result", "")))
+        if was is not None:
+            tree.selection_set(str(was))
 
     def update():
         """The steps, the status line, the guide and the buttons for where the test is."""
@@ -978,29 +1104,27 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             said.configure(text=f"Waiting: {what} starts with your first input.")
         else:
             dot.configure(fg="#c62828" if int(time.perf_counter() * 2) % 2 else "#e8a3a3")
-            said.configure(text=f"Recording {what}:  {rec.t - rec.open:.1f} s,  {state['count']} inputs")
-        shown = (now_phase, n, hands.get(), bool(tree.selection()), state["text"])
+            inputs = sum(1 for step in state["seq"] if step[0])
+            said.configure(text=f"Recording {what}:  {rec.t - rec.open:.1f} s,  {inputs} inputs")
+        shown = (now_phase, n, bool(tree.selection()), state["compared"])
         if shown != state["shown"]:
             state["shown"] = shown
-            at = 2 if state["text"] == "report" and now_phase == "idle" else 0 if n == 1 else 1
+            at = 2 if state["compared"] and now_phase == "idle" else 0 if n == 1 else 1
             for k, label in enumerate(stage):
                 label.configure(font=bold if k == at else face, foreground="" if k == at else "#8a8a8a")
             do = ("do on the controller what the other sets will be compared with: press the inputs by hand, record a "
                   "macro on a back button, or play a macro. Long holds and pauses show the timing best." if n == 1 else
                   "play the macro once (or repeat the inputs) and wait until it has finished.")
-            end = (f"The set ends by itself {QUIET:g} s after the last input." if hands.get() and n > 1 else
-                   "Then click Stop.")
-            more = " Or click Compare." if n > 2 else ""
             guide.configure(text={
                 "idle": f"Click Record, then {do} "
                         + ("" if n == 1 else "Record as many sets as you like, then click Compare."),
-                "armed": f"Nothing is recorded yet. Go ahead: {do}{more}",
-                "recording": f"{do[0].upper() + do[1:]} {end}",
+                "armed": f"Nothing is recorded yet. Go ahead: {do} Then click Stop.",
+                "recording": f"{do[0].upper() + do[1:]} Then click Stop.",
             }[now_phase])
             main.configure(text={"idle": "Record baseline" if n == 1 else f"Record set {n}", "armed": "Cancel",
                                  "recording": "Stop"}[now_phase])
             idle = now_phase == "idle"
-            compare.configure(state="normal" if now_phase != "recording" and n > 2 else "disabled")
+            compare.configure(state="normal" if idle and n > 2 else "disabled")
             for button in (drop, refer):
                 button.configure(state="normal" if idle and tree.selection() else "disabled")
             again.configure(state="normal" if idle and state["sets"] else "disabled")
@@ -1008,34 +1132,38 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     def stop_set():
         rec = state["rec"]
         s = rec.close_set("")
-        s.update(inputs=state["count"], length=max(rec.moved - s["from"], 0.0))
+        seq = [(key, a, s["to"] if b is None else b) for key, a, b in state["seq"]]
+        while seq and not seq[-1][0]:                # what comes after the last input is no pause
+            seq.pop()
+        while seq and not seq[0][0]:
+            seq.pop(0)
+        s.update(seq=seq, inputs=sum(1 for step in seq if step[0]),
+                 length=(seq[-1][2] - seq[0][1]) if seq else 0.0)
         state["sets"].append(s)
-        write(f"--- set {len(state['sets'])} saved: {s['inputs']} inputs in {s['length']:.2f} s ---")
         fill()
-        if hands.get():
-            arm()
-        update()
-
-    def arm():
-        state["count"] = 0
-        write(f"--- set {len(state['sets']) + 1}: waiting for the first input ---",
-              clear=state["text"] != "log")          # over the introduction or the last report
-        state["text"] = "log"
-        state["rec"].arm()
 
     def step():
+        """The one button: Record, then Cancel while it waits, then Stop."""
         now_phase = phase()
         if now_phase == "idle":
-            arm()
+            state.update(seq=[], compared=False)
+            tree.selection_set(())
+            tabs.select(drawn)
+            state["rec"].arm()
         elif now_phase == "armed":
             state["rec"].arm(False)
-            write("--- canceled ---")
         else:
             stop_set()
         update()
+        view()
 
-    def selected():
-        return int(tree.selection()[0]) if tree.selection() else None
+    def changed():
+        for s in state["sets"]:
+            s.pop("result", None)
+        state["compared"] = False
+        fill()
+        update()
+        view()
 
     def drop_set():
         n = selected()
@@ -1043,10 +1171,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             return
         state["rec"].note("drop", state["sets"].pop(n)["from"])
         state["ref"] = 0 if n == state["ref"] else state["ref"] - (n < state["ref"])
-        for s in state["sets"]:
-            s.pop("result", None)
-        fill()
-        update()
+        changed()
 
     def set_baseline():
         n = selected()
@@ -1054,19 +1179,15 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             return
         state["rec"].note("reference", state["sets"][n]["from"])
         state["ref"] = n
-        for s in state["sets"]:
-            s.pop("result", None)
-        fill()
-        update()
+        changed()
 
     def finish():
-        state["rec"].arm(False)
-        state["text"] = "report"
         report, lines = macro_compare.compare_sets(state["log"])
         page = state["log"].with_suffix(".html")
         page.write_text(macro_compare.sets_page("Macro timing test", report, lines), encoding="utf-8")
-        write("\n".join(lines) + f"\n\nSaved: {page}", clear=True)
-        text.see("1.0")
+        write("\n".join(lines) + f"\n\nSaved: {page}")
+        tabs.select(written)
+        state["compared"] = True
         if report["baseline"]:                       # the part of it the other sets play
             state["sets"][state["ref"]]["result"] = (f"compared: {report['baseline']['inputs']} inputs in "
                                                      f"{report['baseline']['seconds']:.2f} s")
@@ -1076,7 +1197,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
                 "nothing alike" if numbers is None else
                 f"{'the same inputs' if numbers['same'] else 'OTHER inputs'}, {numbers['scale']:.0%} of the length, "
                 f"a step starts up to {abs(numbers['delay_ms']):.0f} ms {'later' if numbers['delay_ms'] > 0 else 'earlier'}")
-        fill()
+        fill(keep=True)
         update()
         if report["tracks"]:
             show(page)
@@ -1085,19 +1206,24 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
         rec = state["rec"]
         if rec is None:
             return
+        fresh = False
         try:
             while True:
                 event = events.get_nowait()
                 if event[0] == "step" and rec.open is not None and event[1] >= rec.open - 1e-5:
-                    state["count"] += bool(event[2])
-                    write(f"  {max(event[1] - rec.open, 0.0):8.3f}  {macro_compare.plain(event[2])}")
+                    seq = state["seq"]
+                    if seq:
+                        seq[-1] = (seq[-1][0], seq[-1][1], event[1])
+                    seq.append((event[2], event[1], None))
+                    fresh = True
                 elif event[0] == "state":
                     now.configure(text=macro_compare.now_line(event[1]).strip())
         except queue.Empty:
             pass
-        if (rec.open is not None and hands.get() and state["sets"] and not rec.loose
-                and rec.t - max(rec.moved, rec.open) > QUIET):
-            stop_set()
+        if fresh:
+            view()
+        elif state["live"] and rec.open is not None:  # the step still held counts up
+            canvas.itemconfigure(state["live"][0], text=f"{max(rec.t - state['live'][1], 0.0) * 1000:.0f} ms")
         update()
         state["timer"] = win.after(50, poll)
 
@@ -1119,7 +1245,13 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     again = ttk.Button(row, text="New test", command=lambda: begin(), width=10)
     again.pack(side="left", padx=(6, 0))
     ttk.Button(row, text="Close", command=close, width=10).pack(side="right")
-    tree.bind("<<TreeviewSelect>>", lambda e: update())
+
+    def picked(_event):
+        update()
+        if phase() == "idle" and tree.selection():
+            view()
+    tree.bind("<<TreeviewSelect>>", picked)
+    canvas.bind("<Configure>", lambda e: view())
     win.protocol("WM_DELETE_WINDOW", close)
     win.bind("<Escape>", lambda e: close())
     begin()
