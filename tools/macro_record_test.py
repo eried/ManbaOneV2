@@ -4,6 +4,7 @@ for one firmware after the other.
     python tools\\macro_record_test.py             # the whole test, step by step
     python tools\\macro_record_test.py build       # only write the updaters to updater\\test_kit
     python tools\\macro_record_test.py report      # compare again from the logs of the last run
+    python tools\\macro_record_test.py turbo       # how fast a turbo button pulses: the main chip's clock
 
 The firmwares:
 
@@ -182,6 +183,33 @@ def find_run(whole, replay):
     return (ka[a0][0], ka[a1 - 1][0] + 1), same
 
 
+def split_plays(replay):
+    """The plays in ``replay``, told apart by themselves: the main chip plays a macro the same
+    every time, so plays are runs of steps with the same inputs and the same lengths. A list of
+    (first, end) into ``replay``; [] when nothing repeats (one play, or a macro of one or two
+    steps). Presses by hand and the waits between the plays fall outside."""
+    alike = lambda x, y: x.key == y.key and abs(x.length - y.length) <= max(0.025, 0.03 * x.length)
+    best, cover = [], 0
+    for n0 in range(len(replay)):
+        if not replay[n0].key or n0 < cover:         # inside a play already found
+            continue
+        starts, length, m = [n0], None, n0 + 1
+        while m < len(replay):
+            run = 0
+            while replay[m].key and m + run < len(replay) and n0 + run < m and alike(replay[n0 + run], replay[m + run]):
+                run += 1
+            if run >= 3:
+                starts.append(m)
+                length = run if length is None else min(length, run)
+                m += run
+            else:
+                m += 1
+        if length and len(starts) * length > sum(b - a for a, b in best):
+            best = [(s, s + length) for s in starts]
+            cover = best[0][1]
+    return best
+
+
 def find_plays(run, replay):
     """Every play of ``run`` (steps of the recording) in ``replay``: a list of (first, end) into
     ``replay``. A play has most of the run's inputs in their order; presses by hand between the
@@ -265,12 +293,14 @@ def one_macro(a, replay_take):
     whole_for = lambda opts: pad_logger.segments(a.states, *a.window, opts)
     if not any(s.key for s in whole_for(options(0.2, 0.1))):
         return out, ["    While you recorded, the PC got nothing (stock does that). What was replayed:"] + listing, None
-    found = [(find_run(whole_for(options(*k)), replay), k) for k in COARSE]
+    plays = split_plays(replay)                      # by themselves, when they repeat
+    sample = replay[slice(*plays[0])] if plays else replay
+    found = [(find_run(whole_for(options(*k)), sample), k) for k in COARSE]
     most = max((f[1] if f else 0) for f, _ in found)
     fits = [k for f, k in found if f and f[1] == most]
     whole = whole_for(options(*fits[0])) if most else []      # COARSE has the usual thresholds first
-    ra = whole[slice(*find_run(whole, replay)[0])] if most else []
-    plays = find_plays(ra, replay) if ra else []
+    ra = whole[slice(*find_run(whole, sample)[0])] if most else []
+    plays = (plays or find_plays(ra, replay)) if ra else []
     if not plays:
         return out, ["    Nothing the PC got while you recorded looks like what was replayed. Did this paddle "
                      "play the macro you just recorded? What was replayed:"] + listing, None
@@ -283,7 +313,8 @@ def one_macro(a, replay_take):
         out["plays"].append(numbers)
         speed = ("the same speed" if abs(numbers["scale"] - 1) < 0.03 else
                  f"{1 / numbers['scale']:.2f} x faster" if numbers["scale"] < 1 else f"{numbers['scale']:.2f} x slower")
-        lines.append(f"    Play {n}: {numbers['replayed_s']:.3f} s, {numbers['scale']:.0%} of the recorded time ({speed}). "
+        lines.append(f"    Play {n}: {b1 - b0} steps, {numbers['replayed_s']:.3f} s, {numbers['scale']:.0%} of the recorded "
+                     f"time ({speed}). "
                      + ("The same inputs in the same order" if numbers["same"] else
                         f"DIFFERENT inputs ({numbers['only_recording']} only recorded, {numbers['only_replay']} only replayed)")
                      + f"; allowing for the speed a step is off by {numbers['off_ms']:.0f} ms (median), "
@@ -545,6 +576,68 @@ def guided(ask=input, say=print, start=manba_modder.start_updater, wait=manba_mo
     return results
 
 
+def turbo_rates(states, opts=None):
+    """The pulsing inputs in a log: {input: (presses, ms from one press to the next, median)}.
+    Only inputs pressed at least ten times at a steady pace count."""
+    steps = pad_logger.segments(states, states[0][0], states[-1][0], opts or options())
+    starts = {}
+    held = set()
+    for s in steps:
+        for label in set(s.key) - held:
+            starts.setdefault(label, []).append(s.start)
+        held = set(s.key)
+    out = {}
+    for label, times in starts.items():
+        gaps = sorted(b - a for a, b in zip(times, times[1:]))
+        if len(gaps) >= 9:
+            mid = gaps[len(gaps) // 2]
+            if sum(1 for g in gaps if abs(g - mid) <= 0.15 * mid) >= 0.8 * len(gaps):
+                out[label] = (len(times), mid * 1000)
+    return out
+
+
+def turbo_lines(rates):
+    """What the turbo pace says about the main chip's clock. In the firmware a turbo cycle lasts
+    10 x speed ticks (firmware/MAP.md 1.6) and the stock speed is 8: one press every 80 ms if a
+    tick is 1 ms as assumed, every 53.3 ms if a tick is 0.67 ms."""
+    lines = []
+    for label, (presses, period) in rates.items():
+        lines.append(f"  {label}: {presses} presses, one every {period:.1f} ms ({1000 / period:.1f} a second).")
+        if abs(period - 80) <= 4:
+            lines.append("    At the stock turbo speed that is a tick of 1 ms: the main chip's clock is as assumed, "
+                         "so it is the recorded step lengths that are short.")
+        elif abs(period - 160 / 3) <= 3:
+            lines.append("    At the stock turbo speed that is a tick of 0.67 ms: the main chip's clock runs 1.5 x "
+                         "faster than assumed, and so does everything it times.")
+        else:
+            lines.append(f"    The stock turbo speed gives 80 ms with a tick of 1 ms and 53.3 ms with a tick of 0.67 ms. "
+                         f"This is neither, so another speed is set: speed {period / 10:.1f} with a tick of 1 ms, or "
+                         f"{period * 0.15:.1f} with 0.67 ms (a speed is a whole number).")
+    return lines or ["  No input pulsed steadily. Set turbo on a button in the controller's menu, close the menu "
+                     "and hold that button."]
+
+
+def turbo(ask=input, say=print, find=guide.find_xinput):
+    """Log while a turbo button is held and say how fast it pulses."""
+    pad = find()
+    if pad is None:
+        raise SystemExit("No controller found. Connect it by USB cable in Xbox (XInput) mode and start again.")
+    OUT.mkdir(parents=True, exist_ok=True)
+    log = OUT / f"turbo_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
+    rec = Recorder(log, note="turbo")
+    rec.start(pad)
+    try:
+        say("Turbo check\n\n"
+            "  1. On the controller set turbo on a button (the stock speed if you can), and close the menu.\n"
+            "  2. Hold that button for five seconds.\n"
+            "  Press Enter here when done.")
+        ask("")
+    finally:
+        rec.stop()
+    _, states, _, _ = pad_logger.load_log(log)
+    say("\n".join(turbo_lines(turbo_rates(states) if len(states) > 1 else {})))
+
+
 def report(say=print):
     results = {key: show(latest(key), title, say) for key, title, _ in FIRMWARES if latest(key)}
     say("\n".join(overview(results)) if results else "No logs yet: run the test first.")
@@ -558,6 +651,8 @@ def main():
             print(f"Wrote {path.relative_to(ROOT)}")
     elif what == "report":
         report()
+    elif what == "turbo":
+        turbo()
     elif what == "":
         OUT.mkdir(parents=True, exist_ok=True)
         say, ask, note = guide.logged(LOG)

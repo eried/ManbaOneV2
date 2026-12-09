@@ -563,8 +563,11 @@ class Macros(unittest.TestCase):
             self.assertEqual((r["recorded"], len(r["plays"]), [p["same"] for p in r["plays"]]), (5, 3, [True] * 3))
             self.assertTrue(all(abs(p["scale"] - 0.5) < 0.03 for p in r["plays"]) and abs(r["from_s"] - 1.07) < 0.02, r)
             self.assertTrue(5 < r["spread_ms"] < 30, r)                   # the second play is 9 steps of 2 ms longer
+            again = [({"b": ["A"]}, 100), ({}, 100)] * 3 + [({"b": ["B"]}, 100)]              # a macro that repeats itself
+            twice = rt.compare(take(d / "f.jsonl", (again, [at(again, 0.66)] * 3)))[0]["M1"]
+            self.assertEqual((twice["recorded"], len(twice["plays"]), twice["plays"][0]["replayed"]), (4, 3, 4))
             self.assertEqual(r["plays"][0]["levels_differ"], 3)
-            self.assertIn("Play 1: 0.760 s, 50% of the recorded time (2.00 x faster). The same inputs in the same order", text)
+            self.assertIn("Play 1: 9 steps, 0.760 s, 50% of the recorded time (2.00 x faster). The same inputs in the same order", text)
             self.assertIn("The 3 plays are within", text)
             self.assertIn("B + LT: LT 60% while recording, 100% replayed", text)
             self.assertIn("1 input(s) between the plays are not in the recording and were left out", text)
@@ -597,6 +600,14 @@ class Macros(unittest.TestCase):
             self.assertIn("50% of the time", table)
         self.assertEqual([s for _, _, s in rt.FIRMWARES],
                          [{}, {"macro_passthrough": True}, {"macro_passthrough": True, "macro_exact": True}])
+        # the turbo check: the pace of a pulsing button against a tick of 1 ms and of 0.67 ms
+        pulses = lambda period: [(n * period / 2000, dict(NONE, b=["A"] if n % 2 == 0 else [])) for n in range(60)]
+        slow, fast = rt.turbo_rates(pulses(80)), rt.turbo_rates(pulses(160 / 3))
+        self.assertEqual((slow["A"][0], round(slow["A"][1], 1), round(fast["A"][1], 1)), (30, 80.0, 53.3))
+        self.assertIn("that is a tick of 1 ms", " ".join(rt.turbo_lines(slow)))
+        self.assertIn("that is a tick of 0.67 ms", " ".join(rt.turbo_lines(fast)))
+        self.assertIn("speed 6.0 with a tick of 1 ms, or 9.0 with 0.67 ms", " ".join(rt.turbo_lines(rt.turbo_rates(pulses(60)))))
+        self.assertIn("No input pulsed steadily", " ".join(rt.turbo_lines(rt.turbo_rates([(0, NONE), (1, NONE)]))))
 
     def test_the_macros_folder(self):
         import tempfile
