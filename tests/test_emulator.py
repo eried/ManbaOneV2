@@ -466,6 +466,54 @@ class ModdedFirmware(unittest.TestCase):
                          [["-", "a", "-", "x"], ["y", "a", "y", "x"], ["-", "a", "-", "x"], ["-", "a", "-", "x"]])
         self.assertEqual(run({}), [["-"] * 4, ["y"] * 4, ["-"] * 4, ["-"] * 4])     # stock: the screen's list rules
 
+    def test_macro_toggle_stops_a_macro_on_a_second_press(self):
+        """"Macro toggle": a second press of the playing button stops its macro, a held button plays
+        it once, and another back button stops it and plays its own, also while the first is still
+        held. Stock ignores the second press, repeats while held and mixes two held buttons."""
+        import core
+        import mods
+        from manba import Manba
+        macros = {"m1": mods.macro_from_text("A 200\nwait 100\nB 200\nwait 100\nX 200\n"),
+                  "m3": mods.macro_from_text("Y 200\nwait 100\nY 200\n"), "m2": mods.macro_from_text("RB 50\n")}
+
+        def run(plan, **settings):
+            """What the PC gets, as "buttons and ms" in turn. The tool's M1 and M3 are on the
+            emulator's paddles m2 and m4."""
+            s = dict(mods.stock_settings(), macros=macros, **settings)
+            y, _ = mods.apply(core.load_xcod(), s)
+            self.assertEqual(mods.read(y), s)
+            e = Manba(xcod=y)
+            e.boot()
+            e.run_ms(300)
+            e.usb_connect("xinput")
+            e.run_ms(300)
+            out, last, since = [], "", 0
+            for t in range(max(plan) + 1500):
+                if t in plan:
+                    (e.press if plan[t][0] == "+" else e.release)(plan[t][1:])
+                e.run_ms(1)
+                now = "".join(sorted(e.xinput()["buttons"])) or "-"
+                if now != last:
+                    if last:
+                        out.append(f"{last}{t - since}")
+                    last, since = now, t
+            self.assertIsNone(e.crashed)
+            return " ".join(out)
+        whole, other = "-20 a205 -105 b205 -105 x205", "y205 -105 y205"
+        for plan, stock, toggle in (
+                ({20: "+m2", 80: "-m2"}, whole, whole),                                           # press and let go
+                ({20: "+m2", 80: "-m2", 400: "+m2", 460: "-m2"}, whole, "-20 a205 -105 b70"),       # again: it stops
+                ({20: "+m2", 80: "-m2", 400: "+m2", 460: "-m2", 900: "+m2", 960: "-m2"},          # a third press
+                 whole + " -55 a205 -105 b205 -105 x205", "-20 a205 -105 b70 -500 a205 -105 b205 -105 x205"),
+                ({20: "+m2", 1000: "-m2"}, whole + " a205 -105 b205 -105 x205", whole),              # held: once
+                ({20: "+m2", 80: "-m2", 400: "+m4", 460: "-m4"}, "-20 a205 -105 b70 " + other,     # the other button
+                 "-20 a205 -105 b70 " + other),
+                ({20: "+m2", 300: "+m4", 400: "-m2", 500: "-m4"}, "-20 a205 -75 ay100 " + other,   # while still held
+                 "-20 a205 -75 " + other),
+                ({20: "+m1", 500: "-m1"}, "-20 rb480", "-20 rb480")):                              # one step: held
+            self.assertEqual(run(plan), stock, plan)
+            self.assertEqual(run(plan, macro_toggle=True), toggle, plan)
+
     def test_macro_replay_speed_plays_every_step_longer(self):
         """"Macro replay speed": every step of a macro, the first one too, lasts 97/64 of its
         length plus the units picked; without it the steps last as written."""

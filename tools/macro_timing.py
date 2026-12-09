@@ -6,7 +6,7 @@
     python tools\\macro_timing.py back        # only put a firmware back
     python tools\\macro_timing.py emulator    # the same measurement on the emulator
 
-The test firmware is stock except for four macros. Each presses A and B in turn:
+The test firmware is stock except for four macros and "Macro toggle". Each macro presses A and B in turn:
 
     M1  40 steps of 50 ms (2 s)        M2  40 steps of 250 ms (10 s)
     M3  10 steps of 1000 ms (10 s)     M4  4 steps of 2500 ms (10 s)
@@ -14,7 +14,9 @@ The test firmware is stock except for four macros. Each presses A and B in turn:
 A fixed time added to every step makes the macros with more steps longer (M2, M3 and M4 are
 all 10 s as written). A clock that runs fast or slow changes all of them by the same share (M1
 and M2 have the same steps, of different length). The steps and their length also tell which
-macro a paddle played.
+macro a paddle played. That the macros play at all shows they survive the list of macros the
+controller's screen sends at every start. Last, a long macro is started and its button pressed
+again: with "Macro toggle" it stops.
 
 The whole test tells you when to put the controller in update mode, opens the updater when you
 press Enter, waits until you have closed it, finds the controller again, asks for M1 to M4 and
@@ -46,11 +48,15 @@ def test_macros():
             for key, (steps, ms) in TESTS.items()}
 
 
+SETTINGS = {"macro_toggle": True}                # on top of the four macros
+
+
 def build():
-    exe, _ = manba_modder.build(manba_modder.STOCK_UPDATER, {"macros": test_macros()})
+    settings = dict(SETTINGS, macros=test_macros())
+    exe, _ = manba_modder.build(manba_modder.STOCK_UPDATER, settings)
     OUT.mkdir(parents=True, exist_ok=True)
     UPDATER.write_bytes(exe)
-    assert manba_modder.changed(manba_modder.read_updater(UPDATER)) == {"macros": test_macros()}
+    assert manba_modder.changed(manba_modder.read_updater(UPDATER)) == settings
     return UPDATER
 
 
@@ -109,6 +115,8 @@ def fit(results):
 
 def report(results):
     """The table and what it means, as lines of text."""
+    toggle = results.get("toggle")
+    results = {k: v for k, v in results.items() if k != "toggle"}
     lines = ["", "Paddle  played     steps  written  measured  longer per step  whole macro"]
     for paddle, r in results.items():
         lines.append(f"{paddle.upper():<7} tool's {r['macro'].upper():<4} {r['steps']:>5}  {r['written_ms']:>5} ms"
@@ -138,6 +146,11 @@ def report(results):
         lines.append("Paddles: " + ", ".join(f"{p.upper()} played the tool's {m.upper()}" for p, m in swapped.items()) + ".")
     elif good:
         lines.append("Paddles: each one played the macro the tool put on it.")
+    if toggle:
+        lines.append(f"Toggle: the second press stopped the macro after {toggle['played_ms'] / 1000:.1f} s."
+                     if toggle["stopped"] else
+                     f"Toggle: the macro played to its end ({toggle['played_ms'] / 1000:.1f} s): the second press "
+                     "did not stop it.")
     return lines
 
 
@@ -236,7 +249,22 @@ def press_paddles(pad, say):
             continue
         results[paddle] = r = measure(*got)
         say(f"     got {r['steps']} steps, {r['measured_ms']:.1f} ms each.")
+    long = next((p for p, r in results.items() if r["sure"] and r["total_written_ms"] >= 10000), None)
+    if long:                                         # "Macro toggle": a second press stops the macro
+        say(f"  Toggle: press {long.upper()} once, and press it again after about two seconds...")
+        got = listen(held, time.perf_counter, lambda: time.sleep(0.0005), limit=120.0)
+        if got is not None:
+            results["toggle"] = toggle = toggled(got, results[long])
+            say(f"     it played {toggle['played_ms'] / 1000:.1f} s of {toggle['whole_ms'] / 1000:.1f} s.")
     return results
+
+
+def toggled(got, whole):
+    """What a play that should have been stopped by a second press tells: how long it lasted
+    against the whole macro (``whole``: that macro's measurement), and whether it stopped."""
+    starts, end = got
+    played = (end - starts[0]) * 1000
+    return {"played_ms": round(played, 1), "whole_ms": whole["total_ms"], "stopped": played < 0.8 * whole["total_ms"]}
 
 
 def put_back(watch, ask, say, start, wait):

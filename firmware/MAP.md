@@ -263,7 +263,15 @@ located by pattern, as in `tools/patches.py`.
   0x10015f90 for the first step and at 0x10015da2 for each next one (the two hooks of "Macro
   replay speed"); a step ends when the time is above the length.
 * Pressing the playing button again changes nothing, another back button stops the macro and
-  starts its own, and a macro goes on after the button is let go [C: emulator].
+  starts its own, a macro goes on after the button is let go, and a held button plays its macro
+  over and over [C: emulator]. The flag byte `0x1101f`: `macro_play` XORs the held back buttons
+  (`0x112f5`) into it on every pass (0x10015b88), so a held button's bit flips each pass; a macro
+  starts when its bit and its button are set and nothing plays (third loop, 0x10015ed2), and when
+  the byte and `0x112f5` are not zero every macro that is not exactly the held buttons' is
+  stopped (0x10015cca). Bits 4-7 are zero in stock.
+* "Macro toggle" (the modder) stores at 0x10015b88 the buttons newly pressed in the low bits and
+  the buttons held in the high bits, stops the macro whose button is newly pressed, and at
+  0x10015cca hides the high bits [C: emulator; not flashed].
 * **A recorded macro replays faster than it was pressed** [C: controller, 2026-12-09, pass-through
   and Record as played, four macros of 5 to 21 s, three plays each]: the same inputs in the same
   order, each play within 3 ms of the others, every step at 0.66 of its recorded length less

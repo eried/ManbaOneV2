@@ -478,6 +478,14 @@ class Macros(unittest.TestCase):
         self.assertTrue(abs(extra - 5) < 0.6 and abs(factor - 1.02) < 0.001, (extra, factor))
         self.assertIn("clock runs 2.0% slow", " ".join(macro_timing.report(slow)))
         self.assertIn("too few macros", " ".join(macro_timing.report({"m1": play(40, 55)})))
+        # the toggle check: a long macro stopped by a second press, or played to its end
+        whole = play(40, 255)
+        cut = macro_timing.toggled(([1.0, 1.255, 1.51], 3.1), whole)
+        self.assertEqual((cut["stopped"], cut["played_ms"], cut["whole_ms"]), (True, 2100.0, 10200.0))
+        self.assertIn("the second press stopped the macro after 2.1 s", " ".join(macro_timing.report({"m2": whole, "toggle": cut})))
+        full = macro_timing.toggled(([1.0], 11.2), whole)
+        self.assertIn("did not stop it", " ".join(macro_timing.report({"m2": whole, "toggle": full})))
+        self.assertEqual(macro_timing.SETTINGS, {"macro_toggle": True})
         # the updater is opened only after Enter, and without a controller in update mode only on a yes
         class Seen:
             mode = None

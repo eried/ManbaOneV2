@@ -247,6 +247,10 @@ SITES = {
     "snap_trigger": Site("89451545efe06fc6", "03478400", "a304a400"),
     "snap_stick": Site("23139901", "83d78d05", "a1832302f400"),
     # macro_play: the length of a step is stored, for the next step (0x10015da2) and the first (0x10015f90)
+    # macro_play: the store of the back buttons' flag byte, right after the registers are saved (0x10015b88)
+    "macro_edge": Site("86cca2cab98f", "a38ff900", "c567838767fd"),
+    # macro_play: the flag byte is read to see if a back button changed (0x10015cca)
+    "macro_changed": Site("e39efbf2", "83c7f901", "c56d91cb"),
     "macro_dur_next": Site("83c73747a206d58f", "2390f900", "8946631dd602"),
     "macro_dur_first": Site("b386ec00d18f", "2390f600", "4243b2482248"),
     # bInterval of the HID and Switch Pro IN endpoints
@@ -433,6 +437,10 @@ MODS = [
         "Steps shorter than about 50 ms may not be stored at all, and nothing brings those back.",
         "choice", 0, choices=STRETCH,
         labels=["a third faster"] + [f"as recorded: 1.5 x + {n * 5} ms a step" for n in STRETCH[1:]]),
+    Mod("macro_toggle", "Buttons", "Macro toggle",
+        "Pressing the back button of a playing macro again stops it. A macro starts when its button "
+        "is pressed and does not start over while the button stays held. Stock: a second press does "
+        "nothing and a held button plays its macro over and over.", "bool", False),
     Mod("turbo_factor", "Buttons", "Turbo speed",
         "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
@@ -717,10 +725,11 @@ def _macro_plan(macros, snap=None):
     Everything is packed against the end of the last free gaps, so the light show keeps the front.
     ``snap``: the code of _snap_of, which then sits at the very end with the macros in front of it."""
     room = [[a, a + size] for a, size, _, _ in reversed(GAPS[MACRO_GAPS:])]
-    fixed = {}
-    if snap:
-        room[0][1] = min(snap)
-        fixed.update(snap)
+    fixed = dict(snap or {})
+    for at in fixed:                               # each sits at the end of its gap: the room ends there
+        for f in room:
+            if f[0] <= at < f[1]:
+                f[1] = at
     if not macros:
         return None, fixed
 
@@ -1238,10 +1247,56 @@ STRETCH_ENTRIES = {"next": STRETCH_AT, "first": STRETCH_AT + STRETCH_LEN // 2}
 STRETCH_EXTRA_AT = STRETCH_AT + 6 * 4                  # the addi of the first routine: it holds ``extra``
 
 
+TOGGLE_AT_SITE = 0x10015B88                            # site "macro_edge"
+MACRO_FLAGS = 0x1101F                                  # macro_play's flag byte of the back buttons
+
+
+def _toggle_code(at):
+    """Code at ``at`` for "Macro toggle", called from macro_play (0x10015b6e) in place of the store
+    of its flag byte, which it does with another value before it returns.
+
+    Stock keeps in the low four bits of MACRO_FLAGS a bit per back button that flips on every pass
+    while the button is held; a macro starts when its bit and its button are both set and nothing
+    plays. Here the low bits are the buttons pressed since the last pass, and the high four bits
+    (zero in stock) the buttons held at the last pass. A new press of the button whose macro plays
+    clears its bit in MACRO_PLAYING and is not passed on, so the macro stops and does not start
+    again; any other new press goes through as in stock.
+
+    At the site a4 holds the buttons held now and s3 is 0x11000; a1-a3 and a5 are free (a5 is set
+    right after, the function takes no arguments), ra was saved four instructions before.
+
+    A second routine, at ``at`` + TOGGLE_CHANGED, replaces the read of the flag byte that asks
+    "did a back button change?" (TOGGLE_CHANGED_SITE) and leaves the high bits out of the answer:
+    stock then stops every macro that is not the held button's, on every pass a button is held."""
+    hi, lo = _hi_lo(MACRO_PLAYING)
+    flag = MACRO_FLAGS - 0x11000
+    return _asm([
+        lbu("a1", flag, "s3"), srli("a1", "a1", 4), xori("a1", "a1", -1), and_("a1", "a1", "a4"),   # newly pressed
+        lui("a2", hi), lbu("a3", lo, "a2"),
+        and_("a5", "a1", "a3"),                        # a new press of a button whose macro plays
+        ("b", "beq", "a5", "zero", "keep"),
+        xor("a3", "a3", "a5"), sb("a3", lo, "a2"),     # stop it
+        xor("a1", "a1", "a5"),                         # and do not start it again
+        "keep:",
+        slli("a5", "a4", 4), or_("a5", "a5", "a1"),
+        bytes.fromhex(SITES["macro_edge"].stock),      # sb a5, 0x1f(s3)
+        jalr("zero", "ra", 0),
+        bytes.fromhex(SITES["macro_changed"].stock),   # lbu a5, 0x1f(s3)
+        andi("a5", "a5", 15),
+        jalr("zero", "ra", 0)], at)
+
+
+TOGGLE_LEN = len(_toggle_code(0x10000000))
+TOGGLE_CHANGED, TOGGLE_CHANGED_SITE = TOGGLE_LEN - 12, 0x10015CCA      # the second routine and its site
+TOGGLE_AT = GAPS[-2][0] + GAPS[-2][1] - TOGGLE_LEN     # the end of the free gap before the last one
+
+
 def _snap_of(s):
-    """The code at the end of the free space that ``s`` needs, for "Record as played" and "Macro
-    replay speed": {address: code}, or None."""
+    """The code at the end of the free space that ``s`` needs, for "Record as played", "Macro
+    replay speed" and "Macro toggle": {address: code}, or None."""
     out = {}
+    if s.get("macro_toggle"):
+        out[TOGGLE_AT] = _toggle_code(TOGGLE_AT)
     if s.get("macro_exact"):
         out[SNAP_AT] = _snap_code(SNAP_AT)
     if s.get("macro_stretch"):
@@ -2003,6 +2058,9 @@ def _writes(s, legacy=False, min_press=2):
     if s["macro_exact"]:
         put("snap_trigger", 0, jal("ra", SNAP_ENTRIES["triggers"] - SNAP_TRIGGER_AT), "record as played")
         put("snap_stick", 0, jal("ra", SNAP_ENTRIES["sticks"] - SNAP_STICK_AT), "")
+    if s["macro_toggle"]:
+        put("macro_edge", 0, jal("ra", TOGGLE_AT - TOGGLE_AT_SITE), "macro toggle")
+        put("macro_changed", 0, jal("ra", TOGGLE_AT + TOGGLE_CHANGED - TOGGLE_CHANGED_SITE), "")
     if s["macro_stretch"]:
         put("macro_dur_next", 0, jal("ra", STRETCH_ENTRIES["next"] - STRETCH_NEXT_AT), "macro replay speed")
         put("macro_dur_first", 0, jal("ra", STRETCH_ENTRIES["first"] - STRETCH_FIRST_AT), "")
@@ -2179,6 +2237,7 @@ def read(xcod):
     r = {key: site.read(xcod) for key, site in SITES.items()}
     s = {"macro_passthrough": r["passthrough"] == addi("zero", "zero", 0),
          "macro_exact": r["snap_trigger"].hex() != SITES["snap_trigger"].stock,
+         "macro_toggle": r["macro_edge"].hex() != SITES["macro_edge"].stock,
          "macro_stretch": 0 if r["macro_dur_next"].hex() == SITES["macro_dur_next"].stock else imm_i(
              r[f"gap{len(GAPS) - 1}"][STRETCH_EXTRA_AT - GAPS[-1][0]:][:4]),
          "poll_hid_1ms": r["poll_hid"] == b"\x01",
