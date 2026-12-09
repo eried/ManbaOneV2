@@ -436,7 +436,7 @@ MODS = [
         "\"As recorded\" plays every step 1.5 times as long plus the time picked. "
         "Steps shorter than about 50 ms may not be stored at all, and nothing brings those back.",
         "choice", 0, choices=STRETCH,
-        labels=["a third faster"] + [f"as recorded: 1.5 x + {n * 5} ms a step" for n in STRETCH[1:]]),
+        labels=["a third faster"] + [f"as recorded + {n * 5} ms" for n in STRETCH[1:]]),
     Mod("macro_toggle", "Buttons", "Macro toggle",
         "Pressing the back button of a playing macro again stops it. A macro starts when its button "
         "is pressed and does not start over while the button stays held. Stock: a second press does "

@@ -329,8 +329,9 @@ def choose(root, title, text, options):
 
 
 MACRO_DIR = ROOT / "macros"                     # one text file per macro, next to the tool
-# The Macros tab is hidden: on a real controller the screen chip sends its own macro list at start
-# and that overwrites the built-in ones (firmware/MAP.md 1.7). Hidden, no macro goes into a build.
+# The Macros tab is hidden until its macros are seen to play on a controller: the screen chip sends
+# its own macro list at every start, and the code that puts the built-in ones back after that has
+# only run in the emulator (firmware/MAP.md 1.7). Hidden, no macro goes into a build.
 SHOW_MACROS = False
 MACRO_RULES = """# One step per line: held, then ms
 # Buttons: A B X Y LB RB LT RT LS RS
@@ -835,6 +836,150 @@ def accept_files(win, handler):
         return False
 
 
+TIMING_HELP = ("Record a macro on the controller and play it: this shows how the replay compares with what "
+               "you pressed (the same steps, how fast, which levels). Needs Macro pass-through on the "
+               "controller: without it nothing reaches the PC while its menu is open.")
+
+
+def first_xinput():
+    """The first XInput controller, or None."""
+    import pad_logger
+    pads = [i for backend, i, _ in pad_logger.find_pads() if backend == "xinput"]
+    return pad_logger.XInputPad(pads[0]) if pads else None
+
+
+def timing_window(root, folder=None, find=first_xinput, show=None):
+    """The "Macro timing test" window. One macro at a time: it is recorded on the controller while
+    this logs what the PC gets, then played a few times; Compare finds each play in its recording
+    and says how they differ (macro_compare.py). The log and a page with every input recorded,
+    replayed and replayed stretched go to ``folder``; ``show(path)`` opens the page."""
+    import queue
+    import time
+    import tkinter as tk
+    import webbrowser
+    from tkinter import messagebox, ttk
+    import macro_compare
+    import pad_logger
+    pad = find()
+    if pad is None:
+        messagebox.showinfo("Macro timing test", "No controller found.\n\nConnect it by USB cable in Xbox (XInput) "
+                            "mode and try again.", parent=root)
+        return None
+    folder = Path(folder or OUT_DIR / "macro_timing")
+    show = show or (lambda path: webbrowser.open(Path(path).as_uri()))
+    win = tk.Toplevel(root)
+    win.withdraw()
+    win.title("Macro timing test")
+    win.transient(root)
+    f = ttk.Frame(win, padding=12)
+    f.pack(fill="both", expand=True)
+    head = ttk.Label(f, wraplength=640, justify="left")
+    head.pack(anchor="w")
+    box = ttk.Frame(f)
+    box.pack(fill="both", expand=True, pady=(8, 4))
+    text = tk.Text(box, width=92, height=20, wrap="none", font=("Consolas", 9), state="disabled")
+    bar = ttk.Scrollbar(box, orient="vertical", command=text.yview)
+    text.configure(yscrollcommand=bar.set)
+    text.pack(side="left", fill="both", expand=True)
+    bar.pack(side="right", fill="y")
+    now = ttk.Label(f, font=("Consolas", 9))
+    now.pack(anchor="w")
+    row = ttk.Frame(f)
+    row.pack(fill="x", pady=(8, 0))
+    events = queue.Queue()                           # from the logging thread: Tk is touched only here
+    state = {"rec": None, "n": 0, "phase": "", "log": None}
+
+    def write(line, clear=False):
+        text.configure(state="normal")
+        if clear:
+            text.delete("1.0", "end")
+        text.insert("end", line + "\n")
+        text.see("end")
+        text.configure(state="disabled")
+
+    def begin():
+        folder.mkdir(parents=True, exist_ok=True)
+        state.update(log=folder / f"take_{time.strftime('%Y%m%d_%H%M%S')}.jsonl", n=1, phase="record")
+        state["rec"] = macro_compare.Recorder(state["log"], note="Macro timing test",
+                                              on_step=lambda t, key: events.put(("step", t, key)),
+                                              on_state=lambda t, s: events.put(("state", s)))
+        state["rec"].start(pad)
+        write("Every change the PC gets is listed here.", clear=True)
+        update()
+
+    def update():
+        n, phase = state["n"], state["phase"]
+        head.configure(text={
+            "record": f"Macro {n}: on the controller record a macro on a back button (menu, record, save, close the "
+                      "menu). Long holds and pauses of a second or more show the timing best. Then click Saved.",
+            "play": f"Macro {n}: press that back button a few times, and wait each time until the macro has finished. "
+                    "Then click Played for another macro, or Compare.",
+            "done": "Done. The page with every input recorded, replayed and replayed stretched is open in the browser.",
+        }[phase])
+        main.configure(text={"record": "Saved: now I play it", "play": "Played: another macro", "done": "Start again"}[phase])
+        compare.configure(state="normal" if phase == "play" or (phase == "record" and n > 1) else "disabled")
+
+    def step():
+        if state["phase"] == "done":
+            return begin()
+        state["rec"].mark()
+        write(f"--- macro {state['n']}: {'saved, now the plays' if state['phase'] == 'record' else 'played'} ---")
+        if state["phase"] == "record":
+            state["phase"] = "play"
+        else:
+            state.update(n=state["n"] + 1, phase="record")
+        update()
+
+    def finish():
+        rec = state["rec"]
+        if state["phase"] == "play":
+            rec.mark()
+        rec.stop()
+        state.update(rec=None, phase="done")
+        results, lines, pictures = macro_compare.compare(state["log"])
+        page = state["log"].with_suffix(".html")
+        page.write_text(macro_compare.page("Macro timing test", results, lines, pictures), encoding="utf-8")
+        write("\n".join(lines) + f"\n\nSaved: {page}", clear=True)
+        text.see("1.0")
+        now.configure(text="")
+        update()
+        if pictures:
+            show(page)
+
+    def poll():
+        try:
+            while True:
+                event = events.get_nowait()
+                if event[0] == "step" and state["rec"] is not None:
+                    write(f"  {event[1]:8.3f}  {pad_logger.describe(event[2])}")
+                elif event[0] == "state" and state["rec"] is not None:
+                    now.configure(text=macro_compare.now_line(event[1]).strip())
+        except queue.Empty:
+            pass
+        if win.winfo_exists():
+            win.after(50, poll)
+
+    def close():
+        if state["rec"] is not None:
+            state["rec"].stop()
+            state["rec"] = None
+        win.destroy()
+    main = ttk.Button(row, command=step, width=24)
+    main.pack(side="left")
+    compare = ttk.Button(row, text="Compare", command=finish, width=12)
+    compare.pack(side="left", padx=(6, 0))
+    ttk.Button(row, text="Close", command=close, width=10).pack(side="right")
+    win.protocol("WM_DELETE_WINDOW", close)
+    win.bind("<Escape>", lambda e: close())
+    begin()
+    poll()
+    win.update_idletasks()
+    center_on(root, win, win.winfo_reqwidth(), win.winfo_reqheight())
+    win.deiconify()
+    win.lift()
+    return win
+
+
 def hide_close_button(win):
     """Windows: take the close button off the title bar of ``win``."""
     if sys.platform != "win32":
@@ -1053,6 +1198,12 @@ def run_gui():
                 anchor="w", padx=(22, 0))
         w["mark"] = mark
         widgets[mod.key] = w
+
+    item = ttk.Frame(group_frames["Buttons"])        # not an option: a test of the macro options above
+    item.grid(row=len(group_items["Buttons"]), column=0, sticky="ew", pady=(10, 4))
+    ttk.Button(item, text="Macro timing test...", command=lambda: timing_window(root)).pack(anchor="w")
+    ttk.Label(item, text=TIMING_HELP, foreground="#555", wraplength=wrap, justify="left").pack(
+        anchor="w", padx=(22, 0), pady=(2, 0))
 
     # ------------------------------------------------------------------ Lights tab
     def build_lights(parent):

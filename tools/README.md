@@ -14,9 +14,19 @@ python tools\manba_modder.py --list                            # settings keys
 * Starts from the stock `ManbaOne_V2.21.exe` (checked by SHA-256).
 * Loads settings from a `.json` or from any updater it built.
 * Options are in `mods.py`, each a unique byte pattern checked before patching.
-* Macros tab, **hidden** (`SHOW_MACROS` in `manba_modder.py`): tested on a controller, the screen
-  chip sends its own macro list at start and that overwrites the built-in macros, so they never
-  play. While hidden, no macro goes into a build. What it does when shown:
+* Macro options on the Buttons tab, none flashed yet except pass-through: "Record as played"
+  (sticks and triggers all or nothing while the menu is open), "Macro replay speed" (a macro
+  recorded on the controller replays every step at 0.66 of its length less about 14 ms; this plays
+  each step 97/64 as long plus the ms picked) and "Macro toggle" (a second press of the playing
+  button stops its macro, a held button plays it once). "Macro timing test..." opens a window that
+  logs what the PC gets while you record a macro on the controller, then its plays, and compares
+  them (`macro_compare.py`): the same steps, the speed, the levels, and a page with every input
+  recorded, replayed and replayed stretched.
+* Macros tab, **hidden** (`SHOW_MACROS` in `manba_modder.py`) until its macros are seen to play on
+  a controller. The controller's screen sends its own macro list at every start, which replaced
+  the built-in macros; the firmware now puts them back each time a table is written, so a button
+  with a built-in macro always plays it and the screen cannot show it (emulator only so far).
+  While hidden, no macro goes into a build. What it does when shown:
   each macro is a text file in the `macros` folder (not committed), one step per line:
   what is held, then the ms (`A 500`, `wait 100`, `B + LT + left stick up 250`). Drag a macro onto
   M1 to M4 and it is built into the updater. A `.txt` dragged in from Explorer is copied to the
@@ -81,12 +91,14 @@ All read only:
   updater on Enter, waits until it is closed, finds the controller, asks for M1 to M4, then opens
   the updater that puts a firmware back. `measure` only measures, `back` only puts a firmware
   back, `emulator` does it on the emulator. It writes what it says and is answered to
-  `updater\test_kit\macro_timing_log.txt`. On a controller the test macros do not play (see the
-  Macros tab above).
+  `updater\test_kit\macro_timing_log.txt`. That the test macros play at all shows they survive the
+  screen's own macro list. The test firmware also has "Macro toggle": last, a long macro is
+  started and its button pressed again.
 * `macro_record_test.py`: for stock, Macro pass-through and pass-through with Record as played, it
-  opens the updater on Enter, logs what the PC gets while you record macros on M1 to M4 on the
-  controller, then logs each paddle's replay. Each replay is found in the recording by what is
-  held and in which order, so menu presses stay out and a replay at another speed is found too.
+  opens the updater on Enter, then for one macro at a time logs what the PC gets while you record
+  it on the controller and while you play it a few times. Each play is found in the recording by
+  what is held and in which order, so menu presses stay out and a replay at another speed is
+  found too (`macro_compare.py`, also behind the tool's "Macro timing test" window).
   It tells the speed, the steps and the stick and trigger levels that differ, and writes a page
   per firmware with each input recorded, replayed, and replayed stretched to the recorded length.
   `report` compares again from the logs in `updater\test_kit\macro_record_test`.

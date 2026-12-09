@@ -45,7 +45,8 @@ More: [updater](updater/README.md), [tools](tools/README.md), [emulator](emulato
 - [x] Send keypresses when recording macro
 - [x] Modder tool with tunable settings
 - [x] Custom LED animations and themes (Light Show)
-- [ ] Macros made on the PC (the screen overwrites them at start: hidden in the tool)
+- [ ] Macros replay as recorded, a second press stops a macro (not flashed yet)
+- [ ] Macros made on the PC (the screen overwrites them at start; a fix is not flashed yet: hidden in the tool)
 - [x] Emulator of the main chip running the real firmware
 - [x] Screen themes: recolor and replace pictures (proven on the G01 screen firmware)
 - [ ] Change permanent image while using (needs the screen chip, see [screen/README.md](screen/README.md))
