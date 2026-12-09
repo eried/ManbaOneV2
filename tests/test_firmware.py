@@ -514,78 +514,83 @@ class Macros(unittest.TestCase):
         self.assertIn("each one played the macro the tool put on it", " ".join(right))
 
     def test_the_macro_record_test(self):
-        """macro_record_test.py: from a log of a recording and its replay it leaves the menu presses
-        out, says whether the steps and their lengths agree, which levels differ and where the
-        screen's thresholds must be."""
+        """macro_record_test.py: each replay is found in the recording by what is held and in which
+        order, whatever its speed; menu presses and presses by hand stay out; it tells the speed,
+        the steps that differ and the levels that differ."""
         import tempfile
         import macro_record_test as rt
         NONE = {"b": [], "lx": 0, "ly": 0, "rx": 0, "ry": 0, "lt": 0, "rt": 0}
-        MACRO = [({"b": ["A"]}, 200), ({}, 100), ({"b": ["B"], "lt": 0.6}, 300), ({}, 100),
-                 ({"lx": 0.7}, 250), ({}, 150), ({"rt": 0.3}, 200), ({}, 100), ({"b": ["X"], "ry": 1.0}, 120)]
+        ONE = [({"b": ["A"]}, 200), ({}, 100), ({"b": ["B"], "lt": 0.6}, 300), ({}, 100),
+               ({"lx": 0.7}, 250), ({}, 150), ({"rt": 0.3}, 200), ({}, 100), ({"b": ["X"], "ry": 1.0}, 120)]
+        TWO = [({"b": ["Y"]}, 400), ({}, 200), ({"b": ["Up"]}, 30), ({}, 200), ({"b": ["A"]}, 600)]
         FULL = {"lt": 1.0, "rt": 1.0, "lx": 1.0}
+        full = lambda macro: [({k: FULL.get(k, v) for k, v in s.items()}, ms) for s, ms in macro]
 
-        def take(path, sent, longer=5):
-            """A log: the menu presses and ``sent`` (None: nothing reaches the PC), mark 1, the
-            replay with every step ``longer`` ms longer and at full level, mark 2."""
+        def take(path, sent, played, speed=1.0, hand=()):
+            """A log: menu presses and each macro of ``sent`` (None: nothing reaches the PC), mark
+            1, then each macro of ``played`` at ``speed`` and full level with a mark after it."""
             rec, t = rt.Recorder(path), [0]
 
             def hold(state, ms):
-                for _ in range(ms):
+                for _ in range(round(ms)):
                     rec.feed(t[0] / 1000, dict(NONE, **state))
                     t[0] += 1
             hold({}, 300)
-            if sent is not None:
-                for state, ms in [({"b": ["Down"]}, 80), ({}, 200), ({"b": ["A"]}, 90), ({}, 400)] + sent \
-                        + [({}, 500), ({"b": ["B"]}, 70)]:
+            for macro in sent or []:
+                for state, ms in [({"b": ["Down"]}, 80), ({}, 200), ({"b": ["Start"]}, 90), ({}, 400)] + macro \
+                        + [({}, 500), ({"b": ["Start"]}, 70), ({}, 300)]:
                     hold(state, ms)
             hold({}, 600)
             rec.mark()
-            hold({}, 400)
-            for state, ms in MACRO:
-                hold({k: FULL.get(k, v) for k, v in state.items()}, ms + longer)
-            hold({}, 700)
-            rec.mark()
+            for macro in played:
+                hold({}, 400)
+                for state, ms in (list(hand) if macro else []) + [(s, ms * speed) for s, ms in full(macro or [])]:
+                    hold(state, ms)
+                hold({}, 700)
+                rec.mark()
             rec.stop()
             return path
 
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            r, lines = rt.compare(take(d / "passthrough.jsonl", MACRO))          # levels as pressed
+            results, lines, pictures = rt.compare(take(d / "a.jsonl", [ONE, TWO], [ONE, TWO, None], speed=0.5,
+                                                       hand=[({"b": ["Back"]}, 90), ({}, 300)]))
             text = " ".join(lines)
-            self.assertEqual((r["recorded"], r["replayed"], r["same"]), (9, 9, True))    # the menu presses left out
-            self.assertTrue(r["fits"] > 0.85 and abs(r["from_s"] - 1.07) < 0.02, r)       # lined up by time
-            self.assertIn("Lined up by time: the replay fits what the PC got from 1.1 s to 2.6 s", text)
-            self.assertTrue(abs(r["longer_ms"] - 5) < 0.5 and abs(r["speed"] - 1) < 0.03, r)
-            self.assertEqual(r["levels_differ"], 3)
-            self.assertIn("step 3: LT 60% while recording, 100% replayed", text)
-            self.assertIn("step 5: left stick 70% while recording, 100% replayed", text)
-            self.assertIn("a stick as tilted from between 5% and 70%", text)
-            self.assertIn("a trigger as pressed from between 5% and 30%", text)
-            self.assertTrue((d / "passthrough.html").is_file())
-            full = [({k: FULL.get(k, v) for k, v in s.items()}, ms) for s, ms in MACRO]
-            r, lines = rt.compare(take(d / "as_played.jsonl", full, longer=0))   # sent as replayed
-            self.assertEqual((r["same"], r["levels_differ"], round(r["longer_ms"])), (True, 0, 0))
+            self.assertEqual(list(results), ["M1", "M2", "M3"])
+            r = results["M1"]                                             # found among the menu presses, at half speed
+            self.assertEqual((r["recorded"], r["replayed"], r["same"], r["levels_differ"]), (5, 5, True, 3))
+            self.assertTrue(abs(r["scale"] - 0.5) < 0.02 and abs(r["k"] - 0.5) < 0.02 and abs(r["from_s"] - 1.07) < 0.02, r)
+            self.assertIn("Speed: the replay takes 50% of the recorded time (2.00 x faster).", text)
+            self.assertIn("B + LT: LT 60% while recording, 100% replayed", text)
+            self.assertIn("1 input(s) around the replay are not in the recording and were left out", text)
+            self.assertIn("a trigger as pressed from 10% to 30%", text)     # RT at 30% was recorded
+            r = results["M2"]                                             # the second macro, not the first
+            self.assertEqual((r["recorded"], r["same"]), (3, True))
+            self.assertTrue(r["from_s"] > 3, r)
+            self.assertEqual(results["M3"], {"replayed": 0, "recorded": 0})
+            self.assertIn("M3:     Nothing was replayed", text)
+            self.assertEqual(sorted(pictures), ["M1", "M2"])
+            html = rt.page("Test", results, lines, pictures)
+            self.assertEqual((html.count("<svg"), html.count("<h2>")), (2, 3))
+            results, lines, _ = rt.compare(take(d / "b.jsonl", [full(ONE)], [ONE]))    # sent as replayed, same speed
+            r = results["M1"]
+            self.assertEqual((r["same"], r["levels_differ"]), (True, 0))
+            self.assertTrue(abs(r["scale"] - 1) < 0.01, r)
+            self.assertIn("(the same speed)", " ".join(lines))
             self.assertIn("sent at the level the macro replays", " ".join(lines))
-            self.assertNotIn("The screen counts", " ".join(lines))
-            r, lines = rt.compare(take(d / "stock.jsonl", None))                 # nothing while recording
-            self.assertEqual((r["recorded"], r["replayed"], "same" in r), (0, 9, False))
+            self.assertNotIn("fits the replay best", " ".join(lines))
+            results, lines, _ = rt.compare(take(d / "c.jsonl", None, [ONE]))            # stock: nothing while recording
+            self.assertEqual((results["M1"]["recorded"], results["M1"]["replayed"], "same" in results["M1"]), (0, 5, False))
             self.assertIn("the PC got nothing", " ".join(lines))
-            wrong = [s for s in MACRO if s[0] != {"lx": 0.7}]                      # a step the PC never got
-            r, lines = rt.compare(take(d / "wrong.jsonl", wrong))
-            self.assertFalse(r["same"])
-            self.assertIn("DIFFERENT", " ".join(lines))
-            other = [({"b": ["Y"]}, 90), ({}, 700), ({"b": ["A"]}, 60), ({}, 60), ({"b": ["Y"]}, 400)]
-            r, lines = rt.compare(take(d / "other.jsonl", other))                # another macro played
-            self.assertTrue(r["fits"] < 0.5, r)
-            self.assertIn("That is a poor fit", " ".join(lines))
-            many = [({"lt": 1.0}, 150), ({}, 300)] * 6 + MACRO                     # the same press many times before
-            r, lines = rt.compare(take(d / "many.jsonl", many))
-            self.assertEqual((r["recorded"], r["same"]), (9, True))
-            self.assertTrue(abs(r["from_s"] - (1.07 + 6 * 0.45)) < 0.02, r)
-            table = " ".join(rt.overview({"stock": rt.compare(d / "stock.jsonl")[0],
-                                           "passthrough": rt.compare(d / "passthrough.jsonl")[0]}))
+            short = [s for s in TWO if s[0] != {"b": ["Up"]}]                           # a short press the replay lost
+            results, lines, _ = rt.compare(take(d / "d.jsonl", [TWO], [short]))
+            self.assertFalse(results["M1"]["same"])
+            self.assertIn("Only while recording: Up (30 ms)", " ".join(lines))
+            results, lines, _ = rt.compare(take(d / "e.jsonl", [ONE], [[({"b": ["LB"]}, 90), ({}, 90), ({"b": ["RB"]}, 90)]]))
+            self.assertIn("Nothing the PC got while you recorded looks like this replay", " ".join(lines))
+            table = " ".join(rt.overview({"stock": rt.compare(d / "c.jsonl")[0], "passthrough": rt.compare(d / "a.jsonl")[0]}))
             self.assertIn("nothing", table)
-            self.assertIn("3 step(s)", table)
+            self.assertIn("50% of the time", table)
         self.assertEqual([s for _, _, s in rt.FIRMWARES],
                          [{}, {"macro_passthrough": True}, {"macro_passthrough": True, "macro_exact": True}])
 
