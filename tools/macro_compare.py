@@ -501,7 +501,7 @@ def one_set(ref, other, ra, rb, ref_name):
                origin=ob - (oa - ra[0].start))       # where the reference's first step falls in this set
     speed = ("the same speed" if abs(scale - 1) < 0.03 else
              f"{1 / scale:.2f} x faster" if scale < 1 else f"{scale:.2f} x slower")
-    said = lambda steps: ", ".join(f"{pad_logger.describe(s.key)} ({s.length * 1000:.0f} ms)" for s in steps[:8])
+    said = lambda steps: ", ".join(f"{plain(s.key)} ({s.length * 1000:.0f} ms)" for s in steps[:8])
     lines = [("The same inputs in the same order" if out["same"] else
               f"DIFFERENT inputs: {len(only_a)} only in {ref_name}, {len(only_b)} only in this set")
              + f" ({out['replayed']} inputs here)."]
@@ -784,7 +784,7 @@ def summary_html(report):
         differ = x["only_recording"] + x["only_replay"]
         out.append(f"<tr><td>{html.escape(entry['title'])}</td><td>{x['replayed']}</td><td>{x['replayed_s']:.3f} s</td>"
                    f"<td>{x['scale']:.0%}</td><td>{x['delay_ms']:+.0f} ms</td><td>{x['k']:.2f} x {x['c_ms']:+.0f} ms</td>"
-                   + ("<td>the same inputs</td>" if x["same"] else f'<td class="miss">{differ} input(s) differ</td>') + "</tr>")
+                   + ("<td>the same inputs</td>" if x["same"] else f'<td class="miss">{differ} {"input differs" if differ == 1 else "inputs differ"}</td>') + "</tr>")
     return "".join(out) + "</table></div>"
 
 
