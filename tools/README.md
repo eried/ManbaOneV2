@@ -16,8 +16,8 @@ python tools\manba_modder.py --list                            # settings keys
 * Options are in `mods.py`, each a unique byte pattern checked before patching.
 * Macro options on the Buttons tab, none flashed yet except pass-through: "Record as played"
   (sticks and triggers all or nothing while the menu is open), "Macro replay speed" (a macro
-  recorded on the controller replays every step at 0.66 of its length less about 14 ms; this plays
-  each step 97/64 as long plus the ms picked) and "Macro toggle" (a second press of the playing
+  recorded on the controller replays holds at 0.65 x less about 14 ms and pauses at 0.60 x; this
+  plays each step 97/64 as long plus the ms picked) and "Macro toggle" (a second press of the playing
   button stops its macro, a held button plays it once). "Macro timing test..." opens a window that
   captures what the PC gets in sets, each started and ended by a click: Record waits for the first
   input, a status line says when it records, Stop ends the set. The set is drawn as it comes in:

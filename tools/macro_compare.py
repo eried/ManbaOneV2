@@ -502,21 +502,20 @@ def one_set(ref, other, ra, rb, ref_name):
     speed = ("the same speed" if abs(scale - 1) < 0.03 else
              f"{1 / scale:.2f} x faster" if scale < 1 else f"{scale:.2f} x slower")
     said = lambda steps: ", ".join(f"{plain(s.key)} ({s.length * 1000:.0f} ms)" for s in steps[:8])
-    lines = [("The same inputs in the same order" if out["same"] else
-              f"DIFFERENT inputs: {len(only_a)} only in {ref_name}, {len(only_b)} only in this set")
-             + f" ({out['replayed']} inputs here)."]
+    lines = [("Same inputs, same order" if out["same"] else
+              f"DIFFERENT inputs: {len(only_a)} missing, {len(only_b)} extra")
+             + f" ({out['replayed']} inputs)."]
     if only_a:
-        lines.append(f"  Only in {ref_name}: {said(only_a)}.")
+        lines.append(f"  Missing: {said(only_a)}.")
     if only_b:
-        lines.append(f"  Only in this set: {said(only_b)}.")
-    lines.append(f"Length: {out['replayed_s']:.3f} s against {span_a:.3f} s, {scale:.0%} of {ref_name} ({speed}).")
-    lines.append(f"Delay: a step starts up to {abs(worst):.0f} ms {'later' if worst > 0 else 'earlier'} than in {ref_name}"
-                 f" ({out['delay_end_ms']:+.0f} ms at the last one).")
-    lines.append(f"  Allowing for the speed, a step's length is off by {out['off_ms']:.0f} ms (median), "
-                 f"{out['worst_ms']:.0f} ms at most.")
-    lines.append(f"Step lengths: this set = {out['k']:.2f} x {ref_name} {out['c_ms']:+.0f} ms.")
+        lines.append(f"  Extra: {said(only_b)}.")
+    lines.append(f"Length: {out['replayed_s']:.3f} s vs {span_a:.3f} s: {scale:.0%} ({speed}).")
+    lines.append(f"Start times: up to {abs(worst):.0f} ms {'later' if worst > 0 else 'earlier'}"
+                 f" ({out['delay_end_ms']:+.0f} ms at the last step).")
+    lines.append(f"Step lengths: {out['k']:.2f} x {ref_name} {out['c_ms']:+.0f} ms, then off by "
+                 f"{out['off_ms']:.0f} ms (median), {out['worst_ms']:.0f} ms at most.")
     if differ:
-        lines.append(f"Levels: {len(differ)} time(s) a stick or trigger was at another level than in {ref_name}:")
+        lines.append(f"Levels: {len(differ)} step(s) with a stick or trigger at another level:")
         lines += [f"  {step}: {LEVEL_NAMES[name]} {x:.0%} in {ref_name}, {y:.0%} here" for step, name, x, y in differ[:8]]
         if len(differ) > 8:
             lines.append(f"  and {len(differ) - 8} more.")
@@ -576,7 +575,7 @@ def table_lines(table):
     others, rows = list(origin), _table_rows(table)
     head = (f"    {'#':>2}  {'input':<26}{f'set {ref}':>8}" + "".join(f"{f'set {n}':>9}{'':8}" for n in others)).rstrip()
     cell = lambda value, note="": f"{value:>9} {note:<7}"
-    out = ["", f"  How long each input and each pause lasts, in ms (in brackets: against set {ref}):", head]
+    out = ["", f"  Hold and pause lengths in ms (brackets: difference from set {ref}):", head]
     for number, label, step, cells in rows:
         line = f"    {number:>2}  {label[:25]:<26}{f'{step.length * 1000:.0f}' if step else '-':>8}"
         for n in others:
@@ -584,10 +583,10 @@ def table_lines(table):
             line += (cell("-" if step is None or step.key else "none") if s is None else
                      cell(f"{s.length * 1000:.0f}", f"({(s.length - step.length) * 1000:+.0f})" if step else "(extra)"))
         out.append(line.rstrip())
-    out.append((f"    {'':>2}  {'the whole of it':<26}{table['span'] * 1000:>8.0f}"
+    out.append((f"    {'':>2}  {'total':<26}{table['span'] * 1000:>8.0f}"
                 + "".join(cell(f"{table['spans'][n] * 1000:.0f}", f"({table['spans'][n] / table['span']:.0%})")
                           for n in others)).rstrip())
-    out += ["", f"  When each input starts, in ms after the first (in brackets: later + or earlier - than in set {ref}):", head]
+    out += ["", f"  Start times in ms after the first input (brackets: + later, - earlier than set {ref}):", head]
     for number, label, step, cells in rows:
         if not number:
             continue
@@ -628,7 +627,7 @@ def table_html(table, starts=False):
         out.append("</tr>")
     if not starts:
         span, spans = table["span"], table["spans"]
-        out.append(f'<tr class="sum"><td></td><td>The whole of it</td><td>{span * 1000:.0f}</td>'
+        out.append(f'<tr class="sum"><td></td><td>Total</td><td>{span * 1000:.0f}</td>'
                    + "".join(f"<td>{spans[n] * 1000:.0f}{small(format(spans[n] / span, '.0%'))}</td>" for n in others)
                    + "</tr>")
     return "".join(out) + "</table></div>"
@@ -645,12 +644,12 @@ def compare_sets(log):
     title = lambda n: f"Set {n + 1}" + (f" ({sets[n]['name']})" if sets[n].get("name") else "")
     report = {"reference": None, "baseline": None, "sets": [], "tracks": [], "spread_ms": None, "table": None}
     if len(sets) < 2:
-        return report, ["  Record a baseline and one more set: there is nothing to compare yet."]
+        return report, ["  There is nothing to compare yet: record a baseline and one more set."]
     ref, ref_name = take(sets[ref_n]), f"set {ref_n + 1}"
     report["reference"] = title(ref_n)
     if not steps_of(ref, options()):
-        return report, [f"  {title(ref_n)} is the baseline and the PC got nothing in it. Without Macro pass-through "
-                        "nothing is sent while the controller's menu is open: use another set as the baseline."]
+        return report, [f"  {title(ref_n)}, the baseline, is empty: without Macro pass-through nothing is sent "
+                        "while the controller menu is open. Pick another baseline."]
     found = {n: same_macro(ref, take(s)) for n, s in enumerate(sets) if n != ref_n}
     # the baseline's part that the sets play: the one most sets agree on, the longest of those
     runs = [f[0] for f in found.values() if f]
@@ -666,13 +665,13 @@ def compare_sets(log):
         if not steps:
             entry["lines"] = ["The PC got nothing in this set."]
         elif found[n] is None:
-            entry["lines"] = ([f"Nothing in this set looks like {ref_name}. What it holds:"]
+            entry["lines"] = ([f"Nothing in this set looks like {ref_name}. It holds:"]
                               + [f"  {x.length * 1000:7.1f} ms  {pad_logger.describe(x.key)}" for x in steps])
         else:
             _, rb, plays = found[n]
             entry["numbers"], entry["lines"], entry["points"] = one_set(ref, other, master, rb, ref_name)
             if plays > 1:
-                entry["lines"].insert(0, f"This set holds {plays} plays and the first is compared: record one play in a set.")
+                entry["lines"].insert(0, f"{plays} plays in this set; only the first is compared. Record one play per set.")
             fitted.append((n + 1, rb, entry["numbers"]["origin"]))
         report["sets"].append(entry)
     lines = []
@@ -686,11 +685,11 @@ def compare_sets(log):
                            "rows": lined_up(master, [(n, rb) for n, rb, _ in fitted])}
         lines.append(f"  {title(ref_n)} is the baseline: {report['baseline']['inputs']} inputs in {length:.2f} s.")
     else:
-        lines.append(f"  {title(ref_n)} is the baseline. No other set holds the same inputs.")
+        lines.append(f"  {title(ref_n)} is the baseline. No other set has its inputs.")
     spans = [e["numbers"]["replayed_s"] for e in report["sets"] if e["numbers"]]
     if len(spans) > 1:
         report["spread_ms"] = (max(spans) - min(spans)) * 1000
-        lines.append(f"  The {len(spans)} other sets are within {report['spread_ms']:.0f} ms of each other in length.")
+        lines.append(f"  The other {len(spans)} sets differ in length by {report['spread_ms']:.0f} ms at most.")
     report["head"] = [x[2:] for x in lines]
     if report["table"]:
         lines += table_lines(report["table"])
@@ -796,23 +795,22 @@ def sets_page(title, report, lines):
     else:
         body.append(f"<pre>{html.escape(chr(10).join(x[2:] for x in lines))}</pre>")
     if report["table"]:
-        body.append("<h2>How long each input and each pause lasts</h2>"
-                    '<p class="muted">In ms, every set lined up with the baseline step by step. The small number is the '
-                    "difference from the baseline.</p>" + table_html(report["table"])
-                    + "<h2>When each input starts</h2>"
-                    '<p class="muted">In ms after the first input. The small number is how much later (+) or earlier (-) '
-                    "than in the baseline.</p>" + table_html(report["table"], starts=True))
+        body.append("<h2>Hold and pause lengths</h2>"
+                    '<p class="muted">In ms. Small number: difference from the baseline.</p>' + table_html(report["table"])
+                    + "<h2>Start times</h2>"
+                    '<p class="muted">In ms after the first input. Small number: + later, - earlier than the '
+                    "baseline.</p>" + table_html(report["table"], starts=True))
     if report["tracks"]:
-        body.append("<h2>Every set on one time axis</h2>"
-                    '<p class="muted">Real time, lined up at the first input. The small number is the set.</p>'
+        body.append("<h2>Timeline</h2>"
+                    '<p class="muted">Real time from the first input. Small number: the set.</p>'
                     '<p class="legend"><span><i style="background:' + BLUE + '"></i>the baseline</span>'
                     '<span><i style="background:' + ORANGE + '"></i>the other sets</span></p>'
                     + tracks(report["tracks"]))
     for entry in report["sets"]:
         chart = delay_chart(entry["points"])
         body.append(f"<h2>{html.escape(entry['title'])} against the baseline</h2>"
-                    + ('<p class="muted">How much later (up) or earlier (down) each step starts than in the baseline. '
-                       "A straight slope is another speed; a jump is one step that differs.</p>" + chart if chart else "")
+                    + ('<p class="muted">Start time of each step against the baseline: up is later, down earlier. '
+                       "A straight slope is a speed difference; a jump is one step that differs.</p>" + chart if chart else "")
                     + f"<pre>{html.escape(chr(10).join(entry['lines']))}</pre>")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

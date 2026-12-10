@@ -836,9 +836,8 @@ def accept_files(win, handler):
         return False
 
 
-TIMING_HELP = ("Capture what the controller sends in sets and line them up: a baseline first (presses by hand, a "
-               "macro while it is recorded, or a replay), then as many comparisons as you like. It shows how long "
-               "every input and every pause lasts in each set, when each input starts, and what differs.")
+TIMING_HELP = ("Records what the PC gets from the controller, in sets. Set 1 is the baseline; Compare shows "
+               "every hold, pause and start time against it.")
 PAD_COLORS = {"A": "#3d9b35", "B": "#cf3a31", "X": "#2f6fd0", "Y": "#d9a400"}
 PAD_WAYS = {"U": (0, -1), "D": (0, 1), "L": (-1, 0), "R": (1, 0)}
 
@@ -955,8 +954,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
     import macro_compare
     pad = find()
     if pad is None:
-        messagebox.showinfo("Macro timing test", "No controller found.\n\nConnect it by USB cable in Xbox (XInput) "
-                            "mode and try again.", parent=root)
+        messagebox.showinfo("Macro timing test", "No controller found.\n\nConnect it by USB in Xbox (XInput) mode.", parent=root)
         return None
     folder = Path(folder or OUT_DIR / "macro_timing")
     show = show or (lambda path: webbrowser.open(Path(path).as_uri()))
@@ -1055,14 +1053,13 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
         elif sets:
             n = len(sets) - 1 if selected() is None else selected()
             head = (f"Set {n + 1} ({role(n)}): {sets[n]['inputs']} inputs in {sets[n]['length']:.2f} s"
-                    + ("  (the controller was not connected for part of it)" if sets[n]["gone"] else ""))
+                    + ("  (controller lost for part of it)" if sets[n]["gone"] else ""))
             seq, empty = sets[n]["seq"], ""
             if state["told"] and selected() is None:
                 head, seq, empty = "", [], state["told"]
         else:
             head, seq = "", []
-            empty = state["told"] or ("Nothing recorded yet. A set is drawn here as it comes in: each input, how long "
-                                      "it is held, and the pauses between.")
+            empty = state["told"] or "Nothing recorded yet. Inputs show here as they come in."
         state["live"] = draw_inputs(canvas, seq, face, head, empty)
         if now_phase != "idle":
             canvas.yview_moveto(1.0)
@@ -1078,7 +1075,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
                                               on_step=lambda t, key: events.put(("step", t, key)),
                                               on_state=lambda t, s: events.put(("state", s)))
         state["rec"].start(pad)
-        write("Record a baseline and one set more, then click Compare: the report is here and in the browser.")
+        write("Record a baseline and at least one more set, then click Compare.")
         tabs.select(drawn)
         fill()
         update()
@@ -1104,7 +1101,7 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             said.configure(text=f"Not recording. Next: {what}.")
         elif now_phase == "armed":
             dot.configure(fg="#d99a00")
-            said.configure(text=f"Waiting: {what} starts with your first input.")
+            said.configure(text=f"Waiting for your first input: {what}.")
         else:
             dot.configure(fg="#c62828" if int(time.perf_counter() * 2) % 2 else "#e8a3a3")
             inputs = sum(1 for step in state["seq"] if step[0])
@@ -1115,15 +1112,13 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             at = 2 if state["compared"] and now_phase == "idle" else 0 if n == 1 else 1
             for k, label in enumerate(stage):
                 label.configure(font=bold if k == at else face, foreground="" if k == at else "#8a8a8a")
-            do = ("do on the controller what the other sets will be compared with: press the inputs by hand, record a "
-                  "macro on a back button, or play a macro. Long holds and pauses show the timing best." if n == 1 else
-                  "play the macro once (or repeat the inputs) and wait until it has finished.")
+            do = ("press the inputs, record a macro or play one. Long holds and pauses show timing best."
+                  if n == 1 else "play the macro once and let it finish.")
             guide.configure(text={
-                "idle": f"Click Record, then {do} "
-                        + ("" if n == 1 else "Record as many sets as you like, then click Compare."),
-                "armed": ("Nothing is recorded yet: it starts with the first input the PC gets. While the controller's "
-                          "menu is open the PC gets inputs only with Macro pass-through; without it, play a macro."
-                          if n == 1 else f"Nothing is recorded yet. Go ahead: {do} Then click Stop."),
+                "idle": f"Click Record, then {do}" + ("" if n == 1 else " Add more sets or click Compare."),
+                "armed": ("Starts with the first input the PC gets. With the controller menu open the PC gets "
+                          "nothing unless Macro pass-through is on: play a macro instead."
+                          if n == 1 else f"Starts with your first input: {do} Then click Stop."),
                 "recording": f"{do[0].upper() + do[1:]} Then click Stop.",
             }[now_phase])
             main.configure(text={"idle": "Record baseline" if n == 1 else f"Record set {n}", "armed": "Cancel",
@@ -1204,8 +1199,8 @@ def timing_window(root, folder=None, find=first_xinput, show=None):
             numbers = entry["numbers"]
             state["sets"][entry["n"] - 1]["result"] = (
                 "nothing alike" if numbers is None else
-                f"{'the same inputs' if numbers['same'] else 'OTHER inputs'}, {numbers['scale']:.0%} of the length, "
-                f"a step starts up to {abs(numbers['delay_ms']):.0f} ms {'later' if numbers['delay_ms'] > 0 else 'earlier'}")
+                f"{'same inputs' if numbers['same'] else 'different inputs'}, {numbers['scale']:.0%} length, "
+                f"up to {abs(numbers['delay_ms']):.0f} ms {'later' if numbers['delay_ms'] > 0 else 'earlier'}")
         fill(keep=True)
         update()
         if report["tracks"]:
@@ -1521,7 +1516,7 @@ def run_gui():
         head = ttk.Frame(parent)
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
-        ttk.Label(head, text="One tab per LED mode and color of the controller menu, each with its own effects. "
+        ttk.Label(head, text="One tab per LED mode and menu color, each with its own effects. "
                   "A theme sets all four.", foreground="#555", wraplength=wrap, justify="left").grid(
             row=0, column=0, sticky="w")
         even = tk.BooleanVar(value=False)       # all ten LEDs at full (stock: all but two at 20%)
@@ -1662,8 +1657,8 @@ def run_gui():
                 menu_body.grid_forget()
         menu_toggle.bind("<Button-1>", toggle_menu)
         toggle_menu()
-        ttk.Label(menu_body, text="What each color picked in the controller menu shows as on the LEDs (the "
-                  "screen keeps its own). Click a color to change it; right-click puts it back.",
+        ttk.Label(menu_body, text="The LED color for each menu color (the screen keeps its own). Click to change, "
+                  "right-click to reset.",
                   foreground="#555", wraplength=wrap, justify="left").pack(anchor="w")
         menu_swatches = ttk.Frame(menu_body)
         menu_swatches.pack(anchor="w", pady=(4, 0))
@@ -1688,9 +1683,8 @@ def run_gui():
                 b.configure(bg=c, activebackground=c)
                 lab.configure(text=name_.capitalize() + (" *" if name_ in menu_map else ""),
                               foreground="#0050c0" if name_ in menu_map else "")
-            menu_note.configure(text="Always on and Breathing with a color use them even when not customized "
-                                "(Breathing then takes 2 s per breath), and so do animations that use the menu "
-                                "color." if menu_map else "")
+            menu_note.configure(text="Also used when not customized by Always on, Breathing (then 2 s per "
+                                "breath) and animations that use the menu color." if menu_map else "")
             for hook in tint_hooks:
                 hook()
 
@@ -2151,8 +2145,8 @@ def run_gui():
         menu_row.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Checkbutton(menu_row, text="Follow the menu color", variable=menu_var,
                         command=lambda: toggle("menu_color", menu_var)).pack(anchor="w")
-        ttk.Label(menu_row, text="The LEDs take the color picked in the controller menu and the frames set only "
-                  "how bright. Click an LED for its next brightness; right-click changes its own color.",
+        ttk.Label(menu_row, text="LEDs use the menu color; frames set only brightness. Click an LED for its next "
+                  "brightness, right-click to give it its own color.",
                   foreground="#888", wraplength=wrap - 40, justify="left").pack(anchor="w", padx=(20, 0))
         react_row = ttk.Frame(opts)
         react_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
@@ -2758,7 +2752,7 @@ def run_gui():
             else:
                 used = mods.macro_used({"macros": get()})
                 info.configure(foreground="#555", text=length(name).capitalize() + "." + (
-                    f" The macros on M1 to M4 take {used} bytes of the free space the light show also uses."
+                    f" M1 to M4 use {used} bytes of the space shared with the light show."
                     if used else ""))
 
         def assign(key, name):
@@ -2923,8 +2917,7 @@ def run_gui():
         def delete():
             name = cur[0]
             on = [k.upper() for k, slot in slots.items() if slot["name"] == name]
-            if not messagebox.askyesno("Delete", f"Delete the macro {name}? Its file is removed from the macros "
-                                       "folder." + (f"\n\n{', '.join(on)} will be empty." if on else ""),
+            if not messagebox.askyesno("Delete", f"Delete {name}? Its file is removed from the macros folder." + (f"\n\n{', '.join(on)} will be empty." if on else ""),
                                        icon="warning", default="no", parent=root):
                 return
             if pending[0]:
@@ -3246,7 +3239,7 @@ def run_gui():
         name = Path(path).name
         if all(load_differs(get_values(), settings)):          # a light show and other settings: which?
             pick = choose(root, "Load", f"Load everything from {name}, or only its light show?\n\n"
-                          "Only the light show keeps your other settings as they are.",
+                          "Light show only keeps your other settings.",
                           ["&Everything", "Only the &light show"])
             if pick is None:
                 say(f"Nothing loaded from {name}.\n")
@@ -3420,8 +3413,7 @@ def run_gui():
     log_toggle = ttk.Label(details, foreground="#555", cursor="hand2")
     log_toggle.pack(anchor="w")
     log_toggle.bind("<Button-1>", lambda e: (log_open.__setitem__(0, not log_open[0]), show_log()))
-    say("Load reads settings from a .json file or from any updater built here: all of them, or only "
-        "the light show.\n")
+    say("Load takes settings from a .json or any updater built here: all, or only the light show.\n")
 
     ready.append(True)
     for key, w in widgets.items():

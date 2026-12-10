@@ -422,83 +422,77 @@ STRETCH = [0, 3, 4, 5, 6, 7, 8]       # 0: stock; else the units of 5 ms added t
 
 MODS = [
     Mod("macro_passthrough", "Buttons", "Macro pass-through",
-        "Buttons and sticks keep reaching the PC or console while the screen menu is open, so a macro "
-        "you record also plays in the game as you record it. Stock: nothing is sent while the menu "
-        "is open.", "bool", False),
+        "Inputs keep reaching the PC or console while the screen menu is open, so a macro plays in the "
+        "game as you record it. Stock: nothing is sent while the menu is open.", "bool", False),
     Mod("macro_exact", "Buttons", "Record as played",
-        "While the screen menu is open, sticks and triggers are all or nothing: fully tilted past "
-        "38%, fully pressed past half, like a macro plays them. With Macro pass-through the game "
-        "gets exactly what the macro will replay. The menu's own stick and trigger pages show "
-        "them that way too.", "bool", False),
+        "While the screen menu is open, sticks and triggers are all or nothing, as a macro replays them: "
+        "full tilt past 38%, full press past half. With Macro pass-through the game gets what the macro "
+        "will replay.", "bool", False),
     Mod("macro_stretch", "Buttons", "Macro replay speed",
-        "A macro recorded on the controller replays faster than it was pressed: the screen stores each "
-        "step at about two thirds of its length, and about 15 ms short (measured on a controller). "
-        "\"As recorded\" plays every step 1.5 times as long plus the time picked. "
-        "Steps shorter than about 50 ms may not be stored at all, and nothing brings those back.",
+        "A macro recorded on the controller replays at about 60% speed: holds at 0.65 x less 14 ms, "
+        "pauses at 0.60 x (measured). \"As recorded\" plays each step 1.5 x as long plus the time "
+        "picked. Steps under about 50 ms can be lost when recording.",
         "choice", 0, choices=STRETCH,
-        labels=["a third faster"] + [f"as recorded + {n * 5} ms" for n in STRETCH[1:]]),
+        labels=["stock speed"] + [f"as recorded + {n * 5} ms" for n in STRETCH[1:]]),
     Mod("macro_toggle", "Buttons", "Macro toggle",
-        "Pressing the back button of a playing macro again stops it. A macro starts when its button "
-        "is pressed and does not start over while the button stays held. Stock: a second press does "
-        "nothing and a held button plays its macro over and over.", "bool", False),
+        "A second press of a playing macro's button stops it; holding the button plays it once. "
+        "Stock: a second press does nothing, holding repeats the macro.", "bool", False),
     Mod("turbo_factor", "Buttons", "Turbo speed",
         "Scales every turbo speed you pick in the controller menu. Press and release time stay equal.",
         "choice", 10, choices=TURBO, labels=[_turbo_label(f) for f in TURBO]),
     Mod("turbo_duty", "Buttons", "Turbo press time",
-        "How much of each turbo cycle the button stays pressed. A cycle has a whole number of steps, so "
-        "at some turbo speeds 25% and 75% come out as about 20% and 80% (the default speed has 10). "
-        "At the fastest turbo speed 25% is the same as 50%, so the button always presses.",
+        "Share of each turbo cycle the button is held. Cycles have whole steps (10 at the default "
+        "speed), so 25% and 75% can come out near 20% and 80%. At the fastest speed 25% acts as 50%.",
         "choice", 0.5, choices=DUTY,
         labels=["25% of the cycle", "50% of the cycle", "75% of the cycle"]),
     Mod("trigger_point", "Buttons", "Trigger press point",
-        "How far LT/RT must travel before they count as a digital press (ZL/ZR on Switch). Lower "
-        "presses earlier. The analog trigger value does not change.", "int", 16, 1, 31),
+        "Travel at which LT/RT count as a digital press (ZL/ZR on Switch). Lower presses earlier; the "
+        "analog value is unchanged.", "int", 16, 1, 31),
     Mod("stick_outer", "Sticks", "Full stick at",
-        "How far the sticks travel before they report 100%. Stock reaches it at about 84% of the "
-        "calibrated range; the menu's dead zone works on top of this.", "choice", 0x1400, choices=OUTER,
+        "Travel at which a stick reports 100%. Stock: about 84% of the calibrated range. The menu dead "
+        "zone applies on top.", "choice", 0x1400, choices=OUTER,
         labels=["84% of the travel", "87% of the travel", "91% of the travel", "95% of the travel"]),
     Mod("stick_curve", "Sticks", "Stick response",
-        "Stock boosts small movements: 10% of the travel gives 15%, half gives 74%. Linear gives about 10% "
-        "and 58%. The curve set in the controller menu still applies on top.", "choice", "boosted",
+        "Stock boosts small movements: 10% travel gives 15%, half gives 74%. Linear: about 10% and 58%. "
+        "The menu curve applies on top.", "choice", "boosted",
         choices=["boosted", "linear"], labels=["Boosted", "Linear"]),
     Mod("dpad", "Sticks", "D-pad diagonals",
-        "4-way removes diagonals: when two directions are held, one of them wins.", "choice", "stock",
+        "4-way removes diagonals: when two directions are held, one wins.", "choice", "stock",
         choices=list(DPAD), labels=["Allowed", "4-way, up and down win", "4-way, left and right win"]),
     Mod("rumble_min", "Rumble", "Weakest rumble",
-        "Motor power at the lowest level, out of 255. Raise it if light rumble is too faint. The "
-        "strength you pick in the controller menu then only goes from here up to the strongest.",
+        "Motor power at the lowest level, out of 255. Raise it if light rumble is too faint; the menu "
+        "strength then ranges from here to the strongest.",
         "int", 40, 0, 200),
     Mod("rumble_max", "Rumble", "Strongest rumble",
-        "Motor power at full level and full strength. 255 is the maximum; lower it for a softer "
-        "controller.", "int", 255, 60, 255),
+        "Motor power at full strength, out of 255. Lower it for softer rumble.", "int", 255, 60, 255),
     Mod("idle_off_min", "Power", "Turn off when idle",
         "Time without any input before the controller turns itself off.",
         "choice", 10, choices=IDLE, labels=["never" if m == 0 else f"after {m} min" for m in IDLE]),
     Mod("force_off_s", "Power", "Forced power-off wait",
-        "How long the firmware waits after asking to be off before it cuts the power itself. "
-        "The power switch already cuts the battery, so on the controller this has no visible effect.",
+        "How long the firmware waits before cutting its own power. The power switch already cuts the "
+        "battery, so this has no visible effect.",
         "int", 10, 4, 10, unit=" s",
         hidden=True),
     Mod("battery_off", "Power", "Turn off at battery level",
-        "Without a cable, the controller turns itself off when the battery reaches this level.",
+        "On battery, the controller turns off at this level.",
         "int", 5, 2, 10, unit="%"),
     Mod("poll_hid_1ms", "Connection", "1 ms polling in DInput mode",
-        "The PC reads the controller every 1 ms instead of every 5 ms in DInput mode (BACK+START "
-        "5 s). XInput mode already uses 1 ms.", "bool", False),
+        "DInput mode (BACK+START 5 s) is read every 1 ms instead of 5 ms. XInput already uses 1 ms.",
+        "bool", False),
     Mod("poll_switch_1ms", "Advanced", "1 ms polling in Switch Pro mode (cable)",
-        "Same for the wired Switch Pro mode, which uses 8 ms like a real Pro Controller. Useful on a "
-        "PC; a Switch console may expect 8 ms.", "bool", False, advanced=True),
+        "Same for wired Switch Pro mode (stock 8 ms, like a real Pro Controller). Useful on a PC; a "
+        "Switch may expect 8 ms.", "bool", False, advanced=True),
     Mod("trigger_stop", "Advanced", "Trigger stop press point",
-        "With the trigger stops switched on, how far LT and RT move before they count as fully pressed, "
-        "compared with stock. Too high and they never press in that mode.", "choice", 1.0, choices=STOP,
+        "With trigger stops on: travel at which LT and RT count as fully pressed, against stock. Too "
+        "high and they never fully press.", "choice", 1.0, choices=STOP,
         labels=["0.5x (earlier)", "0.75x", "1x", "1.5x", "2x (later)"], advanced=True),
     Mod("snap_window", "Advanced", "Stick center snap",
-        "Window around the stick center (out of 65536) where the stock code adjusts Y. Smaller than "
-        "one step of an 8-bit report; off when the menu dead zone is set.", "int", 2, 2, 16,
+        "Window around stick center (out of 65536) where stock adjusts Y. Smaller than one step of an "
+        "8-bit report; off when the menu dead zone is set.", "int", 2, 2, 16,
         advanced=True, hidden=True),
     Mod("name_xinput_maker", "Names", "Manufacturer",
-        "USB manufacturer name, XInput and DInput. Windows mostly shows its own 'Xbox 360 "
-        "Controller for Windows'.",
+        "USB manufacturer name (XInput and DInput). Windows mostly shows 'Xbox 360 Controller for "
+        "Windows' instead.",
         "text", "Manba One", hi=9),
     Mod("name_xinput_product", "Names", "Product (XInput)", "USB product name.",
         "text", "Controller", hi=10),
@@ -520,8 +514,8 @@ MODS = [
         "Breathing + Multicolor, when it is not replaced above.", "choice", 1.0,
         choices=RAINBOW_SPEEDS, labels=[_speed_label(v) for v in RAINBOW_SPEEDS], advanced=True),
     Mod("led_even", "Light Show", "Same brightness on all LEDs",
-        "Stock dims LEDs 1-4 and 7-10 to 20% after every light effect, so only the two LEDs by the "
-        "shoulders shine at full. On: all ten at full, as the preview shows.", "bool", False),
+        "Stock dims LEDs 1-4 and 7-10 to 20% after every effect, so only the two shoulder LEDs are "
+        "full. On: all ten full, as the preview shows.", "bool", False),
     Mod("anim_on_multi", "Light Show", "Custom animation: Always on + Multicolor", "", "anim", None),
     Mod("anim_on_color", "Light Show", "Custom animation: Always on + any other color", "", "anim", None),
     Mod("anim_breathe_multi", "Light Show", "Custom animation: Breathing + Multicolor", "", "anim", None),
@@ -529,10 +523,9 @@ MODS = [
     Mod("menu_colors", "Light Show", "Menu colors",
         "The color each menu color shows as, e.g. {\"red\": \"#8000ff\"}.", "remap", {}),
     Mod("macros", "Macros", "Built-in macros",
-        "Macros for the back buttons M1 to M4, made on the PC. A button set here always plays its "
-        "macro: one recorded on the controller for that button is listed on its screen but does not "
-        "play. The controller's screen cannot show the ones made here. Buttons left empty keep what "
-        "the controller recorded.", "macros", {}),
+        "Macros for M1 to M4, made on the PC. A button set here always plays its macro, even if the "
+        "screen lists one recorded on the controller; the screen cannot show these. Empty buttons "
+        "keep the controller's own.", "macros", {}),
 ]
 for _m in MODS:
     if _m.kind == "anim":
