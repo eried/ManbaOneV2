@@ -10,4 +10,5 @@ updater/manba_model.glb
 .playwright-mcp/
 shots/
 updater/test_kit/
+updater/macro_timing/
 macros/
